@@ -11,6 +11,8 @@ export interface Mission {
   destSite?: string; destSys: number; destName: string;
   cargo?: { id: string; qty: number }; pax?: number;
   targetName?: string; targetShip?: string; bodyId?: string; done?: boolean;
+  /** Faction-war contract (design 8.4): completing it moves `faction`'s control in system `sys` by `amount` (see war.ts). */
+  war?: { sys: number; faction: string; amount: number };
 }
 
 /** The player's effect on the seeded galaxy (design 3.5). Small by construction: only changes are stored. */
