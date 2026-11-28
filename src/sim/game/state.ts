@@ -1,6 +1,6 @@
 // Player state, derived ship statistics, persistence.
-import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COMMODITY } from './data';
-import { clamp, RNG, hashStr } from './util';
+import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COMMODITY } from '../../content/compat';
+import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
 
 export interface Mission {

@@ -1,6 +1,6 @@
 // Procedural galaxy. Everything is derived from seeds, so saves only store what the player changed.
-import { RNG, TAU, makeName, ROMAN, hashStr } from './util';
-import { ECON, COMMODITIES, COMMODITY, FACTION } from './data';
+import { RNG, TAU, makeName, ROMAN, hashStr } from '../../core/util';
+import { ECON, COMMODITIES, COMMODITY, FACTION } from '../../content/compat';
 
 export const GALAXY_SEED = 7741;
 export const N_SYSTEMS = 180;
