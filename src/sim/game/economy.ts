@@ -79,3 +79,8 @@ export function customsCheck(site: Site, roll: number): string {
   }
   return 'Customs waved you through without a second look.';
 }
+
+/** A magazine the rearm functions can read: the arena's CombatMount fits this shape. */
+export interface RearmMount { rounds: number; readonly maxRounds: number; readonly ammo: { readonly price: number } }
+/** Credits to refill `mounts` to full (ISL-39 stub). */
+export function rearmCost(mounts: readonly RearmMount[]): number { void mounts; return 0; }
