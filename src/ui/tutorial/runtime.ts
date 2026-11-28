@@ -201,7 +201,7 @@ export const isTutorialContract = (m: Mission): boolean => isTutMission(m.id);
 
 // ------------------------------------------------------------------ the Pickaxe loaner (design 7.1: "mining job, Pickaxe loaner")
 
-function lendPickaxe(m: Mission): string {
+export function lendPickaxe(m: Mission): string {
   const tt = tut(); if (tt.loan) return '';
   const def = SHIP.pickaxe; if (!def) return '';
   const mods = autoFit(def, 3, 11); const st = computeStats(def, mods);
@@ -213,7 +213,7 @@ function lendPickaxe(m: Mission): string {
   return '';
 }
 
-function returnLoan(): void {
+export function returnLoan(): void {
   const tt = tut(); const l = tt.loan; if (!l) return;
   const cur = computeStats(SHIP[P.ship], P.mods), back = computeStats(SHIP[l.ship], l.mods);
   const hullF = Math.min(1, P.hull / cur.hullMax), fuelF = Math.min(1, P.fuel / cur.fuelMax);

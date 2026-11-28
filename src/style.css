@@ -153,7 +153,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 @media (max-height:480px) { #cmb { bottom:calc(8px + var(--sb)); max-height:calc(100vh - 192px - var(--sb) - var(--st)); } .cb-body { max-height:calc(100vh - 290px); } }
 
 /* ---- tutorial (ISL-42): coach line, mentor strip, tab hint */
-#coach { position:absolute; left:50%; transform:translateX(-50%); top:calc(132px + var(--st)); width:min(340px,46vw); display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:10px; background:rgba(8,16,30,.88); border:1px solid rgba(64,224,255,.55); font-size:13px; line-height:1.35; pointer-events:auto; z-index:3; }
+#coach { position:absolute; left:calc(190px + var(--sl)); right:calc(309px + var(--sr)); top:calc(122px + var(--st)); min-width:150px; display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:10px; background:rgba(8,16,30,.88); border:1px solid rgba(64,224,255,.55); font-size:13px; line-height:1.35; pointer-events:auto; z-index:3; }
 #coach.hide { display:none; }
 #coach span { flex:1; }
 #coach button { flex-shrink:0; background:transparent; border:1px solid rgba(110,160,230,.45); color:var(--dim); border-radius:8px; font-size:11px; padding:5px 8px; min-height:32px; }
@@ -163,7 +163,9 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .tabs button.hint { border-color:var(--acc); color:#fff; animation:tabpulse 1.4s ease-in-out infinite; }
 @keyframes tabpulse { 50% { box-shadow:0 0 0 3px rgba(64,224,255,.35); } }
 @media (prefers-reduced-motion:reduce) { .tabs button.hint { animation:none; } }
+@media (min-width:1000px) { #coach { left:50%; right:auto; transform:translateX(-50%); width:min(420px,40vw); top:calc(132px + var(--st)); } }
 @media (max-width:720px) { #coach { left:calc(8px + var(--sl)); right:calc(8px + var(--sr)); transform:none; width:auto; top:calc(252px + var(--st)); } }
+@media (max-width:720px) and (max-height:480px) { #coach { left:calc(150px + var(--sl)); right:calc(309px + var(--sr)); top:calc(8px + var(--st)); } }
 
 /* ---- station screens (ISL-42): faction theming, tab icons, market rows, outfitter diagram, shipyard preview, map controls */
 .panel { --fac:var(--line); }

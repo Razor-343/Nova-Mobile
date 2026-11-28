@@ -9,7 +9,7 @@ async function holdUntilNext(page: Page, key: string, step: string) {
   try { await page.waitForFunction((s) => (window as any).__game.P().tut.step !== s, step, { timeout: 60000 }); } finally { await page.keyboard.up(key); }
 }
 
-for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landscape', width: 844, height: 390 }]) {
+for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landscape', width: 844, height: 390 }, { name: 'landscape-small', width: 667, height: 375 }, { name: 'desktop', width: 1280, height: 720 }]) {
   test(`coach line clears the HUD during the cold open (${vp.name})`, async ({ page }, info) => {
     test.setTimeout(240_000);
     const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));

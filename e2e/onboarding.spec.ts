@@ -113,3 +113,33 @@ test('Skip tutorial during the cold open ends it and restores traffic', async ({
   await expect(page.locator('#coach')).toBeHidden();
   expect(await page.evaluate(() => (window as any).__game.world.arena.ambient)).toBe(true);
 });
+
+test('contextual tips appear once, then stay quiet; the Tips toggle turns them off', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+  await page.goto(URL); await page.getByText('Skip tutorial').click(); await page.waitForFunction(() => (window as any).__game);
+  // Find a system with an asteroid field, a derelict or a gas giant and park beside it.
+  const kind = await page.evaluate(() => {
+    const g = (window as any).__game, w = g.world, gal = g.galaxy();
+    const pick = () => w.det.bodies.find((b: any) => b.kind === 'field' || b.kind === 'derelict' || (b.kind === 'planet' && (b.sub === 'gas' || b.sub === 'icegiant')));
+    let b = pick(); const P = g.P();
+    for (let i = 0; !b && i < gal.length; i++) { const from = P.sys; P.sys = gal[from].links[0]; P.pos = null; w.load(P.sys, from); b = pick(); }
+    w.player.x = b.x + b.radius + 60; w.player.z = b.z; w.player.vx = w.player.vz = 0; w.autopilot = false; w.cruise = false;
+    return b.kind;
+  });
+  const tip = { field: 'Lock a rock', derelict: 'Derelicts hide salvage', planet: 'Gas giants hold free fuel' }[kind as 'field' | 'derelict' | 'planet'];
+  await expect(page.locator('#toast')).toContainText(tip, { timeout: 30000 });
+  expect(await page.evaluate(() => (window as any).__game.P().tut.seen.length)).toBe(1);
+  // Not again: leave and come back.
+  await page.evaluate(() => { const w = (window as any).__game.world; w.player.x += 5000; });
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { document.getElementById('toast')!.innerHTML = ''; });
+  await page.evaluate(() => { const w = (window as any).__game.world; const b = w.det.bodies.find((x: any) => x.kind === 'field' || x.kind === 'derelict' || (x.kind === 'planet' && (x.sub === 'gas' || x.sub === 'icegiant'))); w.player.x = b.x + b.radius + 60; w.player.z = b.z; });
+  await page.waitForTimeout(2500);
+  await expect(page.locator('#toast')).not.toContainText(tip);
+  // The toggle lives in the menu and persists in the save.
+  await page.keyboard.press('Escape'); await page.locator('#overlay [data-a="mtab"][data-v="game"]').click();
+  await page.locator('#overlay [data-a="tips"]').click();
+  expect(await page.evaluate(() => (window as any).__game.P().tut.tips)).toBe(false);
+  await expect(page.locator('#overlay [data-a="tips"]')).toContainText('Tips off');
+  expect(errors).toEqual([]);
+});
