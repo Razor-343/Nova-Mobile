@@ -2,9 +2,11 @@
 import { app } from './app';
 import { FACTION, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
-import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, installBlock, slotsUsed, shipValue, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
+import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
 import { save, hasSave, wipeSave } from '../save/store';
-import { offers, accept, acceptBlock, arriveAt, finish, jumpsTo } from '../sim/game/missions';
+import { bus } from '../core/events';
+import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, sellModule, payLandingFee, customsCheck } from '../sim/game/economy';
+import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import type { GameEvent, Outcome } from '../content/schema';
 import { RNG, cr, fmt, hex, hashStr, clamp, esc } from '../core/util';
@@ -162,20 +164,10 @@ acts.land = (id: string) => { const s = body.sites.find(x => x.id === id)!; land
 function land(s: Site) {
   site = s; tab = 'overview'; msgs = [];
   const p = app.world.player; p.vx = p.vz = 0;
-  if (s.fee) { const fee = Math.min(P.credits, s.fee); P.credits -= fee; }
+  if (s.fee) payLandingFee(s.fee);
   P.day += 1;
-  const f = FACTION[s.faction];
-  // Customs
-  const ill = hasIllegal();
-  if (ill && f && !f.pirate && !s.services.includes('black') && s.services.includes('market')) {
-    if (Math.random() < 0.55 * (1 - stats().stealth)) {
-      const fine = Math.min(P.credits, 400 * ill);
-      for (const k of Object.keys(P.cargo)) if (COMMODITY[k].illegal) delete P.cargo[k];
-      const failed = P.missions.filter(m => m.type === 'smuggle'); P.missions = P.missions.filter(m => m.type !== 'smuggle');
-      P.credits -= fine; adjustRep(s.faction, -8);
-      msgs.push(`Customs inspection: contraband seized and a fine of ${cr(fine)} levied.${failed.length ? ' Your smuggling contract is forfeit.' : ''}`);
-    } else msgs.push('Customs waved you through without a second look.');
-  }
+  bus.emit('docked', { stationId: s.id });
+  const customs = customsCheck(s, Math.random()); if (customs) msgs.push(customs);
   msgs.push(...arriveAt(s));
   logLine(`Landed at ${s.name}, ${galaxy()[s.sysId].name}`);
   save();
@@ -234,14 +226,12 @@ function refineCard(fee: number): string {
     ${btn(`${ice} t Ice → ${Math.floor(ice / 3)} t Helium-3`, 'refine', `ice|helium|3|${fee}`, '', ice >= 3 ? '' : ' ')}
     ${btn(`${re} t Rare earths → ${Math.floor(re / 3)} t Electronics`, 'refine', `rareearth|electronics|3|${fee}`, '', re >= 3 ? '' : ' ')}</div></div>`;
 }
-acts.repair = () => { const st = stats(); const per = 5 * SHIP[P.ship].size; const can = Math.min(st.hullMax - P.hull, P.credits / per); P.hull += can; P.credits -= Math.round(can * per); app.world.player.hull = P.hull; };
-acts.refuel = () => { const st = stats(); const can = Math.min(st.fuelMax - P.fuel, P.credits / 85); P.fuel += can; P.credits -= Math.round(can * 85); };
-acts.selldata = () => { P.credits += P.data; msgs = [`The guild pays ${cr(P.data)} for your records.`]; if (FACTION[site.faction]) adjustRep(site.faction, Math.min(3, P.data / 2000)); P.data = 0; };
+acts.repair = () => { repairHull(); app.world.player.hull = P.hull; };
+acts.refuel = () => { refuelShip(); };
+acts.selldata = () => { msgs = [sellData(site)]; };
 acts.refine = v => {
-  const [from, to, ratio, fee] = v.split('|'); const n = Math.floor((P.cargo[from] || 0) / +ratio); if (!n) return;
-  const cost = n * +ratio * +fee; if (P.credits < cost) { msgs = ['You cannot cover the refining fee.']; return; }
-  P.credits -= cost; removeCargo(from, n * +ratio); P.cargo[to] = (P.cargo[to] || 0) + n;
-  msgs = [`Refined ${n * +ratio} t into ${n} t of ${COMMODITY[to].name}.`];
+  const [from, to, ratio, fee] = v.split('|');
+  const m = refine(from, to, +ratio, +fee); if (m) msgs = [m];
 };
 
 // market
@@ -260,8 +250,8 @@ function tMarket(): string {
   }
   return h + '</table><p class="dim">"low" and "high" mark what this economy exports cheaply and what it pays extra for.</p>';
 }
-acts.buy = v => { const [id, q] = v.split('|'); const pr = price(site, id, P.day); const n = Math.min(+q, cargoFree(), Math.floor(P.credits / pr)); if (n <= 0) { msgs = [cargoFree() <= 0 ? 'Your hold is full.' : 'You cannot afford that.']; return; } addCargo(id, n); P.credits -= n * pr; msgs = []; };
-acts.sell = v => { const [id, q] = v.split('|'); const n = Math.min(+q, P.cargo[id] || 0); if (n <= 0) return; const pr = Math.round(price(site, id, P.day) * (stock(site).includes(id) ? 0.93 : 1)); removeCargo(id, n); P.credits += n * pr; msgs = []; };
+acts.buy = v => { const [id, q] = v.split('|'); const err = buyCommodity(site, id, +q); msgs = err ? [err] : []; };
+acts.sell = v => { const [id, q] = v.split('|'); if ((P.cargo[id] || 0) <= 0 || +q <= 0) return; sellCommodity(site, id, +q); msgs = []; };
 
 // outfitter
 export function modInfo(m: ModuleDef): string {
@@ -302,11 +292,10 @@ function tOutfit(): string {
   return h + (list.length ? '' : '<p class="dim">Nothing in this category at this tech level.</p>');
 }
 acts.slot = v => { slotTab = v as Slot; };
-acts.fit = id => { const m = MODULE[id]; if (P.credits < m.cost || installBlock(SHIP[P.ship], P.mods, m)) return; P.mods.push(id); P.credits -= m.cost; app.world.refit(); msgs = []; };
+acts.fit = id => { if (!installModule(id)) return; app.world.refit(); msgs = []; };
 acts.unfit = i => {
-  const why = unfitBlock(+i); if (why) { msgs = [why]; return; }
-  const mods = P.mods.slice(); const [id] = mods.splice(+i, 1); const st = computeStats(SHIP[P.ship], mods);
-  P.mods = mods; P.credits += Math.round(MODULE[id].cost * 0.6); P.fuel = Math.min(P.fuel, st.fuelMax); app.world.refit(); msgs = [];
+  const why = sellModule(+i); if (why) { msgs = [why]; return; }
+  app.world.refit(); msgs = [];
 };
 
 // shipyard
@@ -367,7 +356,7 @@ function tBar(): string {
   return `<p>Low light, recycled air, and a dozen conversations that stop when you sit down and start again when you buy a round.</p>${tips.map(t => `<div class="card"><p>${t}</p></div>`).join('')}
     <div class="card site"><div><b>Buy a round</b><div class="dim">People here remember who is generous.</div></div>${btn('50 cr', 'round', '', 'sm', P.credits < 50 ? 'Broke' : (P.looted['bar' + s.id] === P.day ? 'Already did' : ''))}</div>`;
 }
-acts.round = () => { P.credits -= 50; P.looted['bar' + site.id] = P.day; if (FACTION[site.faction]) adjustRep(site.faction, 0.5); msgs = ['The room warms to you a little.']; };
+acts.round = () => { addCredits(-50); P.looted['bar' + site.id] = P.day; if (FACTION[site.faction]) adjustRep(site.faction, 0.5); msgs = ['The room warms to you a little.']; };
 
 // expeditions
 let ev: GameEvent | null = null; let evResult = ''; let evKey = '';
@@ -404,7 +393,7 @@ acts.choose = i => {
   const c = ev!.choices[+i]; if (choiceBlock(c, P.credits, stats() as any)) return; let x = Math.random(); let o: Outcome = c.outcomes[0];
   for (const oc of c.outcomes) { x -= oc.p; if (x <= 0) { o = oc; break; } }
   const r = new RNG(Date.now()); const st = stats(); const fx: string[] = [];
-  if (o.credits) { const v = Math.max(-P.credits, r.int(o.credits[0], o.credits[1])); P.credits += v; fx.push(`${v >= 0 ? '+' : ''}${cr(v)}`); }
+  if (o.credits) { const v = Math.max(-P.credits, r.int(o.credits[0], o.credits[1])); addCredits(v); fx.push(`${v >= 0 ? '+' : ''}${cr(v)}`); }
   if (o.cargo) { const want = r.int(o.cargo[1], o.cargo[2]) + (st.salvage && ev!.where === 'derelict' ? st.salvage : 0); const got = addCargo(o.cargo[0], want); fx.push(`+${got} t ${COMMODITY[o.cargo[0]].name}${got < want ? ' (hold full)' : ''}`); }
   if (o.hull) { const d = Math.round(st.hullMax * o.hull * (st.probes ? 0.7 : 1)); P.hull = Math.max(1, P.hull - d); app.world.player.hull = P.hull; fx.push(`-${d} hull`); }
   if (o.data) { const v = Math.round(r.int(o.data[0], o.data[1]) * (1 + st.probes * 0.25)); P.data += v; fx.push(`+${cr(v)} of survey data`); }
@@ -449,8 +438,8 @@ function menuRender(): string {
 }
 acts.rescue = () => { msgs = [callRescue().msg]; };
 acts.mtab = t => { mtab = t; msgs = []; refresh(true); };
-acts.jett = id => { delete P.cargo[id]; };
-acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) { P.missions = P.missions.filter(x => x !== m); adjustRep(m.faction, -3); } };
+acts.jett = id => { delete P.cargo[id]; bus.emit('cargoChanged', {}); };
+acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) abandon(m); };
 acts.plot = v => { P.routeTo = +v; msgs = [`Route plotted to ${galaxy()[+v].name}.`]; };
 acts.savenow = () => { save(); msgs = ['Game saved.']; };
 acts.quit = () => { save(); location.reload(); };

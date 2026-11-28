@@ -2,7 +2,8 @@
 import { RNG, makeName } from '../../core/util';
 import { COMMODITY, FACTION, SHIPS } from '../../content/tables';
 import { Site, galaxy, allSites, systemDetail, route } from './galaxy';
-import { P, Mission, adjustRep, removeCargo, cargoFree, stats, paxUsed, logLine } from './state';
+import { P, Mission, adjustRep, addCredits, removeCargo, cargoFree, stats, paxUsed, logLine } from './state';
+import { bus } from '../../core/events';
 
 function nearbySystems(from: number, maxJumps: number): { id: number; jumps: number }[] {
   const g = galaxy(); const seen = new Map<number, number>([[from, 0]]); const q = [from];
@@ -63,16 +64,21 @@ export function acceptBlock(m: Mission): string {
   if (m.type === 'survey' && !stats().scan) return 'Needs a survey scanner';
   return '';
 }
-export function accept(m: Mission) { P.missions.push({ ...m }); P.taken[m.id] = 1; }
+export function accept(m: Mission) { P.missions.push({ ...m }); P.taken[m.id] = 1; bus.emit('missionUpdated', { id: m.id, state: 'accepted' }); }
+
+/** Drops a contract the player gave up on. */
+export function abandon(m: Mission) { P.missions = P.missions.filter(x => x !== m); adjustRep(m.faction, -3); bus.emit('missionUpdated', { id: m.id, state: 'failed' }); }
 
 export function finish(m: Mission): string {
   if (m.deadline < P.day) { // late completion pays nothing
     P.missions = P.missions.filter(x => x.id !== m.id); adjustRep(m.faction, -4);
+    bus.emit('missionUpdated', { id: m.id, state: 'failed' });
     logLine(`Missed the deadline for "${m.title}"`);
     return `Mission failed (deadline passed): ${m.title}`;
   }
-  P.credits += m.reward; adjustRep(m.faction, m.type === 'bounty' ? 4 : 2);
+  addCredits(m.reward); adjustRep(m.faction, m.type === 'bounty' ? 4 : 2);
   P.missions = P.missions.filter(x => x.id !== m.id);
+  bus.emit('missionUpdated', { id: m.id, state: 'complete' });
   logLine(`Completed "${m.title}" for ${m.reward.toLocaleString()} cr`);
   return `Mission complete: ${m.title} (+${m.reward.toLocaleString()} cr)`;
 }
@@ -83,6 +89,7 @@ export function arriveAt(site: Site): string[] {
   for (const m of P.missions.slice()) {
     if (m.deadline < P.day) {
       P.missions = P.missions.filter(x => x.id !== m.id); adjustRep(m.faction, -4);
+      bus.emit('missionUpdated', { id: m.id, state: 'failed' });
       msgs.push(`Mission failed (deadline passed): ${m.title}`); continue;
     }
     if (m.done) { msgs.push(finish(m)); continue; }

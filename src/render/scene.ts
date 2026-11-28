@@ -3,18 +3,21 @@
 import * as THREE from 'three';
 import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, COMMODITIES } from '../content/tables';
 import { Body, SysDetail, systemDetail, updateOrbits, galaxy } from '../sim/game/galaxy';
-import { P, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from '../sim/game/state';
+import { bus } from '../core/events';
+import { P, addCredits, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from '../sim/game/state';
 import { RNG, TAU, clamp, angDiff, hashStr } from '../core/util';
+import type { AI, AIRole, Combatant } from '../sim/game/types';
+import { isHostile, canHit, resolveDamage, reactToHit } from '../sim/game/combat';
+import { pickHull, pirateMaxSize, pickDestination, acquireTarget } from '../sim/game/ai';
+import { nextHop as routeNextHop, jumpLimitFor } from '../sim/game/navigation';
 import { disposeObject, removeAndDispose, keep, resourceCounts } from './dispose';
 import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometry, glowSprite, shipLength, ROID_COLORS } from './meshes';
 
-export interface Ship {
-  id: number; def: ShipDef; mods: string[]; st: Stats; weapons: { m: ModuleDef; w: WeaponDef; cd: number; beam?: THREE.Mesh }[];
-  x: number; z: number; vx: number; vz: number; rot: number; bank: number; thrust: number;
-  hull: number; shield: number; energy: number; faction: string; name: string; isPlayer: boolean;
-  ai: AI | null; mesh: THREE.Group; radius: number; dead: boolean; angry: boolean; bounty: number; missionId?: string; cruiseF: number;
+/** A ship in the scene: the rules-facing Combatant plus its meshes. */
+export interface Ship extends Combatant {
+  mods: string[]; weapons: { m: ModuleDef; w: WeaponDef; cd: number; beam?: THREE.Mesh }[];
+  bank: number; thrust: number; name: string; mesh: THREE.Group;
 }
-interface AI { role: 'trader' | 'patrol' | 'pirate' | 'miner'; state: 'travel' | 'attack' | 'flee' | 'leave'; tgt: Ship | null; dest: Body | null; think: number; leaveA: number; }
 export interface Roid { x: number; z: number; ox: number; oz: number; field: Body; r: number; hp: number; type: string; mesh: THREE.Mesh; acc: number; spin: number; dead: boolean; }
 interface Shot { x: number; z: number; vx: number; vz: number; life: number; w: WeaponDef; owner: Ship; mesh: THREE.Object3D; tgt: Ship | null; }
 interface Pickup { x: number; z: number; vx: number; vz: number; id: string; qty: number; mesh: THREE.Mesh; life: number; }
@@ -149,26 +152,14 @@ export class World {
     this.player.hull = Math.min(P.hull, this.player.st.hullMax); this.player.shield = this.player.st.shieldMax; this.player.energy = this.player.st.ecap;
   }
 
-  jumpLimit() { return this.det.sys.star.radius * 2 + 3200; }
+  jumpLimit() { return jumpLimitFor(this.det.sys.star.radius); }
 
   // ------------------------------------------------------------ NPC population
 
-  private pickHull(faction: string, role: 'trader' | 'patrol' | 'pirate' | 'miner', maxSize: number): ShipDef {
-    const want = role === 'trader' ? ['trade', 'civ'] : role === 'miner' ? ['mine'] : ['war'];
-    const cap = role === 'pirate' ? Math.max(40000, shipValue() * 2.2) : Infinity;
-    let pool = SHIPS.filter(s => want.includes(s.role) && s.size <= maxSize && s.cost <= cap && (s.faction === faction || (!s.faction && !FACTION[faction]?.pirate) || (FACTION[faction]?.pirate && !s.faction && s.size === 1 && role === 'pirate')));
-    if (role !== 'trader' && role !== 'miner') { const own = pool.filter(s => s.faction === faction); if (own.length && this.rng.chance(0.6)) pool = own; }
-    if (!pool.length) pool = SHIPS.filter(s => !s.faction && s.size === 1);
-    // Small ships are far more common than capital ships.
-    const w = pool.map(s => [1, 0.35, 0.08][s.size - 1]); let tot = w.reduce((a, b) => a + b, 0); let x = this.rng.next() * tot;
-    for (let i = 0; i < pool.length; i++) { x -= w[i]; if (x <= 0) return pool[i]; }
-    return pool[0];
-  }
-
-  spawn(role: 'trader' | 'patrol' | 'pirate' | 'miner', faction: string, x: number, z: number, hull?: ShipDef): Ship {
+  spawn(role: AIRole, faction: string, x: number, z: number, hull?: ShipDef): Ship {
     const sys = this.det.sys;
-    const maxSize = role === 'pirate' ? (shipValue() < 90000 ? 1 : shipValue() < 600000 ? 2 : 3) : 3;
-    const def = hull || this.pickHull(faction, role, maxSize);
+    const maxSize = role === 'pirate' ? pirateMaxSize(shipValue()) : 3;
+    const def = hull || pickHull(faction, role, maxSize, shipValue(), this.rng);
     const mods = autoFit(def, Math.max(1, role === 'pirate' ? Math.ceil(sys.danger * 3) : sys.tech), this.rng.int(1, 1e9));
     const f = FACTION[faction];
     const s = this.makeShip(def, mods, faction, `${f.short} ${def.name}`, f.color, { role, state: 'travel', tgt: null, dest: null, think: this.rng.next(), leaveA: this.rng.range(0, TAU) });
@@ -178,13 +169,9 @@ export class World {
     return s;
   }
 
-  private sitesBodies() { return this.det.bodies.filter(b => b.sites.some(s => s.services.includes('market') || s.services.includes('fuel'))); }
   private pickDest(s: Ship) {
-    const ai = s.ai!; const b = this.det.bodies;
-    const ports = this.sitesBodies();
-    if (ai.role === 'miner') { const f = b.filter(x => x.kind === 'field'); ai.dest = this.rng.chance(0.5) && f.length ? this.rng.pick(f) : ports.length ? this.rng.pick(ports) : null; }
-    else if (ai.role === 'trader') ai.dest = ports.length && this.rng.chance(0.75) ? this.rng.pick(ports) : null;
-    else ai.dest = this.rng.pick(b.filter(x => x.kind !== 'star'));
+    const ai = s.ai!;
+    ai.dest = pickDestination(ai.role, this.det.bodies, this.rng);
     ai.state = ai.dest ? 'travel' : 'leave';
   }
 
@@ -220,17 +207,7 @@ export class World {
 
   // ------------------------------------------------------------ relations
 
-  hostile(a: Ship, b: Ship): boolean {
-    if (a === b) return false;
-    if (a.isPlayer || b.isPlayer) {
-      const o = a.isPlayer ? b : a;
-      if (o.angry) return true;
-      const f = FACTION[o.faction];
-      return f.pirate ? rep(o.faction) < 25 : rep(o.faction) <= -30;
-    }
-    const fa = FACTION[a.faction], fb = FACTION[b.faction];
-    return fa.enemies.includes(b.faction) || fb.enemies.includes(a.faction);
-  }
+  hostile(a: Ship, b: Ship): boolean { return isHostile(a, b); }
   hostileNear(range: number): Ship | null {
     const p = this.player; let best: Ship | null = null, bd = range * range;
     for (const s of this.ships) { if (s === p || s.dead || !this.hostile(p, s)) continue; const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < bd) { bd = d; best = s; } }
@@ -387,12 +364,7 @@ export class World {
       const fighter = ai.role === 'patrol' || ai.role === 'pirate';
       if (ai.tgt && (ai.tgt.dead || (ai.tgt.x - s.x) ** 2 + (ai.tgt.z - s.z) ** 2 > 4500 ** 2)) { ai.tgt = null; if (ai.state !== 'leave') ai.state = 'travel'; }
       if (fighter && !ai.tgt) {
-        let best: Ship | null = null, bd = 2600 ** 2;
-        for (const o of this.ships) {
-          if (o.dead || !this.hostile(s, o)) continue;
-          if (ai.role === 'pirate' && o.ai && (o.ai.role === 'pirate')) continue;
-          const d = (o.x - s.x) ** 2 + (o.z - s.z) ** 2; if (d < bd) { bd = d; best = o; }
-        }
+        const best = acquireTarget(s, this.ships);
         if (best) { ai.tgt = best; ai.state = 'attack'; }
       }
       if (ai.state === 'attack' && s.hull < st.hullMax * 0.22 && ai.role === 'pirate' && s.faction !== 'ashen') ai.state = 'flee';
@@ -410,13 +382,13 @@ export class World {
       const side = Math.sin(s.id * 1.7 + P.clock * 0.3) * st.speed * 0.4;
       this.assist(s, t.vx * 0.5 + dx / dist * want - dz / dist * side, t.vz * 0.5 + dz / dist * want + dx / dist * side, face, dt);
       const aimed = Math.abs(angDiff(s.rot, face)) < 0.28;
-      this.fireWeapons(s, aimed && dist < range * 1.05, aimed && dist < 2000, t, dt);
+      this.fireWeapons(s, aimed && dist < range * 1.05, aimed && dist < 2000, t as Ship, dt);
     } else if (ai.state === 'flee' || ai.state === 'leave') {
       const a = ai.state === 'flee' && ai.tgt ? Math.atan2(s.z - ai.tgt.z, s.x - ai.tgt.x) : ai.leaveA;
       s.cruiseF = clamp(s.cruiseF + (ai.state === 'leave' ? 0.4 : 0.15) * dt, 0, 0.5);
       const sp = this.maxSpeed(s);
       this.assist(s, Math.cos(a) * sp, Math.sin(a) * sp, a, dt);
-      this.fireWeapons(s, false, false, ai.tgt, dt);
+      this.fireWeapons(s, false, false, ai.tgt as Ship | null, dt);
       if (Math.hypot(s.x, s.z) > this.det.extent + 6000 || (ai.state === 'leave' && Math.hypot(s.x, s.z) > this.jumpLimit() + 2500 && s.cruiseF >= 0.45)) { this.flash(s.x, s.z, 0x9fd0ff, 160); s.dead = true; }
     } else if (ai.dest) {
       const b = ai.dest; const dx = b.x - s.x, dz = b.z - s.z, dist = Math.hypot(dx, dz) || 1; const stopR = b.radius + 120;
@@ -470,17 +442,14 @@ export class World {
         const len = missile ? 10 : 7 + w.dmg * 0.25; mesh.scale.set(len, missile ? 3 : 1.8, missile ? 3 : 1.8);
         this.scene.add(mesh);
         const sp = missile ? w.speed * 0.5 : w.speed;
+        bus.emit('weaponFired', { shipId: String(s.id), weapon: w, x: s.x, z: s.z });
         this.shots.push({ x: s.x + Math.cos(dir) * s.radius, z: s.z + Math.sin(dir) * s.radius, vx: s.vx + Math.cos(dir) * sp, vz: s.vz + Math.sin(dir) * sp,
           life: w.range / w.speed, w, owner: s, mesh, tgt: missile ? tgt : null });
       }
     }
   }
 
-  private canHit(owner: Ship, s: Ship): boolean {
-    if (s === owner || s.dead) return false;
-    if (owner.isPlayer) return this.hostile(owner, s) || s === this.target;
-    return this.hostile(owner, s) || s === owner.ai?.tgt;
-  }
+  private canHit(owner: Ship, s: Ship): boolean { return canHit(owner, s, this.target); }
 
   private fireBeam(s: Ship, wp: Ship['weapons'][0], dir: number, dt: number) {
     const w = wp.w; const cx = Math.cos(dir), cz = Math.sin(dir);
@@ -534,27 +503,22 @@ export class World {
 
   damage(s: Ship, amt: number, w: WeaponDef | null, by: Ship | null) {
     if (s.dead) return;
-    if (s.isPlayer && by) amt *= 0.7;
     const wasHostile = by?.isPlayer ? this.hostile(by, s) : true;
-    if (w && s.shield > 0) {
-      const sd = amt * w.shield;
-      if (s.shield >= sd) { s.shield -= sd; amt = 0; } else { amt *= 1 - s.shield / sd; s.shield = 0; }
-    }
-    if (amt > 0) s.hull -= amt * (w ? w.hull : 1) * (1 - s.st.resist);
+    const res = resolveDamage(s, amt, w, by);
+    bus.emit('hit', { targetId: String(s.id), dmg: res.hullLost, shield: res.shieldHit, x: s.x, z: s.z });
     if (by && s.ai) {
       if (by.isPlayer && !s.angry) {
         s.angry = true;
         if (!wasHostile) { adjustRep(s.faction, -6); this.on.toast(`${FACTION[s.faction].short} will remember that`); for (const o of this.ships) if (o.faction === s.faction && (o.x - s.x) ** 2 + (o.z - s.z) ** 2 < 3500 ** 2) o.angry = true; }
       }
-      const fighter = s.ai.role === 'patrol' || s.ai.role === 'pirate';
-      if (fighter) { if (!s.ai.tgt || Math.random() < 0.02) { s.ai.tgt = by; s.ai.state = 'attack'; } }
-      else if (s.ai.state !== 'flee') { s.ai.tgt = by; s.ai.state = 'flee'; }
+      reactToHit(s, by, Math.random());
     }
     if (s.hull <= 0) this.kill(s, by);
   }
 
   private kill(s: Ship, by: Ship | null) {
     s.dead = true;
+    bus.emit('shipDestroyed', { shipId: String(s.id), size: s.def.size, faction: s.faction, byPlayer: !!by?.isPlayer });
     const L = s.radius * 2;
     this.flash(s.x, s.z, 0xffc070, L * 5, 0.9); this.flash(s.x, s.z, 0xffffff, L * 2.5, 0.4);
     for (let i = 0; i < 4; i++) this.flash(s.x + this.rng.range(-L, L), s.z + this.rng.range(-L, L), 0xff8040, L * this.rng.range(1, 2.5), this.rng.range(0.4, 1));
@@ -563,7 +527,7 @@ export class World {
       P.kills++;
       const f = FACTION[s.faction];
       if (f.pirate) {
-        if (s.bounty) { P.credits += s.bounty; this.on.toast(`${s.name} destroyed. Bounty ${s.bounty.toLocaleString()} cr`); }
+        if (s.bounty) { addCredits(s.bounty); this.on.toast(`${s.name} destroyed. Bounty ${s.bounty.toLocaleString()} cr`); }
         const lf = this.det.sys.faction; if (FACTION[lf] && !FACTION[lf].pirate) adjustRep(lf, 1.5);
         adjustRep(s.faction, -2);
       } else { adjustRep(s.faction, -14); this.on.toast(`${s.name} destroyed. ${f.short} standing falls`); }
@@ -631,17 +595,7 @@ export class World {
 
   // ------------------------------------------------------------ context actions and jumps
 
-  nextHop(): number {
-    if (P.routeTo === null || P.routeTo === P.sys) return -1;
-    const g = galaxy();
-    if (g[P.sys].links.includes(P.routeTo)) return P.routeTo;
-    // breadth-first search for the first step toward the destination
-    const prev = new Map<number, number>([[P.sys, -1]]); const q = [P.sys];
-    while (q.length) { const c = q.shift()!; if (c === P.routeTo) break; for (const l of g[c].links) if (!prev.has(l)) { prev.set(l, c); q.push(l); } }
-    let c = P.routeTo; if (!prev.has(c)) return -1;
-    while (prev.get(c) !== P.sys) c = prev.get(c)!;
-    return c;
-  }
+  nextHop(): number { return routeNextHop(P.sys, P.routeTo); }
   jumpCost() { return jumpCostOf(this.player.st); }
 
   private updateContext() {
@@ -667,6 +621,7 @@ export class World {
   startJump() {
     const hop = this.nextHop(); if (hop < 0 || this.jumping > 0) return;
     if (this.hostileNear(1200)) { this.on.toast('Cannot spool the jump drive under fire'); return; }
+    bus.emit('jumpStart', {});
     this.jumpTo = hop; this.jumping = 3.2 * (1 - this.player.st.jump * 0.6); this.autopilot = false; this.cruise = false;
     this.on.toast(`Jump drive spooling: ${galaxy()[hop].name}`);
   }
@@ -681,7 +636,7 @@ export class World {
       if (!P.visited.includes(P.sys)) P.visited.push(P.sys);
       P.day += 1 + Math.round(Math.hypot(to.x - sys.x, to.y - sys.y) / 90);
       if (P.routeTo === P.sys) P.routeTo = null;
-      P.pos = null; this.load(P.sys, from); this.on.jumped(from);
+      P.pos = null; this.load(P.sys, from); bus.emit('jumpArrived', { systemId: P.sys }); this.on.jumped(from);
     }
   }
 

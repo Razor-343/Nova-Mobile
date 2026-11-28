@@ -2,6 +2,7 @@
 import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COMMODITY } from '../../content/tables';
 import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
+import { bus } from '../../core/events';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -97,12 +98,20 @@ export function cargoUsed(): number {
 export function cargoFree(): number { return computeStats(SHIP[P.ship], P.mods).cargo - cargoUsed(); }
 export function addCargo(id: string, qty: number): number {
   const n = Math.max(0, Math.min(qty, cargoFree()));
-  if (n > 0) P.cargo[id] = (P.cargo[id] || 0) + n;
+  if (n > 0) { P.cargo[id] = (P.cargo[id] || 0) + n; bus.emit('cargoChanged', {}); }
   return n;
 }
 export function removeCargo(id: string, qty: number) {
   P.cargo[id] = (P.cargo[id] || 0) - qty;
   if (P.cargo[id] <= 0) delete P.cargo[id];
+  bus.emit('cargoChanged', {});
+}
+
+/** Changes the player's credits and announces it. Every credit movement should go through here. */
+export function addCredits(delta: number) {
+  if (!delta) return;
+  P.credits += delta;
+  bus.emit('creditsChanged', { delta });
 }
 export function paxUsed(): number { return P.missions.reduce((n, m) => n + (m.pax && !m.done ? m.pax : 0), 0); }
 export function hasIllegal(): number {
@@ -115,8 +124,9 @@ export function rep(f: string): number { return P.rep[f] ?? 0; }
 export function adjustRep(f: string, d: number) {
   if (!FACTION[f]) return;
   P.rep[f] = clamp((P.rep[f] ?? 0) + d, -100, 100);
+  bus.emit('repChanged', { faction: f, delta: d });
   // Hurting a faction pleases its enemies a little, and the reverse.
-  for (const e of FACTION[f].enemies) if (FACTION[e] && !FACTION[e].pirate) P.rep[e] = clamp((P.rep[e] ?? 0) - d * 0.25, -100, 100);
+  for (const e of FACTION[f].enemies) if (FACTION[e] && !FACTION[e].pirate) { P.rep[e] = clamp((P.rep[e] ?? 0) - d * 0.25, -100, 100); bus.emit('repChanged', { faction: e, delta: -d * 0.25 }); }
 }
 export function repLabel(v: number): string {
   return v <= -60 ? 'Kill on sight' : v <= -30 ? 'Hostile' : v < -5 ? 'Distrusted' : v < 15 ? 'Neutral' : v < 40 ? 'Friendly' : v < 75 ? 'Trusted' : 'Honoured';
@@ -146,7 +156,7 @@ export function buyShip(id: string, tech: number): { ok: boolean; msg: string } 
   if (st.cabins < paxUsed()) return { ok: false, msg: `The ${d.name}'s standard fit has too few cabins for your passengers.` };
   const old = computeStats(SHIP[P.ship], P.mods);
   const hullF = clamp(P.hull / old.hullMax, 0, 1), fuelF = clamp(P.fuel / old.fuelMax, 0, 1);
-  P.credits -= net; P.ship = id; P.mods = mods; P.hull = Math.max(1, st.hullMax * hullF); P.fuel = st.fuelMax * fuelF;
+  addCredits(-net); P.ship = id; P.mods = mods; P.hull = Math.max(1, st.hullMax * hullF); P.fuel = st.fuelMax * fuelF;
   logLine(`Bought a ${d.name}`);
   return { ok: true, msg: `The ${d.name} is yours. Check the outfitter before you launch.` };
 }
@@ -176,7 +186,7 @@ export function callRescue(): { ok: boolean; msg: string } {
   if (P.fuel >= jc) return { ok: false, msg: 'You have enough fuel to jump. No rescue needed.' };
   const units = Math.min(st.fuelMax, jc * 3) - P.fuel;
   const fee = Math.min(P.credits, Math.round(units * 85 * 2));
-  P.credits -= fee; P.fuel += units; P.day += 2; P.rescues++;
+  addCredits(-fee); P.fuel += units; P.day += 2; P.rescues++;
   logLine(`Distress call answered: ${fee.toLocaleString()} cr for ${units.toFixed(1)} fuel`);
   return { ok: true, msg: `A fuel tanker answers your distress call. ${fee ? `Fee ${fee.toLocaleString()} cr` : 'No fee: you had no credits to take'}, ${units.toFixed(1)} fuel delivered, two days lost.` };
 }
