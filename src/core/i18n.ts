@@ -41,6 +41,7 @@ addLocale('en', {
   'hud.cruiseBlocked': 'Cruise drive disrupted: hostile contact nearby',
   'hud.cannotJump': 'Cannot jump: {reason}',
   'hud.asteroid': 'Asteroid',
+  'hud.menu': 'Menu', 'hud.shake': 'SHAKE', 'hud.damageNumbers': 'DMG#', 'hud.shakeOn': 'Screen shake on', 'hud.shakeOff': 'Screen shake off', 'hud.dmgOn': 'Damage numbers on', 'hud.dmgOff': 'Damage numbers off', 'hud.incoming': 'Incoming missile',
   // in-flight menu
   'menu.tab.ship': 'Ship', 'menu.tab.cargo': 'Cargo', 'menu.tab.missions': 'Contracts', 'menu.tab.factions': 'Standing', 'menu.tab.log': 'Log', 'menu.tab.game': 'Game',
   'menu.resume': 'Resume',
