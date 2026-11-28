@@ -49,6 +49,6 @@ export function salvo(seed: number, n: number, mounts = 1, range = 1400) {
     passive: true, gun: undefined, pd: undefined, countermeasures: undefined,
     missiles: { count: n, warhead: ammo('pay-blastfrag'), calibreMm: 178, interval: 1e9 },
   }));
-  for (let i = 0; i < n; i++) sb.launch(atk, def, { ...DEFAULT_MISSILE, seeker: 'command' });
+  for (let i = 0; i < n; i++) sb.launch(atk, def, { ...DEFAULT_MISSILE, seeker: 'command', cruiseSpeed: 300 });
   return { sb, def, atk };
 }
