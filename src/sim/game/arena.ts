@@ -26,7 +26,7 @@ export const AMMO_RESERVE = 20;
 export const TANK_FRACTION = 0.6;
 export const EXHAUST_VELOCITY = 60000;
 /** Scooped reaction mass regained per second as a fraction of the tank, so a drained ship is never stranded. */
-export const SCOOP_REGEN = 0.01;
+export const SCOOP_REGEN = 0.0005;
 /** Collision body ids for asteroids start here, well above any ship id. */
 export const ROID_ID_BASE = 1 << 20;
 
@@ -268,7 +268,7 @@ export class Arena {
     P.clock += dt;
     updateOrbits(this.det, P.clock);
     this.updatePlayer(dt);
-    for (const s of this.ships) if (!s.isPlayer && !s.dead) this.updateAI(s, dt);
+    for (const s of this.ships) if (!s.isPlayer && !s.dead && s.ai) this.updateAI(s, dt);
     for (const s of this.ships) if (!s.dead) this.govern(s, dt);
     this.updateRoids(dt);
     this.steerMissiles(dt);

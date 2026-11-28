@@ -65,3 +65,37 @@ for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landsc
     expect(overlap).toBe(false);
   });
 }
+
+// Design 3.6 smoke sequence: fly, dock, save, reload, continue. Runs against the dev server (window.__game).
+test('fly, dock, save, reload and continue restores the same game', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+  await page.goto('http://localhost:5191/?debug');
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await page.getByText('New game').click();
+  await page.waitForFunction(() => (window as any).__game);
+  const state = () => page.evaluate(() => { const g = (window as any).__game; const p = g.world.player; return { speed: Math.hypot(p.vx, p.vz), x: p.x, z: p.z, dv: g.world.deltaV(), tick: g.world.arena.sim.tick, assist: g.world.assist }; });
+  // Fly: hold forward thrust; the fixed-step sim advances, the ship accelerates and spends reaction mass.
+  const s0 = await state();
+  await page.keyboard.down('ArrowUp'); await page.waitForTimeout(1500); await page.keyboard.up('ArrowUp');
+  const s1 = await state();
+  expect(s1.tick).toBeGreaterThan(s0.tick + 30); expect(s1.speed).toBeGreaterThan(s0.speed); expect(s1.dv).toBeLessThan(s0.dv);
+  // Flight assist toggle.
+  await page.keyboard.press('KeyZ'); expect((await state()).assist).toBe(false);
+  await page.keyboard.press('KeyZ'); expect((await state()).assist).toBe(true);
+  // Dock at the nearby trade hub through the context button.
+  await page.waitForFunction(() => (window as any).__game.world.context.kind === 'body', null, { timeout: 30000 }).catch(() => { });
+  await page.evaluate(() => { const g = (window as any).__game; const w = g.world; const hub = w.det.bodies.find((b: any) => b.sub === 'tradehub'); w.player.x = hub.x + 120; w.player.z = hub.z; w.player.vx = w.player.vz = 0; });
+  await page.waitForFunction(() => (window as any).__game.world.context.kind === 'body');
+  await page.locator('#k-ctx').click();
+  await expect(page.locator('#overlay button[data-a="depart"]')).toBeVisible();
+  const before = await page.evaluate(() => { const P = (window as any).__game.P(); return { credits: P.credits, day: P.day, sys: P.sys, name: P.name }; });
+  await page.locator('#overlay button[data-a="depart"]').click(); // saves
+  await page.reload();
+  await page.getByText('Continue').click();
+  await page.waitForFunction(() => (window as any).__game);
+  const after = await page.evaluate(() => { const P = (window as any).__game.P(); return { credits: P.credits, day: P.day, sys: P.sys, name: P.name }; });
+  expect(after).toEqual(before);
+  expect((await state()).tick).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
