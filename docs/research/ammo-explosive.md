@@ -1,7 +1,45 @@
 # Explosive ammunition
 
-## `pdc20-heif` - 20x102 mm semi-armour-piercing high-explosive incendiary
-Analogue: PGU-28/B SAPHEI. About 100 g projectile with a small HE/incendiary fill and delay fuze, about 1,050 m/s. Excellent against missiles and aircraft skin, poor against thick armour: game penetration 0.7, velocity factor 1.02.
+Blast, fragmentation, incendiary and shaped-charge shells.
 
-## Payload note: `torp-blast`
-Mass 1,675 kg is the whole weapon (Mk 48 ADCAP), with a 292 kg PBXN-103 warhead; see `weapons-torpedo.md`. Game penetration 2.0 reflects keel-burst blast and fragmentation rather than a shaped charge.
+## `pdc20-heif` - Hail Burst Round
+Analogue: PGU-28/B 20x102 mm semi-armour-piercing high-explosive incendiary.
+
+Existing seed record, kept as is.
+
+Game figures: velocity factor 1.02, penetration 0.7, price 6. Strength: Bursts inside thin skins: strong against missiles and light craft. Cost: Cannot hurt armour.
+
+## `he-blast` - Plain High-Explosive Shell
+Analogue: OTO Melara 76/62 mm HE shell (about 6.3 kg, 0.7 kg fill).
+
+Reference shell: 76 mm, about 6.3 kg with about 0.7 kg of explosive. Penetration 0.6.
+
+Game figures: velocity factor 0.95, penetration 0.6, price 14. Strength: Blast hurts exposed hardpoints and sensors. Cost: Spends its blast on the surface: bounces off thick armour.
+
+## `he-frag` - Fragmentation Shell
+Analogue: HE-FRAG 76 mm, 57 mm Mk 295 and 40 mm 3P shells.
+
+Thin case, large fragment count; lethal radius about 20 m for the 76 mm reference. Penetration 0.4.
+
+Game figures: velocity factor 0.97, penetration 0.4, price 16. Strength: Fighter and missile killer: wide lethal cloud. Cost: Fragments do nothing to armour, and are weak at long range.
+
+## `hei` - Incendiary Burst Shell
+Analogue: PGU-28/B and 40 mm HEI-T shells (high-explosive incendiary, tracer).
+
+Zirconium or magnesium fill; fires burn components for several seconds. Penetration 0.9.
+
+Game figures: velocity factor 1.0, penetration 0.9, price 18. Strength: Fires in magazines and fuel tanks cripple a frigate. Cost: Fire needs air and fuel: weak on sealed, armoured capitals.
+
+## `saphe` - Delay-Burst Piercing Shell
+Analogue: PGU-28/B semi-armour-piercing high-explosive incendiary; 40 mm Mk 2 SAPHE.
+
+Thick base with a delayed base fuze, about 10% fill. Penetration 1.2.
+
+Game figures: velocity factor 1.0, penetration 1.2, price 22. Strength: Bursts inside light armour for bigger damage than AP. Cost: Overpenetrates fighters, stops at heavy plate.
+
+## `heat-shell` - Shaped-Charge Shell
+Analogue: 76 mm HEAT shell; 105 mm M456 HEAT-T; 30 mm HEAT on the 2A42.
+
+Copper-liner hollow charge, penetration about 3.0 in game terms against steel; the jet is slow and spent against spaced or reactive plate.
+
+Game figures: velocity factor 0.8, penetration 3.0, price 60. Strength: Defeats thick steel at any range, independent of velocity. Cost: Slow, spent against reactive and Whipple shielding.

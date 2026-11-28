@@ -6,3 +6,17 @@ Analogues for the `armor` and `reactive` module families:
 - Reactive armour: explosive reactive armour (ERA) tiles, which disrupt shaped-charge jets and long-rod penetrators. Effective against HEAT-type payloads, much less so against slow large kinetic slugs.
 
 The prototype stats are balance values (hull bonus, damage resist fraction). Penetration values in ammo records (baseline ball = 1.0) are the relative scale future armour mechanics will compare against. See `scaling.md`.
+
+## Armour material classes (`ArmourMaterial`, ISL-30)
+
+Ammo records carry `armourMult`: effectiveness against each class (1 = neutral). The sim multiplies it into penetration and damage. Values are balance numbers anchored to the behaviours below.
+
+- `steel`: rolled homogeneous armour (RHA). The baseline. Kinetic rods and shaped charges do best here (rod multipliers 1.4-1.7, HEAT 1.6-1.7).
+- `composite`: layered ceramic/steel/polymer laminate, about 1.5-3x RHA by mass against kinetic rounds, better still against shaped charges. Multipliers for ball and AP drop to 0.4-0.9.
+- `ceramic`: monolithic or tiled ceramic (alumina, boron carbide, silicon carbide). Shatters small and medium penetrators, weaker against heavy long rods and tungsten. Also resists laser heating (ablative); lasers 0.3.
+- `whipple`: spaced Whipple/stuffed shield, the standard answer to hypervelocity debris and shaped-charge jets. A sacrificial bumper breaks up the projectile or disrupts the jet before the main plate. HEAT 0.5, long rods 0.9-1.0 (a long rod survives a thin bumper).
+- `reactive`: explosive reactive armour tiles. Disrupt shaped-charge jets (HEAT 0.3) and long rods (APFSDS 0.7); little effect on ball, HE or lasers (1.0). Heavy slugs 0.9.
+
+Real analogues: RHA (MIL-A-12560), Chobham-type composite, alumina/silicon-carbide ceramic tiles (Dragon Skin-class for personal armour, 14-30 mm), the Whipple shield (Fred Whipple, 1946; ISS micrometeoroid shields), ERA (Kontakt-1 / M19 and Relikt-class tiles).
+
+Penetration scale: baseline ball = 1.0. Dedicated penetrators (APDS 2.2, APFSDS 2.8, sabot slug 4.0, tungsten 4.2, DU 4.8) and HEAT (3.0-3.5) sit above; blast and fragmentation (0.4-0.6) below. See the per-record notes in `ammo-*.md`.

@@ -10,6 +10,9 @@
 //   4. ref           weapons, ammo, drive modules and armour modules carry { analogue, researchDoc }, the doc path is
 //                    under docs/research/ and (if fileExists is given) exists
 //   5. orphans       see below
+//   6. combat data   every weapon has a defaultAmmo; every ammo states strength, drawback and 0..1 suitability for each
+//                    engagement class (the A7 balance matrix inputs); availability names real factions; with `readDoc`,
+//                    each weapon/ammo id appears in backticks in its research document
 //
 // ORPHAN, precisely. An id is an orphan when it is declared but nothing can ever reach it:
 //   - module / weapon / ammo: not marked `core: true` (declared base content sold by default outfitters) AND not
@@ -19,10 +22,14 @@
 //   - chain step: not reachable from the chain's `start` by following `next` links.
 // Hulls, factions and events are roots (always reachable); they are not orphan-checked.
 
-import { SLOTS, WEAPON_FAMILIES, HARDPOINT_SIZES } from './schema';
+import { SLOTS, WEAPON_FAMILIES, HARDPOINT_SIZES, ENGAGEMENT_CLASSES, ARMOUR_MATERIALS, FUZE_KINDS, WARHEAD_KINDS, SEEKER_KINDS } from './schema';
 import type { ContentPack } from './schema';
 
-export interface ValidateOptions { fileExists?: (repoRelativePath: string) => boolean; }
+export interface ValidateOptions {
+  fileExists?: (repoRelativePath: string) => boolean;
+  /** Returns the text of a research document (undefined if missing). Enables the check that the document names each weapon/ammo id. */
+  readDoc?: (repoRelativePath: string) => string | undefined;
+}
 export interface ValidationResult { ok: boolean; errors: string[]; }
 
 type Check = (v: unknown, path: string, e: string[]) => void;
@@ -46,6 +53,16 @@ const range = (v: unknown, p: string, e: string[]) => {
 const obj = (fields: Record<string, Check>): Check => (v, p, e) => {
   if (!isObj(v)) { e.push(`${p}: expected object`); return; }
   for (const k of Object.keys(fields)) fields[k](v[k], `${p}.${k}`, e);
+};
+
+const unit: Check = (v, p, e) => { if (!fin(v) || v < 0 || v > 1) e.push(`${p}: expected number in 0..1`); };
+const table = (keys: readonly string[], c: Check): Check => (v, p, e) => {
+  if (!isObj(v)) { e.push(`${p}: expected object`); return; }
+  for (const k of Object.keys(v)) { if (!keys.includes(k)) e.push(`${p}.${k}: unknown key (expected ${keys.join('|')})`); else c(v[k], `${p}.${k}`, e); }
+};
+const fullTable = (keys: readonly string[], c: Check): Check => (v, p, e) => {
+  table(keys, c)(v, p, e);
+  if (isObj(v)) for (const k of keys) if (v[k] === undefined) e.push(`${p}.${k}: required`);
 };
 
 const REF: Check = obj({ analogue: str, researchDoc: str });
@@ -75,10 +92,15 @@ const SCHEMA = {
   weapon: obj({
     id: str, name: str, desc: str, family: oneOf(WEAPON_FAMILIES), hardpoint: oneOf(HARDPOINT_SIZES), calibreMm: pos, mass: pos,
     powerDraw: nonneg, rpm: pos, muzzleVelocity: nonneg, rangeM: pos, cost: nonneg, tech: int, defaultAmmo: opt(str), ref: REF, core: opt(bool),
+    heatPerShot: opt(nonneg), chargeTimeS: opt(nonneg), barrelWearPerShot: opt((v, p, e) => { if (!fin(v) || v < 0 || v > 1) e.push(`${p}: expected fraction 0..1`); }),
+    seeker: opt(oneOf(SEEKER_KINDS)), ecmSusceptibility: opt(unit), vsClass: opt(table(ENGAGEMENT_CLASSES, nonneg)), magazine: opt(pos), spreadMrad: opt(nonneg),
   }),
   ammo: obj({
     id: str, name: str, desc: str, kind: oneOf(['kinetic', 'explosive', 'fuzed', 'special', 'payload']), families: arr(oneOf(WEAPON_FAMILIES)),
     calibreMm: range, massKg: pos, velocityFactor: pos, penetration: nonneg, price: nonneg, illegal: opt(bool), ref: REF, core: opt(bool),
+    refCalibreMm: opt(pos), warhead: opt(oneOf(WARHEAD_KINDS)), fuze: opt(oneOf(FUZE_KINDS)), fillKg: opt(nonneg), blastRadiusM: opt(nonneg),
+    armourMult: opt(fullTable(ARMOUR_MATERIALS, nonneg)), vsClass: opt(fullTable(ENGAGEMENT_CLASSES, nonneg)), suitability: opt(fullTable(ENGAGEMENT_CLASSES, unit)),
+    strength: opt(str), drawback: opt(str), availability: opt(arr(str)), tracer: opt(bool), seeker: opt(oneOf(SEEKER_KINDS)), ecmSusceptibility: opt(unit), signature: opt(pos),
   }),
   event: obj({ id: str, where: oneOf(['ruins', 'wild', 'derelict']), title: str, text: str, choices: arr(obj({ ...CHOICE_FIELDS, outcomes: arr(obj(OUTCOME_FIELDS)) })) }),
   chain: obj({
@@ -191,6 +213,21 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   for (const m of pack.modules) {
     if (m.kind === 'drive' || m.kind === 'armour') checkRef(`modules[${m.id}]`, m.ref);
     else if (m.ref) checkRef(`modules[${m.id}]`, m.ref);
+  }
+
+  // 6. combat data -------------------------------------------------------
+  for (const w of pack.weapons) if (!w.defaultAmmo) e.push(`weapons[${w.id}].defaultAmmo: required (every weapon needs a default ammo that fits)`);
+  for (const a of pack.ammo) {
+    if (!a.suitability) e.push(`ammo[${a.id}].suitability: required (per-engagement-class balance inputs)`);
+    if (!a.strength) e.push(`ammo[${a.id}].strength: required (A4: the situation where this ammo is the right choice)`);
+    if (!a.drawback) e.push(`ammo[${a.id}].drawback: required (A4: the cost that stops it being used everywhere)`);
+    for (const f of a.availability ?? []) if (!factionIds.has(f)) e.push(`ammo[${a.id}].availability: unknown faction '${f}'`);
+    if (a.refCalibreMm !== undefined && (a.refCalibreMm < a.calibreMm[0] || a.refCalibreMm > a.calibreMm[1])) e.push(`ammo[${a.id}].refCalibreMm: ${a.refCalibreMm} lies outside its calibre range ${a.calibreMm[0]}-${a.calibreMm[1]}`);
+  }
+  if (opts.readDoc) {
+    const mentions = (path: string, id: string) => (opts.readDoc!(path) ?? '').includes('`' + id + '`');
+    for (const w of pack.weapons) if (!mentions(w.ref.researchDoc, w.id)) e.push(`weapons[${w.id}].ref: ${w.ref.researchDoc} has no entry naming \`${w.id}\``);
+    for (const a of pack.ammo) if (!mentions(a.ref.researchDoc, a.id)) e.push(`ammo[${a.id}].ref: ${a.ref.researchDoc} has no entry naming \`${a.id}\``);
   }
 
   // 5. orphans -----------------------------------------------------------

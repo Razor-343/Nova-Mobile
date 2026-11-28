@@ -72,6 +72,18 @@ export const WEAPON_FAMILIES: readonly WeaponFamily[] = ['pdc', 'autocannon', 'r
 export type HardpointSize = 'XS' | 'S' | 'M' | 'L' | 'XL' | 'Spinal';
 export const HARDPOINT_SIZES: readonly HardpointSize[] = ['XS', 'S', 'M', 'L', 'XL', 'Spinal'];
 
+/** Engagement classes the ammo balance matrix (addendum A7) is computed over. */
+export type EngagementClass = 'fighter' | 'frigate' | 'capital' | 'swarm';
+export const ENGAGEMENT_CLASSES: readonly EngagementClass[] = ['fighter', 'frigate', 'capital', 'swarm'];
+export type ArmourMaterial = 'steel' | 'composite' | 'ceramic' | 'whipple' | 'reactive';
+export const ARMOUR_MATERIALS: readonly ArmourMaterial[] = ['steel', 'composite', 'ceramic', 'whipple', 'reactive'];
+export type FuzeKind = 'none' | 'contact' | 'delay' | 'proximity' | 'airburst' | 'programmable';
+export const FUZE_KINDS: readonly FuzeKind[] = ['none', 'contact', 'delay', 'proximity', 'airburst', 'programmable'];
+export type WarheadKind = 'none' | 'blastfrag' | 'shaped' | 'kkv' | 'cluster' | 'fusion' | 'emp' | 'fragmenting' | 'incendiary' | 'chaff';
+export const WARHEAD_KINDS: readonly WarheadKind[] = ['none', 'blastfrag', 'shaped', 'kkv', 'cluster', 'fusion', 'emp', 'fragmenting', 'incendiary', 'chaff'];
+export type SeekerKind = 'none' | 'ir' | 'radar' | 'passive' | 'optical' | 'multimode';
+export const SEEKER_KINDS: readonly SeekerKind[] = ['none', 'ir', 'radar', 'passive', 'optical', 'multimode'];
+
 export interface WeaponRecord {
   id: string; name: string; desc: string;
   family: WeaponFamily;
@@ -92,6 +104,23 @@ export interface WeaponRecord {
   defaultAmmo?: string;
   ref: Ref;
   core?: boolean;
+  // ---- optional combat-sim inputs (ISL-30). Absent = the sim uses its family default.
+  /** Waste heat per shot in kJ (per second of beam time for lasers). */
+  heatPerShot?: number;
+  /** Seconds to charge before each shot (railguns, capacitor weapons). */
+  chargeTimeS?: number;
+  /** Fraction of barrel life consumed per shot (1 = worn out). */
+  barrelWearPerShot?: number;
+  /** Seeker on the launcher or its default round (missiles); ammo `seeker` overrides. */
+  seeker?: SeekerKind;
+  /** 0..1, how easily ECM/decoys defeat this weapon's guidance. */
+  ecmSusceptibility?: number;
+  /** Damage multiplier by target class, applied on top of ammo `vsClass`. */
+  vsClass?: Partial<Record<EngagementClass, number>>;
+  /** Rounds held in the mount's own magazine. */
+  magazine?: number;
+  /** Dispersion cone half-angle, milliradians. */
+  spreadMrad?: number;
 }
 
 export type AmmoKind = 'kinetic' | 'explosive' | 'fuzed' | 'special' | 'payload';
@@ -113,6 +142,31 @@ export interface AmmoRecord {
   price: number; illegal?: boolean;
   ref: Ref;
   core?: boolean;
+  // ---- optional combat-sim inputs (ISL-30). Absent = neutral / not applicable.
+  /** Calibre at which `massKg` is quoted; the sim scales mass by (calibre / refCalibreMm)^3. Absent = fixed mass. */
+  refCalibreMm?: number;
+  warhead?: WarheadKind;
+  fuze?: FuzeKind;
+  /** Explosive fill per round, kg (real figure, at refCalibreMm). */
+  fillKg?: number;
+  /** Lethal blast / burst radius in real metres. */
+  blastRadiusM?: number;
+  /** Effectiveness against each armour material, 1 = neutral (armour.md). */
+  armourMult?: Partial<Record<ArmourMaterial, number>>;
+  /** Damage multiplier by target class (1 = neutral). */
+  vsClass?: Partial<Record<EngagementClass, number>>;
+  /** 0..1 suitability per engagement class: the inputs of the A7 ammo balance matrix. */
+  suitability?: Record<EngagementClass, number>;
+  /** A4 design rule: the situation where this is the right choice, and the cost that stops it being used everywhere. */
+  strength?: string; drawback?: string;
+  /** Faction ids that sell it; absent = every faction. */
+  availability?: string[];
+  tracer?: boolean;
+  seeker?: SeekerKind;
+  /** 0..1, how easily ECM/decoys defeat guidance. */
+  ecmSusceptibility?: number;
+  /** Multiplier on how visible the shooter becomes (tracer glare, plume); 1 = none. */
+  signature?: number;
 }
 
 // ---------------------------------------------------------------- events and chains
