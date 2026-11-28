@@ -124,3 +124,20 @@ button { font:inherit; color:inherit; cursor:pointer; }
 .cb-track { position:absolute; left:0; top:0; display:none; font-size:10px; font-weight:700; color:#ffb060; text-shadow:0 1px 3px #000; white-space:nowrap; } .cb-track.lock { color:#ff6a5a; }
 @media (max-width:720px) { #cmb { width:136px; bottom:calc(168px + var(--sb)); max-height:calc(100vh - 468px - var(--sb) - var(--st)); } .cb-body { max-height:calc(100vh - 530px); } }
 @media (max-height:480px) { #cmb { bottom:calc(8px + var(--sb)); max-height:calc(100vh - 192px - var(--sb) - var(--st)); } .cb-body { max-height:calc(100vh - 290px); } }
+
+/* ---------- Wingmen (ISL-40): fleet chips, command menu, cantina cards ---------- */
+#fleet { position:absolute; right:calc(8px + var(--sr)); top:calc(232px + var(--st)); display:none; gap:3px; text-shadow:0 1px 3px #000; }
+.fl-chip { width:38px; min-height:34px; padding:2px 2px 3px; display:flex; flex-direction:column; align-items:center; gap:1px; background:rgba(12,22,40,.78); border:1px solid rgba(110,160,230,.45); border-radius:7px; color:#dbe6f7; font-size:9px; touch-action:manipulation; }
+.fl-chip b { font-size:9px; letter-spacing:.2px; max-width:100%; overflow:hidden; white-space:nowrap; } .fl-chip small { font-size:7px; color:var(--dim); }
+.fl-chip.sel { border-color:var(--acc); background:rgba(30,110,140,.85); } .fl-chip.away { opacity:.6; }
+.fl-all { font-weight:700; justify-content:center; font-size:10px; }
+.fl-bar { width:30px; height:4px; background:rgba(40,50,70,.8); border-radius:2px; overflow:hidden; } .fl-bar i { display:block; height:100%; }
+#wingmenu { position:absolute; left:50%; bottom:calc(10px + var(--sb)); transform:translateX(-50%); width:244px; display:none; grid-template-columns:repeat(3,1fr); gap:4px; padding:5px; background:rgba(8,14,26,.88); border:1px solid rgba(110,160,230,.5); border-radius:10px; }
+#wingmenu.open { display:grid; }
+.wm-title { grid-column:1 / -1; font-size:10px; letter-spacing:.8px; color:var(--dim); text-transform:uppercase; text-align:center; }
+.wm-btn { height:40px; font-size:11px; font-weight:600; background:rgba(12,22,40,.78); border:1px solid rgba(110,160,230,.45); border-radius:8px; color:#dbe6f7; touch-action:manipulation; }
+.wm-btn.on { background:rgba(30,110,140,.85); border-color:var(--acc); color:#fff; }
+@media (max-width:720px) { #wingmenu { left:calc(8px + var(--sl)); transform:none; width:136px; grid-template-columns:repeat(2,1fr); bottom:calc(8px + var(--sb)); } .wm-btn { height:36px; } }
+@media (max-height:480px) { #fleet { top:calc(104px + var(--st)); } #wingmenu { left:50%; transform:translateX(-50%); width:244px; grid-template-columns:repeat(3,1fr); } }
+.crew { display:flex; gap:10px; align-items:center; } .crew .portrait { flex:none; border-radius:8px; border:1px solid var(--line); }
+.crew .who { flex:1; min-width:0; } .crew .who .dim { font-size:11px; }

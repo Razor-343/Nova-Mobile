@@ -14,6 +14,9 @@ import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, 
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import type { GameEvent, Outcome } from '../content/schema';
+import { payWages, candidates, hire, dismiss, hireBlock, repairWingman, repairCost, hullMaxOf, maxFleetNow, xpForLevel } from '../sim/game/fleet';
+import { ORDER_LABEL } from './fleetHud';
+import { portraitSvg } from './portraits';
 import { RNG, cr, fmt, hex, hashStr, clamp, esc } from '../core/util';
 
 const ov = () => document.getElementById('overlay')!;
@@ -135,6 +138,9 @@ function orbitScreen(): string {
   } else if (giant) h += '<p class="dim">No surface. Look for stations in orbit.</p>';
   return frame(b.name, kind, h, btn('Break orbit', 'close', '', 'big'));
 }
+/** Day ticks from the UI: every place the calendar moves pays the wingmen for the days that passed. */
+function wages(from: number) { for (const n of payWages(from)) app.toast(`${n} quit over unpaid wages`); }
+function advance(days: number) { const d0 = P.day; P.day += days; wages(d0); }
 const SVC = new Proxy({} as Record<string, string>, { get: (_, k) => t('svc.' + String(k)) });
 const SITE_KIND = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.kind.' + String(k)) });
 
@@ -147,7 +153,7 @@ acts.scan = () => {
   for (const m of P.missions) if (m.type === 'survey' && m.bodyId === b.id && !m.done) { m.done = true; msgs.push(finish(m)); }
 };
 acts.skim = () => {
-  const st = stats(); const out = skimPass(st, body.id, new RNG(Date.now()));
+  const st = stats(); const d0 = P.day; const out = skimPass(st, body.id, new RNG(Date.now())); wages(d0);
   app.world.player.hull = P.hull;
   const dry = skimEfficiency(body.id) <= 0 && !out.helium ? ' The upper atmosphere is stripped of Helium-3 for now.' : '';
   msgs = [`Skimming pass complete (one day): +${out.fuel.toFixed(1)} fuel${out.helium ? `, +${out.helium} t Helium-3` : ''}${out.dmg ? `. Atmospheric heating cost ${out.dmg} hull.` : '.'}${dry}`];
@@ -161,7 +167,7 @@ acts.drill = () => {
     if (id === 'helium' || rich < 0.05) continue;
     const q = addCargo(id, Math.round(r.range(4, 9) * st.drill * rich * eff)); if (q) got.push(`${q} t ${COMMODITY[id].name}`);
   }
-  P.depleted['d' + key] = runs + 1; P.day += 1;
+  P.depleted['d' + key] = runs + 1; advance(1);
   msgs = [got.length ? `A day of drilling yields ${got.join(', ')}.${eff < 0.5 ? ' The deposit is thinning out.' : ''}` : 'The bore comes up empty.'];
 };
 acts.land = (id: string) => { const s = body.sites.find(x => x.id === id)!; land(s); };
@@ -170,7 +176,7 @@ function land(s: Site) {
   site = s; tab = 'overview'; msgs = [];
   const p = app.world.player; p.vx = p.vz = 0; app.world.refuel();
   if (s.fee) payLandingFee(s.fee);
-  P.day += 1;
+  advance(1);
   bus.emit('docked', { stationId: s.id });
   const customs = customsCheck(s, Math.random()); if (customs) msgs.push(customs);
   msgs.push(...arriveAt(s));
@@ -375,8 +381,37 @@ function tBar(): string {
     '"Crystal belts are where the money is. Lock a rock, use a mining laser, and bring a tractor beam."', '"The Hegemony and the Free Holds shoot each other on sight. Pick a side or stay off the border."',
     '"A core drill turns any dead moon into a pay cheque. Land on unclaimed ground and bore."']));
   return `<p>Low light, recycled air, and a dozen conversations that stop when you sit down and start again when you buy a round.</p>${tips.map(t => `<div class="card"><p>${t}</p></div>`).join('')}
+    ${crewSection(s)}
     <div class="card site"><div><b>Buy a round</b><div class="dim">People here remember who is generous.</div></div>${btn('50 cr', 'round', '', 'sm', P.credits < 50 ? 'Broke' : (P.looted['bar' + s.id] === P.day ? 'Already did' : ''))}</div>`;
 }
+/** Wingmen (8.1): the current crew with repair and dismiss, then the pilots on offer this 3-day epoch. */
+function crewSection(s: Site): string {
+  const cap = maxFleetNow();
+  let h = `<h3>Your wingmen · ${P.fleet.length}/${cap}</h3>`;
+  if (!P.fleet.length) h += '<p class="dim">Nobody flies with you yet. Hire a pilot below and they bring their own ship.</p>';
+  for (const w of P.fleet) {
+    const max = hullMaxOf(w), rc = repairCost(w), ship = SHIP[w.ship];
+    h += `<div class="card"><div class="crew">${portraitSvg(w.portrait)}<div class="who"><b>${esc(w.name)}</b> <span class="tag">Lvl ${w.level}</span> <span class="tag">${ORDER_LABEL[w.order]}</span>
+      <div class="dim">${esc(ship.name)} · skill ${w.skill}/10 · ${w.kills} kills · ${fmt(w.wage)} cr/day</div>
+      <div class="row"><span>Hull</span>${bar(w.hull / max, w.hull / max > 0.6 ? '#6fe08a' : w.hull / max > 0.3 ? '#ffc04a' : '#ff5a4a')}</div>
+      <div class="dim">XP ${Math.floor(w.xp)}/${xpForLevel(w.level)}</div></div></div>
+      <div class="btns">${btn(rc ? `Repair · ${fmt(rc)} cr` : 'Repaired', 'wrepair', w.id, 'sm', rc ? (P.credits < rc ? 'Broke' : '') : ' ')}${btn('Dismiss', 'wdismiss', w.id, 'sm')}</div></div>`;
+  }
+  const pool = candidates(s).filter(c => !P.fleet.some(w => w.id === c.id));
+  h += '<h3>Pilots for hire</h3>';
+  if (!pool.length) h += '<p class="dim">Nobody here is looking for work today.</p>';
+  for (const c of pool) {
+    const ship = SHIP[c.ship], blk = hireBlock(c);
+    h += `<div class="card"><div class="crew">${portraitSvg(c.portrait)}<div class="who"><b>${esc(c.name)}</b> <span class="tag">Skill ${c.skill}</span>
+      <div class="dim">${esc(ship.name)} (${ship.cls}) · ${fmt(c.wage)} cr/day · ${fmt(c.hullMax)} hull</div><p>${esc(c.line)}</p></div></div>
+      <div class="btns">${btn(`Hire · ${fmt(c.fee)} cr`, 'whire', c.id, 'pri sm', blk)}</div></div>`;
+  }
+  return h;
+}
+const crewChanged = () => app.world?.arena.syncWingmen();
+acts.whire = id => { const c = candidates(site).find(x => x.id === id); if (!c) return; const r = hire(c); msgs = [r.msg]; if (r.ok) crewChanged(); };
+acts.wdismiss = id => { msgs = [dismiss(id).msg]; crewChanged(); };
+acts.wrepair = id => { msgs = [repairWingman(id).msg]; crewChanged(); };
 acts.round = () => { addCredits(-50); P.looted['bar' + site.id] = P.day; if (FACTION[site.faction]) adjustRep(site.faction, 0.5); msgs = ['The room warms to you a little.']; };
 
 // expeditions
@@ -419,9 +454,9 @@ acts.choose = i => {
   if (o.hull) { const d = Math.round(st.hullMax * o.hull * (st.probes ? 0.7 : 1)); P.hull = Math.max(1, P.hull - d); app.world.player.hull = P.hull; fx.push(`-${d} hull`); }
   if (o.data) { const v = Math.round(r.int(o.data[0], o.data[1]) * (1 + st.probes * 0.25)); P.data += v; fx.push(`+${cr(v)} of survey data`); }
   if (o.rep) { const f = o.rep[0] === 'local' ? galaxy()[P.sys].faction : o.rep[0]; if (FACTION[f]) { adjustRep(f, o.rep[1]); fx.push(`${FACTION[f].short} standing ${o.rep[1] > 0 ? '+' : ''}${o.rep[1]}`); } }
-  if (o.days) { P.day += o.days; fx.push(`${o.days} day${o.days > 1 ? 's' : ''} pass`); }
+  if (o.days) { advance(o.days); fx.push(`${o.days} day${o.days > 1 ? 's' : ''} pass`); }
   if (o.fuel) { P.fuel = Math.min(st.fuelMax, P.fuel + o.fuel); fx.push(`+${o.fuel} fuel`); }
-  P.looted[evKey] = (P.looted[evKey] || 0) + 1; P.looted[evKey + 'd'] = P.day; P.day += 1;
+  P.looted[evKey] = (P.looted[evKey] || 0) + 1; P.looted[evKey + 'd'] = P.day; advance(1);
   evResult = o.text + (fx.length ? `<br><b class="pay">${fx.join(' · ')}</b>` : '');
   save();
 };
@@ -463,7 +498,7 @@ function menuRender(): string {
   }
   return frame(esc(P.name), `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn(t('menu.resume'), 'close', '', 'big'), tabs);
 }
-acts.rescue = () => { msgs = [callRescue().msg]; };
+acts.rescue = () => { const d0 = P.day; msgs = [callRescue().msg]; wages(d0); };
 acts.mtab = t => { mtab = t; msgs = []; refresh(true); };
 acts.jett = id => { delete P.cargo[id]; bus.emit('cargoChanged', {}); };
 acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) abandon(m); };

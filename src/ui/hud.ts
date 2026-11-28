@@ -9,6 +9,7 @@ import { clamp, fmt, hex } from '../core/util';
 import { t as i18n } from '../core/i18n';
 import { txt, css } from './dom';
 import { initCombatHud, updateCombatHud } from './combatHud';
+import { initFleetHud, updateFleetHud } from './fleetHud';
 
 let w: World;
 const $ = (id: string) => document.getElementById(id)!;
@@ -53,7 +54,7 @@ export function initHud(world: World) {
   $('radar').addEventListener('click', systemScreen);
   $('k-ctx').addEventListener('click', contextAction);
   hold($('k-fire'), v => w.input.fire = v); hold($('k-msl'), v => w.input.fire2 = v);
-  initTouch(); initKeys(); initCombatHud(w);
+  initTouch(); initKeys(); initCombatHud(w); initFleetHud(w);
 }
 
 function hold(el: HTMLElement, set: (v: boolean) => void) {
@@ -155,8 +156,8 @@ export function updateHud() {
       const d = Math.hypot(t.x - p.x, t.z - p.z), hl = $('t-hl'), ship = isShip(t);
       if (ship) {
         const host = w.hostile(p, t);
-        css($('t-name'), 'color', host ? '#ff6a5a' : hex(FACTION[t.faction].color)); txt($('t-name'), t.name);
-        txt($('t-sub'), `${t.def.cls} · ${host ? 'HOSTILE' : FACTION[t.faction].short} · ${fmt(d)} u`);
+        css($('t-name'), 'color', host ? '#ff6a5a' : t.ally ? '#6fe08a' : hex(FACTION[t.faction].color)); txt($('t-name'), t.name);
+        txt($('t-sub'), `${t.def.cls} · ${host ? 'HOSTILE' : t.ally ? 'WINGMAN' : FACTION[t.faction].short} · ${fmt(d)} u`);
         css($('t-sh'), 'width', (t.st.shieldMax ? t.shield / t.st.shieldMax * 100 : 0) + '%');
         css(hl, 'width', Math.max(0, t.hull / t.st.hullMax * 100) + '%'); css(hl, 'background', '#ff9a4a');
       } else {
@@ -172,7 +173,7 @@ export function updateHud() {
     else css($('navbox'), 'display', 'none');
     if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed}`; })());
   }
-  drawRadar(); drawMarkers(); updateCombatHud();
+  drawRadar(); drawMarkers(); updateCombatHud(); updateFleetHud();
 }
 const debugOn = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 
@@ -201,7 +202,7 @@ function drawRadar() {
   x.globalAlpha = 1;
   for (const s of w.ships) {
     if (s === p) continue; const [sx, sz, out] = pt(s.x, s.z); if (out) continue;
-    x.fillStyle = w.hostile(p, s) ? '#ff5040' : hex(FACTION[s.faction].color); x.beginPath(); x.arc(sx, sz, s === w.target ? 5 : 3.2, 0, 7); x.fill();
+    x.fillStyle = w.hostile(p, s) ? '#ff5040' : s.ally ? '#6fe08a' : hex(FACTION[s.faction].color); x.beginPath(); x.arc(sx, sz, s === w.target ? 5 : 3.2, 0, 7); x.fill();
   }
   // own ship heading
   x.translate(S / 2, S / 2); x.rotate(p.rot); x.fillStyle = '#fff'; x.beginPath(); x.moveTo(8, 0); x.lineTo(-5, -5); x.lineTo(-5, 5); x.fill();

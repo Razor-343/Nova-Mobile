@@ -178,7 +178,7 @@ export class World {
     // ships
     for (const s of arena.ships) {
       let m = this.shipMesh.get(s);
-      if (!m) { m = shipMesh(s.def, s.isPlayer ? 0x40e0ff : FACTION[s.faction].color); this.scene.add(m); this.shipMesh.set(s, m); }
+      if (!m) { m = shipMesh(s.def, s.isPlayer ? 0x40e0ff : s.ally ? 0x6fe08a : FACTION[s.faction].color); this.scene.add(m); this.shipMesh.set(s, m); }
       m.userData.f = f;
       const [x, z, rot] = this.interp(s);
       m.position.set(x, 0, z); m.rotation.y = -rot; m.rotation.x = s.bank;

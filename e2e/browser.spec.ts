@@ -133,3 +133,47 @@ for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landsc
     expect(errors).toEqual([]);
   });
 }
+
+// Wingmen (ISL-40): hire at a cantina, see the fleet chip, issue an order from the command menu, and keep the chips and menu
+// clear of every other HUD control in both orientations. Runs on the dev server (window.__game).
+for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landscape', width: 844, height: 390 }]) {
+  test(`hire a wingman, issue an order, HUD stays clear (${vp.name})`, async ({ page }, info) => {
+    const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.goto('http://localhost:5191/?debug');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.getByText('New game').click();
+    await page.waitForFunction(() => (window as any).__game);
+    // Dock at a station with a cantina in the home system, through the real context button.
+    await page.evaluate(() => {
+      const w = (window as any).__game.world; const b = w.det.bodies.find((x: any) => x.kind === 'station' && x.sites[0]?.services.includes('bar'));
+      w.player.x = b.x + b.radius + 60; w.player.z = b.z; w.player.vx = w.player.vz = 0; w.nav = b;
+    });
+    await page.waitForFunction(() => (window as any).__game.world.context.kind === 'body');
+    await page.locator('#k-ctx').click();
+    await page.locator('#overlay button[data-a="tab"][data-v="bar"]').click();
+    await expect(page.getByText('Pilots for hire')).toBeVisible();
+    await page.locator('#overlay button[data-a="whire"]:not([disabled])').first().click();
+    await expect(page.getByText(/Your wingmen · 1\//)).toBeVisible();
+    await page.locator('#overlay button[data-a="depart"]').click();
+    if (await page.locator('#overlay button[data-a="close"]').count()) await page.locator('#overlay button[data-a="close"]').click();
+    // The fleet chip appears; tapping it opens the command menu and an order reaches the wingman.
+    const chip = page.locator('#fleet button[data-slot="0"]');
+    await expect(chip).toBeVisible();
+    await chip.click();
+    await expect(page.locator('#wingmenu')).toBeVisible();
+    await page.screenshot({ path: info.outputPath(`fleet-${vp.name}.png`) });
+    const rect = async (s: string) => page.locator(s).evaluateAll(els => els.filter(e => { const r = (e as HTMLElement).getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).display !== 'none'; }).map(e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }));
+    const mine = [...await rect('#fleet button'), ...await rect('#wingmenu')];
+    const others = [...await rect('#info'), ...await rect('#stat .bars'), ...await rect('#topbtns button'), ...await rect('#radar'), ...await rect('#tgt'), ...await rect('#navbox'), ...await rect('#btns button'), ...await rect('#cmb button')];
+    const hit = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    for (const a of mine) for (const b of others) expect(hit(a, b), `${JSON.stringify(a)} overlaps ${JSON.stringify(b)}`).toBe(false);
+    for (const a of mine) { expect(a.x).toBeGreaterThanOrEqual(0); expect(a.x + a.w).toBeLessThanOrEqual(vp.width); expect(a.y).toBeGreaterThanOrEqual(0); expect(a.y + a.h).toBeLessThanOrEqual(vp.height); }
+    await page.locator('#wingmenu button[data-order="hold"]').click();
+    expect(await page.evaluate(() => (window as any).__game.P().fleet[0].order)).toBe('hold');
+    await expect(page.locator('#wingmenu')).toBeHidden();
+    expect(await page.evaluate(() => (window as any).__game.world.arena.ships.filter((s: any) => s.wing).length)).toBe(1);
+    expect(errors).toEqual([]);
+  });
+}
