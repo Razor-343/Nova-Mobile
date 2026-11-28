@@ -84,8 +84,9 @@ function factionContracts(site: Site, epoch: number, ports: { id: number; jumps:
   return out;
 }
 
-/** Reward multiplier the player's perks give a completed mission of type `t`. */
+/** The perk multiplier each mission type's pay uses. */
 const PAY_FX: Record<Mission['type'], keyof PerkFx> = { delivery: 'deliveryPay', smuggle: 'deliveryPay', passenger: 'paxPay', bounty: 'bounty', mining: 'miningPay', survey: 'surveyPay' };
+/** What mission `m` pays on completion after the player's perks (UI: show this rather than `m.reward`). */
 export function missionPay(m: Mission): number { return Math.round(m.reward * (perkFx(P)[PAY_FX[m.type]] as number)); }
 
 /** Returns '' if the mission can be accepted, otherwise the reason. */
