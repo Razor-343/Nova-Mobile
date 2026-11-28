@@ -2,7 +2,14 @@
 // at a fixed 60 Hz from a seeded RNG. Flight is Newtonian (mass, thrust, recoil, reaction mass, flight assist) through
 // SimWorld; shots live in its pooled projectile system and collide by swept test through the spatial hash.
 // The renderer only mirrors this state (src/render/scene.ts); it never writes back.
-import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, COMMODITIES } from '../../content/tables';
+//
+// Combat (ISL-21c) runs through src/sim/combat for every ship alike: weapons fire from hardpoint mounts with real ammo
+// and magazines (arenaCombat.ts), aimed by tracking computers; rounds resolve through shields, armour facings,
+// penetration, hit locations and cook-off; missiles and torpedoes are bodies with seekers that point defence shoots
+// down and decoys, chaff and flares seduce; weapons and drives heat the ship; hard burns tire the crew; wrecks leave
+// debris. AI ships decide through src/sim/ai/tactics.ts and act through the same fire control as the player.
+import { FACTION, MODULE, SHIP, SHIPS, ShipDef, WeaponDef, autoFit, COMMODITIES } from '../../content/tables';
+import type { AmmoRecord } from '../../content/schema';
 import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
 import { bus } from '../../core/events';
 import { FixedStep } from '../../core/fixedstep';
@@ -15,9 +22,26 @@ import { pickHull, pirateMaxSize, pickDestination, acquireTarget } from './ai';
 import { nextHop as routeNextHop, jumpLimitFor } from './navigation';
 import { Body, FlightInput, ThrusterSpec } from '../body';
 import { bodyDeltaV, deltaV } from '../flight';
-import { SimWorld, WeaponSpec } from '../world';
+import { SimWorld } from '../world';
 import type { HitRecord } from '../projectiles';
 import { SIM_DT } from '../units';
+import type { ArmourSpec } from '../combat/armour';
+import { facingOf } from '../combat/armour';
+import { HitReport } from '../combat/components';
+import { DebrisField } from '../combat/debris';
+import { CM_ID_BASE, Countermeasures, CountermeasureKind, lockQuality, noiseFromQuality } from '../combat/ecm';
+import { leadSolution, Solution, timeToImpact } from '../combat/firecontrol';
+import { accelG } from '../combat/gforce';
+import { Contact, DEFAULT_MISSILE, Missile } from '../combat/missile';
+import { HE_MJ_PER_KG, Munition, munitionFromAmmo, realSpeed } from '../combat/penetration';
+import { MASS_SCALE } from '../../content/scale';
+import { FIRE_PRESETS, FirePreset, PRESET_INFO, predictPath, CombatView, MountView, OrdnanceView, RingView, ShipStatusView, TRAJECTORY_SECONDS } from '../combat/view';
+import {
+  BEAM_MJ_PER_POWER, CombatMount, HULL_MJ, MAX_SHOT_RATE, MAX_SHOT_RATE_LOW, MountDef, ShipCombat, ShipCombatOptions, WEAPON_FAMILIES as FAMILIES,
+  AMMO_SWAP_S, ammoFor, applyMunition, buildShipCombat, mountsForModules,
+} from './arenaCombat';
+import { decide, chooseAmmo, engagementOf, fits, worthEngaging, IncomingThreat, TacticalSelf, TacticalTarget } from '../ai/tactics';
+import { detect, IR, RADAR, SensorEvent } from '../ai/sensors';
 
 export const CRUISE_MULT = 24;
 /** Ammunition mass carried by every hull. Energy weapons recycle it, so it is topped up before each shot. */
@@ -34,20 +58,36 @@ export function shipLength(def: ShipDef): number {
   return [16, 40, 92][def.size - 1] * clamp(Math.pow(def.mass / [40, 190, 600][def.size - 1], 0.3), 0.75, 1.5);
 }
 
-export interface ArenaBudgets { maxProjectiles: number; maxMissiles: number; maxShips: number; maxParticles: number }
-export const DEFAULT_BUDGETS: ArenaBudgets = { maxProjectiles: 1500, maxMissiles: 60, maxShips: 40, maxParticles: 300 };
+export interface ArenaBudgets {
+  maxProjectiles: number; maxMissiles: number; maxShips: number; maxParticles: number;
+  /** Debris fragment budget (Medium 80) and Low-tier burst merging; optional so older callers keep working. */
+  maxDebris?: number; mergeBursts?: boolean;
+}
+export const DEFAULT_BUDGETS: ArenaBudgets = { maxProjectiles: 1500, maxMissiles: 60, maxShips: 40, maxParticles: 300, maxDebris: 80, mergeBursts: false };
 
-export interface WeaponMount { m: ModuleDef; w: WeaponDef; cd: number; beamOn: boolean; beamLen: number; beamDir: number }
+/** Legacy view of a mount for the renderer (beams) and the outfitter: `w` is the look and the stat card. */
+export interface WeaponMount { m: { id: string; name: string }; w: WeaponDef; cd: number; beamOn: boolean; beamLen: number; beamDir: number }
 
 /** A ship in the simulation. Position, velocity and heading live on the physics `body`; x/z/rot are views of it. */
 export class SimShip implements Combatant {
   weapons: WeaponMount[] = [];
   bank = 0; thrust = 0; hull: number; shield: number; energy: number;
   isPlayer = false; dead = false; angry = false; bounty = 0; cruiseF = 0; missionId?: string;
+  /** Scripted warships seek out the nearest hostile at any range instead of travelling between ports. */
+  hunt = false;
+  /** Has been crippled at some point (counted once). */
+  wasCrippled = false;
+  /** Armour, components, mounts, heat, crew and fire control (arenaCombat.ts). */
+  combat!: ShipCombat;
+  /** What seekers see of this ship; refreshed every step. */
+  readonly contact: Contact;
   constructor(readonly id: number, readonly def: ShipDef, public mods: string[], public st: Stats, readonly faction: string, public name: string,
     public ai: AI | null, readonly radius: number, readonly body: Body) {
     this.hull = st.hullMax; this.shield = st.shieldMax; this.energy = st.ecap;
+    this.contact = { id, x: 0, y: 0, vx: 0, vy: 0, radar: 1, ir: 1, jam: 0, decoy: false, team: SHIP_TEAM, radius };
   }
+  /** Alive but unable to manoeuvre or fight: drifting, boardable (design 8.2). */
+  get crippled(): boolean { return !this.dead && this.combat.hull.crippled; }
   get x() { return this.body.x; } set x(v: number) { this.body.x = this.body.px = v; }
   get z() { return this.body.y; } set z(v: number) { this.body.y = this.body.py = v; }
   get vx() { return this.body.vx; } set vx(v: number) { this.body.vx = v; }
@@ -58,16 +98,50 @@ export class SimShip implements Combatant {
 export interface SimRoid { id: number; x: number; z: number; ox: number; oz: number; field: SysBody; r: number; hp: number; type: string; acc: number; spin: number; dead: boolean; body: Body }
 export interface SimPickup { x: number; z: number; vx: number; vz: number; id: string; qty: number; color: number; life: number }
 export interface FxEvent { x: number; z: number; color: number; size: number; life: number }
-interface MissileState { tgt: SimShip | null; w: WeaponDef; owner: SimShip }
+
+/** A guided missile or torpedo in flight: a body with a seeker, plus the pooled "ghost" projectile the renderer draws. */
+export interface ArenaMissile { m: Missile; owner: SimShip | null; mount: CombatMount | null; ghost: number; torpedo: boolean }
 
 export const isShip = (t: unknown): t is SimShip => t instanceof SimShip;
 
 /** Every projectile weapon in the content, indexed: the projectile pool's `family` is this index. */
-export const WEAPON_FAMILIES: WeaponDef[] = (() => {
-  const out: WeaponDef[] = [];
-  for (const id of Object.keys(MODULE)) { const w = MODULE[id].w; if (w && w.kind !== 'beam' && !out.includes(w)) out.push(w); }
-  return out;
-})();
+export const WEAPON_FAMILIES: WeaponDef[] = FAMILIES;
+
+/** Seekers never lock their own team: all ships are one team, all missiles another (hostility is filtered per missile). */
+const SHIP_TEAM = 1, MISSILE_TEAM = 0;
+/** Body ids for missiles start here (above asteroids). */
+export const MISSILE_ID_BASE = 1 << 24;
+/** Owner id of the renderer-only ghost projectiles that mirror missiles: they never collide. */
+const GHOST_OWNER = -7;
+/** Fixed mounts can gimbal this far off the nose to follow a lead solution. */
+export const GIMBAL = 0.25;
+/** Hull radius (gu) with radar cross-section 1. */
+export const RCS_RADIUS = 8;
+/** Steps between sensor sweeps. */
+const SENSOR_INTERVAL = 10;
+const MAX_SENSOR_EVENTS = 512;
+
+/** Arena-wide combat counters (tests and debugging). */
+export interface ArenaCombatStats {
+  launches: number; torpedoLaunches: number; missileHits: number; intercepts: number; missilesExpired: number; decoyed: number;
+  pdShots: number; pdAntiShipShots: number; pdAntiShipHits: number; debrisHits: number; shipsDestroyed: number;
+  shotsByFamily: Record<string, number>;
+  /** Ships left crippled (no drive or no weapons) while still alive, and when it first happened. */
+  crippled: number; firstCrippled: number;
+  /** Simulation time of the first shot of each weapon family. */
+  firstShot: Record<string, number>;
+}
+const newCombatStats = (): ArenaCombatStats => ({
+  launches: 0, torpedoLaunches: 0, missileHits: 0, intercepts: 0, missilesExpired: 0, decoyed: 0,
+  pdShots: 0, pdAntiShipShots: 0, pdAntiShipHits: 0, debrisHits: 0, shipsDestroyed: 0, shotsByFamily: {}, crippled: 0, firstCrippled: -1, firstShot: {},
+});
+
+/** The bridged mount of each projectile family, for rounds spawned without a recorded mount. */
+const FAMILY_MOUNTS: (MountDef | null)[] = FAMILIES.map(w => {
+  const mod = Object.values(MODULE).find(m => m.w === w);
+  return mod ? mountsForModules([mod.id])[0] ?? null : null;
+});
+const familyMount = (f: number): MountDef | null => FAMILY_MOUNTS[f] ?? null;
 
 export const shipMass = (st: Stats) => st.mass + AMMO_RESERVE;
 const tankOf = (st: Stats) => shipMass(st) * TANK_FRACTION;
@@ -87,6 +161,8 @@ export class Arena {
   input = { jx: 0, jy: 0, jmag: 0, left: false, right: false, up: false, fire: false, fire2: false };
   /** Flight assist (player). Off = pure Newtonian drift. */
   assist = true;
+  /** Ambient traffic and ambushes; scripted engagements switch it off. */
+  ambient = true;
   target: SimShip | SimRoid | null = null;
   nav: SysBody | null = null;
   autopilot = false; cruise = false;
@@ -94,14 +170,36 @@ export class Arena {
   jumping = 0; jumpTo = -1;
   on = { toast: (_: string) => { }, dead: () => { }, jumped: (_from: number) => { }, missionDone: (_: Mission) => { }, loaded: (_sys: number, _from: number) => { } };
   rng = new RNG(1);
+  /** Combat-resolution RNG (aim noise, penetration rolls, cook-offs, seekers, countermeasures), seeded per system. */
+  crng = new Rng(1);
+  /** Missile and torpedo pool (capacity = budgets.maxMissiles). */
+  missiles: ArenaMissile[] = [];
+  cms = new Countermeasures(96);
+  debris = new DebrisField(80);
+  /** First detections per observer and sensor (A5 beat 1), oldest dropped past MAX_SENSOR_EVENTS. */
+  sensorEvents: SensorEvent[] = [];
+  combatStats: ArenaCombatStats = newCombatStats();
   private nextId = 1; private spawnT = 4; private ambushT = 30;
   private fullToast = 0; private heatToast = 0;
-  private readonly missiles = new Map<number, MissileState>();
-  private readonly seen = new Set<number>();
   private readonly entities = new Map<number, SimShip | SimRoid>();
-  private readonly specs = new Map<WeaponDef, [WeaponSpec, WeaponSpec]>();
+  private readonly missileById = new Map<number, ArenaMissile>();
+  private readonly ghostOf = new Map<number, ArenaMissile>();
+  /** Projectile serial -> the mount that fired it (its ammo and packet size decide the hit). */
+  private readonly roundOf = new Map<number, CombatMount>();
   private readonly onHit = (h: HitRecord): void => this.handleHit(h);
+  private readonly onDebris = (h: HitRecord): void => this.handleDebrisHit(h);
   private bodiesDirty = false;
+  private liveMissiles = 0;
+  private readonly report = new HitReport();
+  private readonly sol = new Solution();
+  private readonly mun: Munition = { effect: 'kinetic', massKg: 0, speedMps: 0, calibreMm: 0, penetration: 1, fillKg: 0 };
+  private readonly scratch: Contact[] = [];
+  private readonly cmContacts: Contact[] = [];
+  private readonly threatBodies: Body[] = [];
+  private readonly threats: IncomingThreat[] = [];
+  private readonly tSelf: TacticalSelf = { x: 0, z: 0, vx: 0, vz: 0, rot: 0, speed: 0, armour: [0, 0, 0, 0], fixedRange: 0, turretRange: 0, standoffRange: 0, launcherRange: 0, hasLaunchers: false, fixedReady: false, mobilityKill: false, firepowerKill: false, phase: 0 };
+  private readonly tTgt: TacticalTarget = { x: 0, z: 0, vx: 0, vz: 0, size: 1, crippled: false };
+  private vx0 = new Float64Array(0); private vy0 = new Float64Array(0);
 
   constructor(public budgets: ArenaBudgets = DEFAULT_BUDGETS) { }
 
@@ -116,7 +214,8 @@ export class Arena {
     this.sim.projectiles.canCollide = (owner, target) => this.mayCollide(owner, target);
     this.sim.onHit = this.onHit;
     this.fixed.reset();
-    this.ships = []; this.roids = []; this.pickups = []; this.fx = []; this.missiles.clear(); this.entities.clear();
+    this.ships = []; this.roids = []; this.pickups = []; this.fx = []; this.entities.clear();
+    this.resetCombat(((sys.seed * 2246822519) ^ Math.floor(P.clock * 60) ^ 0x5bd1e995) >>> 0 || 1);
     this.target = null; this.nav = null; this.autopilot = false; this.cruise = false; this.jumping = 0;
     for (const b of det.bodies) if (b.kind === 'field') this.makeField(b);
     const st = stats();
@@ -138,7 +237,37 @@ export class Arena {
   /** Mass, thrusters and propellant for a ship, from its stats. */
   private fit(s: SimShip, st: Stats): void {
     const b = s.body;
-    b.hullMass = st.mass; b.ammoMass = AMMO_RESERVE; b.reactionMass = tankOf(st); b.thrusters = thrusterFor(st);
+    b.hullMass = st.mass; b.ammoMass = AMMO_RESERVE + (s.combat?.ammoMass ?? 0); b.reactionMass = tankOf(st); b.thrusters = thrusterFor(st);
+    if (s.combat) s.combat.base = { ...b.thrusters };
+  }
+
+  /** Fresh combat state for a newly loaded system. */
+  private resetCombat(seed: number): void {
+    this.crng = new Rng(seed);
+    this.cms = new Countermeasures(96);
+    this.debris = new DebrisField(this.budgets.maxDebris ?? 80);
+    this.missiles = []; this.missileById.clear(); this.ghostOf.clear(); this.roundOf.clear(); this.liveMissiles = 0;
+    this.sensorEvents = []; this.combatStats = newCombatStats();
+    for (let i = 0; i < this.budgets.maxMissiles; i++) {
+      const m = new Missile(DEFAULT_MISSILE, MISSILE_ID_BASE + i, MISSILE_TEAM, -1, 0, 0, 0, 0);
+      m.kill();
+      const am: ArenaMissile = { m, owner: null, mount: null, ghost: -1, torpedo: false };
+      this.missiles.push(am); this.missileById.set(m.body.id, am);
+    }
+  }
+
+  private get shotRate(): number { return this.budgets.mergeBursts ? MAX_SHOT_RATE_LOW : MAX_SHOT_RATE; }
+
+  /** Combat state from a ship's hull and mounts. */
+  private equip(s: SimShip, mounts: MountDef[], o: ShipCombatOptions = {}): void {
+    s.combat = buildShipCombat(s.def, s.mods, s.st, mounts, { maxShotRate: this.shotRate, ...o });
+    s.weapons = s.combat.mounts.map((cm, i) => {
+      cm.legacyIndex = i;
+      const look = cm.def.legacy ?? (cm.role === 'beam' ? MODULE.beam1.w! : FAMILIES[cm.def.visual] ?? FAMILIES[0]);
+      return { m: { id: cm.def.weapon.id, name: cm.def.weapon.name }, w: look, cd: this.rng.next(), beamOn: false, beamLen: 0, beamDir: 0 };
+    });
+    s.body.ammoMass = AMMO_RESERVE + s.combat.ammoMass;
+    s.combat.base = s.body.thrusters ? { ...s.body.thrusters } : null;
   }
 
   private makeField(b: SysBody): void {
@@ -155,30 +284,71 @@ export class Arena {
     }
   }
 
-  makeShip(def: ShipDef, mods: string[], faction: string, name: string, ai: AI | null): SimShip {
+  /** Create a ship. Weapons come from its modules (bridged to weapon records) unless `mounts` lists them explicitly. */
+  makeShip(def: ShipDef, mods: string[], faction: string, name: string, ai: AI | null, mounts?: MountDef[], o: ShipCombatOptions = {}): SimShip {
     const st = computeStats(def, mods);
     const radius = shipLength(def) * 0.5;
     // +1 so a 2 gu projectile meets the hull 3 gu out, as the old point test did.
     const body = new Body({ id: this.nextId, radius: radius + 1 });
     const s = new SimShip(this.nextId++, def, mods, st, faction, name, ai, radius, body);
     this.fit(s, st);
-    for (const id of mods) { const m = MODULE[id]; if (m?.w) s.weapons.push({ m, w: m.w, cd: this.rng.next(), beamOn: false, beamLen: 0, beamDir: 0 }); }
+    this.equip(s, mounts ?? mountsForModules(mods), o);
     this.ships.push(s); this.entities.set(s.id, s); this.sim.addBody(body);
     return s;
   }
 
   /** Rebuild the player's ship after buying a hull or changing modules. Position and heading are kept. */
   refit(): void {
-    const p = this.player, keep = { x: p.x, z: p.z, rot: p.rot };
+    const p = this.player, keep = { x: p.x, z: p.z, rot: p.rot }, preset = p.combat.preset;
     this.removeShip(p);
     const n = this.makeShip(SHIP[P.ship], P.mods, 'player', P.name, null);
     this.player = n; n.isPlayer = true; n.st = stats(); Object.assign(n, keep);
-    this.fit(n, n.st);
+    this.fit(n, n.st); n.combat.preset = preset;
     n.hull = Math.min(P.hull, n.st.hullMax); n.shield = n.st.shieldMax; n.energy = n.st.ecap;
   }
 
-  /** Refill the player's reaction mass (docking, jumping). */
-  refuel(): void { this.player.body.reactionMass = tankOf(this.player.st); }
+  /** Refill the player's reaction mass, magazines and countermeasures (docking, jumping). */
+  refuel(): void {
+    const p = this.player;
+    p.body.reactionMass = tankOf(p.st);
+    p.combat.rearm();
+  }
+
+  // ------------------------------------------------------------ fire control (player and AI alike)
+
+  /** Fire-control preset of the player's ship (A5: one-tap Defensive / Balanced / Alpha strike). */
+  get preset(): FirePreset { return this.player.combat.preset; }
+  set preset(p: FirePreset) { if (FIRE_PRESETS.includes(p)) this.player.combat.preset = p; }
+
+  /**
+   * Load another ammo type on mount `i` of ship `s`. Refused (false) when it does not fit; costs AMMO_SWAP_S of
+   * fire. Players and AI use this same call.
+   */
+  setAmmo(s: SimShip, i: number, ammo: AmmoRecord): boolean {
+    const m = s.combat.mounts[i];
+    if (!m || m.ammo === ammo || !fits(m.def.weapon, ammo)) return false;
+    m.load(ammo, s.combat.maxShotRate);
+    m.cooldown = Math.max(m.cooldown, AMMO_SWAP_S);
+    if (s.combat.pd && m.role === 'pd') {
+      const k = s.combat.pdMounts.indexOf(m), pm = s.combat.pd.mounts[k];
+      if (pm) Object.assign(pm.spec, { rate: m.shotRate, muzzleSpeed: m.spec.muzzleSpeed, range: m.range, tracker: m.tracker.spec });
+    }
+    return true;
+  }
+
+  /**
+   * Spawn a warship with an explicit weapon fit (scripted engagements, story fleets): same hull rules and combat
+   * systems as any other ship. It joins as a patrol of `faction`.
+   */
+  spawnCombatant(o: { def: ShipDef; faction: string; x: number; z: number; rot?: number; vx?: number; vz?: number; mounts: MountDef[]; name?: string; mods?: string[];
+    armour?: ArmourSpec; countermeasures?: Partial<Record<CountermeasureKind, number>>; jam?: number; role?: AIRole }): SimShip {
+    const ai: AI = { role: o.role ?? 'patrol', state: 'travel', tgt: null, dest: null, think: 0, leaveA: 0 };
+    const s = this.makeShip(o.def, o.mods ?? [], o.faction, o.name ?? `${FACTION[o.faction]?.short ?? o.faction} ${o.def.name}`, ai, o.mounts,
+      { armour: o.armour, countermeasures: o.countermeasures, jam: o.jam });
+    s.x = o.x; s.z = o.z; s.rot = o.rot ?? 0; s.vx = o.vx ?? 0; s.vz = o.vz ?? 0;
+    s.hunt = true;
+    return s;
+  }
   /** Delta-v left in the tank (gu/s). */
   deltaV(s: SimShip = this.player): number { return bodyDeltaV(s.body); }
   deltaVFull(s: SimShip = this.player): number { const b = s.body; return deltaV(b.dryMass, tankOf(s.st), b.thrusters?.exhaustVelocity ?? 0) || 1; }
@@ -252,6 +422,14 @@ export class Arena {
 
   /** Projectile filter: asteroids stop everything; ships only stop shots from owners allowed to hurt them. */
   private mayCollide(owner: number, target: Body): boolean {
+    if (owner === GHOST_OWNER) return false;
+    const mis = this.missileById.get(target.id);
+    if (mis) {
+      // Point defence (and any gun) may shoot ordnance aimed at it or fired by an enemy, never its own side's.
+      const o = this.entities.get(owner);
+      if (!(o instanceof SimShip) || !mis.m.alive || mis.owner === o) return false;
+      return mis.m.designated === o.id || mis.m.locked === o.id || (!!mis.owner && this.hostile(o, mis.owner));
+    }
     const e = this.entities.get(target.id); if (!e) return false;
     if (!(e instanceof SimShip)) return true;
     const o = this.entities.get(owner);
@@ -267,18 +445,24 @@ export class Arena {
   step(dt: number = SIM_DT): void {
     P.clock += dt;
     updateOrbits(this.det, P.clock);
+    if (this.sim.tick % SENSOR_INTERVAL === 0) this.sensorSweep();
+    this.refreshContacts();
     this.updatePlayer(dt);
     for (const s of this.ships) if (!s.isPlayer && !s.dead && s.ai) this.updateAI(s, dt);
-    for (const s of this.ships) if (!s.dead) this.govern(s, dt);
+    for (const s of this.ships) if (!s.dead) { this.govern(s, dt); this.shipSystems(s, dt); }
     this.updateRoids(dt);
-    this.steerMissiles(dt);
+    this.guideMissiles(dt);
+    const n = this.ships.length;
+    if (this.vx0.length < n) { this.vx0 = new Float64Array(n * 2); this.vy0 = new Float64Array(n * 2); }
+    for (let i = 0; i < n; i++) { this.vx0[i] = this.ships[i].vx; this.vy0[i] = this.ships[i].vz; }
     this.sim.step(dt);
+    this.afterPhysics(dt);
     this.updatePickups(dt);
     for (const s of this.ships) if (s.dead) { s.body.alive = false; this.entities.delete(s.id); }
     this.ships = this.ships.filter(s => !s.dead);
-    if (this.bodiesDirty || this.ships.length + this.roids.length < this.sim.bodies.length) this.pruneBodies();
+    if (this.bodiesDirty || this.ships.length + this.roids.length + this.liveMissiles < this.sim.bodies.length) this.pruneBodies();
     if (this.target && (this.target as { dead: boolean }).dead) this.target = null;
-    this.spawnTick(dt);
+    if (this.ambient) this.spawnTick(dt);
     this.updateContext();
     if (P.pos) { P.pos.x = this.player.x; P.pos.z = this.player.z; } else P.pos = { x: this.player.x, z: this.player.z };
     P.hull = this.player.hull;
@@ -294,7 +478,16 @@ export class Arena {
   stateHash(): string {
     let h = 0x811c9dc5 >>> 0;
     const mix = (v: number) => { const x = Math.round(v * 1e4); h = Math.imul(h ^ (x | 0), 0x01000193) >>> 0; h = Math.imul(h ^ ((x / 4294967296) | 0), 0x01000193) >>> 0; };
-    for (const s of this.ships) { mix(s.id); mix(s.hull); mix(s.shield); mix(s.energy); }
+    for (const s of this.ships) {
+      mix(s.id); mix(s.hull); mix(s.shield); mix(s.energy);
+      const c = s.combat;
+      mix(c.thermal.heat); mix(c.crew.fatigue); mix(c.cm.chaff + c.cm.flare * 7 + c.cm.decoy * 49);
+      for (let f = 0; f < 4; f++) mix(c.hull.armour.mm[f]);
+      for (const k of c.hull.components) mix(k.hp);
+      for (const m of c.mounts) { mix(Number.isFinite(m.rounds) ? m.rounds : -1); mix(m.heat.heat); }
+    }
+    for (const a of this.missiles) if (a.m.alive) { mix(a.m.body.x); mix(a.m.body.y); mix(a.m.locked); mix(a.m.body.reactionMass); }
+    mix(this.debris.count); mix(this.cms.count); mix(this.crng.getState());
     mix(this.roids.length); mix(this.pickups.length); mix(P.clock);
     return this.sim.snapshotHash() + h.toString(16).padStart(8, '0');
   }
@@ -365,7 +558,8 @@ export class Arena {
     if (s.body.thrusters) s.body.thrusters.assistSpeedLimit = max;
     // Scooped reaction mass: a slow trickle so an emptied tank never strands a ship.
     const tank = tankOf(s.st); if (s.body.reactionMass < tank) s.body.reactionMass = Math.min(tank, s.body.reactionMass + tank * SCOOP_REGEN * dt);
-    s.body.ammoMass = AMMO_RESERVE;
+    // A full magazine makes the ship heavier (A2); the reserve covers energy weapons' recycled mass.
+    s.body.ammoMass = AMMO_RESERVE + s.combat.ammoMass;
   }
 
   /** Turn toward joystick/keys. Returns true when roughly facing the requested heading. */
@@ -438,31 +632,44 @@ export class Arena {
     s.shield = Math.min(st.shieldMax, s.shield + st.regen * dt);
     s.energy = Math.min(st.ecap, s.energy + st.eregen * dt);
     s.thrust = 0; fin.throttle = 0; fin.strafe = 0; fin.turn = 0; fin.assist = true; fin.targetVx = fin.targetVy = 0;
+    const c = s.combat;
+    // Crippled (no drive or no power) or greyed-out crews drift: boardable rather than destroyed (A5 beat 5).
+    if (c.hull.mobilityKill || c.crew.blackout) {
+      fin.assist = false; s.cruiseF = 0; this.spin(s, s.body.angVel, dt);
+      const t = ai.tgt as SimShip | null;
+      this.fireWeapons(s, false, false, t && !t.dead ? t : null, dt);
+      return;
+    }
     ai.think -= dt;
     if (ai.think <= 0) {
       ai.think = 0.5;
       const fighter = ai.role === 'patrol' || ai.role === 'pirate';
-      if (ai.tgt && (ai.tgt.dead || (ai.tgt.x - s.x) ** 2 + (ai.tgt.z - s.z) ** 2 > 4500 ** 2)) { ai.tgt = null; if (ai.state !== 'leave') ai.state = 'travel'; }
+      const leash = s.hunt ? Infinity : 4500 ** 2;
+      if (ai.tgt && (!worthEngaging(ai.tgt as SimShip) || (ai.tgt.x - s.x) ** 2 + (ai.tgt.z - s.z) ** 2 > leash)) { ai.tgt = null; if (ai.state !== 'leave') ai.state = 'travel'; }
       if (fighter && !ai.tgt) {
-        const best = acquireTarget(s, this.ships);
-        if (best) { ai.tgt = best; ai.state = 'attack'; }
+        const best = s.hunt ? this.nearestHostile(s) : acquireTarget(s, this.ships);
+        // Fire control needs a sensor track (IR plume or radar return) before it can engage.
+        if (best && worthEngaging(best as SimShip) && (s.hunt || c.seen.has(best.id) || (best.x - s.x) ** 2 + (best.z - s.z) ** 2 < 1200 ** 2)) { ai.tgt = best; ai.state = 'attack'; }
       }
       if (ai.state === 'attack' && s.hull < st.hullMax * 0.22 && ai.role === 'pirate' && s.faction !== 'ashen') ai.state = 'flee';
+      if (ai.state === 'attack' && ai.tgt) this.chooseLoads(s, ai.tgt as SimShip);
     }
     const cruiseOK = !ai.tgt;
     if (ai.state === 'attack' && ai.tgt) {
-      const t = ai.tgt; const dx = t.x - s.x, dz = t.z - s.z, dist = Math.hypot(dx, dz) || 1;
-      const range = s.weapons.length ? Math.min(...s.weapons.map(w => w.w.range)) : 400;
+      const t = ai.tgt as SimShip;
       s.cruiseF = Math.max(0, s.cruiseF - 2 * dt);
-      const lead = dist / 900;
-      const ax = t.x + (t.vx - s.vx) * lead, az = t.z + (t.vz - s.vz) * lead;
-      const face = Math.atan2(az - s.z, ax - s.x);
-      const want = dist > range * 0.6 ? st.speed : dist < range * 0.3 ? -st.speed * 0.4 : st.speed * 0.3;
-      // circle a little rather than sitting still
-      const side = Math.sin(s.id * 1.7 + P.clock * 0.3) * st.speed * 0.4;
-      this.steer(s, t.vx * 0.5 + dx / dist * want - dz / dist * side, t.vz * 0.5 + dz / dist * want + dx / dist * side, face, dt);
-      const aimed = Math.abs(angDiff(s.rot, face)) < 0.28;
-      this.fireWeapons(s, aimed && dist < range * 1.05, aimed && dist < 2000, t as SimShip, dt);
+      const was = c.intent.evading;
+      const it = decide(this.tactical(s), this.tacticalTarget(t), this.incoming(s), c.intent);
+      c.preset = it.preset;
+      if (it.evading && !was) c.stats.evasions++;
+      if (c.seen.has(t.id) || s.hunt) {
+        this.steer(s, it.vx, it.vz, it.face, dt);
+      } else this.steer(s, (t.x - s.x) * 0.2, (t.z - s.z) * 0.2, Math.atan2(t.z - s.z, t.x - s.x), dt);
+      this.fireWeapons(s, it.fireGuns, it.fireLaunchers, t, dt);
+    } else if (s.hunt && !ai.tgt) {
+      const t = this.nearestHostile(s);
+      if (t) { const a = Math.atan2(t.z - s.z, t.x - s.x); this.steer(s, Math.cos(a) * st.speed * 0.6, Math.sin(a) * st.speed * 0.6, a, dt); }
+      this.fireWeapons(s, false, false, null, dt);
     } else if (ai.state === 'flee' || ai.state === 'leave') {
       const a = ai.state === 'flee' && ai.tgt ? Math.atan2(s.z - ai.tgt.z, s.x - ai.tgt.x) : ai.leaveA;
       s.cruiseF = clamp(s.cruiseF + (ai.state === 'leave' ? 0.4 : 0.15) * dt, 0, 0.5);
@@ -486,54 +693,133 @@ export class Arena {
 
   // ------------------------------------------------------------ weapons
 
-  /** Sim-side description of a projectile weapon; index 0 is for the player (accurate), 1 for NPCs (imperfect gunnery). */
-  private specFor(w: WeaponDef, npc: boolean): WeaponSpec {
-    let e = this.specs.get(w);
-    if (!e) {
-      const missile = w.kind === 'missile', family = Math.max(0, WEAPON_FAMILIES.indexOf(w));
-      const base = { family, projectileMass: missile ? w.dmg * 0.08 : 0.15 + w.dmg * 0.03, muzzleSpeed: missile ? w.speed * 0.5 : w.speed, radius: 2, life: w.range / w.speed };
-      e = [{ ...base, spread: 0 }, { ...base, spread: 0.07 }]; this.specs.set(w, e);
-    }
-    return e[npc ? 1 : 0];
+  /** A sensor track on `t`: detected on IR or radar this sweep, or close enough to see. */
+  tracked(s: SimShip, t: SimShip): boolean {
+    return s.combat.seen.has(t.id) || (t.x - s.x) ** 2 + (t.z - s.z) ** 2 < 1200 ** 2;
   }
 
+  /**
+   * Fire control for one ship, the same for the player and AI. `primary` fires the fixed guns (and turrets for the
+   * player, as before), `secondary` the launchers. Turrets engage the target on their own; point defence runs in
+   * shipSystems. Rounds come out of the mount's magazine; rate falls with heat and hardpoint damage.
+   */
   private fireWeapons(s: SimShip, primary: boolean, secondary: boolean, tgt: SimShip | null, dt: number): void {
+    const c = s.combat;
+    for (const wp of s.weapons) wp.beamOn = false;
+    if (c.crew.blackout || c.hull.firepowerKill) return;
+    if (tgt && (tgt.dead || !this.tracked(s, tgt))) tgt = null;
     const roidTgt = s.isPlayer && this.target && !isShip(this.target) ? this.target : null;
-    const aimAt = (tgt || roidTgt) as { x: number; z: number; vx?: number; vz?: number } | null;
-    for (const wp of s.weapons) {
-      const w = wp.w; const turret = wp.m.slot === 'T';
-      wp.cd -= dt; wp.beamOn = false;
-      const want = w.kind === 'missile' ? secondary && !!tgt : turret ? !!tgt && (s.isPlayer ? this.hostile(s, tgt) || primary : true) : primary;
+    const preset = c.preset;
+    for (const m of c.mounts) {
+      if (m.role === 'pd') continue;
+      let want: boolean;
+      if (m.def.trigger === 'secondary') want = secondary && !!tgt && preset !== 'defensive';
+      else if (m.def.trigger === 'auto') want = !!tgt && (s.isPlayer ? this.hostile(s, tgt) || primary : true);
+      else want = primary && (s.isPlayer || !!tgt); // AI fire control needs a tracked target
       if (!want) continue;
-      // Direction: turrets track; fixed guns fire along the nose with a little aim assist.
-      let dir = s.rot, dist = Infinity;
+      if (m.role === 'missile') { if (tgt && (tgt.x - s.x) ** 2 + (tgt.z - s.z) ** 2 < (m.range * 0.9) ** 2) this.fireLauncher(s, m, tgt); continue; }
+      // Direction: turrets track; fixed mounts fire along the nose, gimballing onto a lead solution when close to it.
+      let dir = s.rot;
+      const aimAt = (tgt ?? roidTgt) as { x: number; z: number; vx?: number; vz?: number; id: number } | null;
       if (aimAt) {
-        const dx = aimAt.x - s.x, dz = aimAt.z - s.z; dist = Math.hypot(dx, dz);
-        const tl = w.kind === 'bolt' ? dist / w.speed : 0;
-        const a = Math.atan2(dz + ((aimAt.vz || 0) - s.vz) * tl, dx + ((aimAt.vx || 0) - s.vx) * tl);
-        if (turret) { if (dist > w.range * 1.05) continue; dir = a; }
-        else if (Math.abs(angDiff(s.rot, a)) < (s.isPlayer ? 0.22 : 0.3)) dir = a;
-      } else if (turret) continue;
-      if (w.kind === 'beam') {
-        const cost = w.energy * dt; if (s.energy < cost) continue; s.energy -= cost;
-        this.fireBeam(s, wp, dir, dt);
-      } else if (wp.cd <= 0) {
-        if (s.energy < w.energy) continue;
-        const missile = w.kind === 'missile';
-        if (missile && this.missiles.size >= this.budgets.maxMissiles) continue;
-        s.energy -= w.energy; wp.cd = (s.isPlayer ? 1 : 1.9) / w.rate;
-        s.body.ammoMass = AMMO_RESERVE;
-        const idx = this.sim.bodies.indexOf(s.body), pool = this.sim.projectiles, before = pool.count;
-        if (idx < 0 || !this.sim.fire(idx, this.specFor(w, !s.isPlayer), dir)) continue;
-        bus.emit('weaponFired', { shipId: String(s.id), weapon: w, x: s.x, z: s.z });
-        if (missile && pool.count > before) this.missiles.set(pool.serial[pool.count - 1], { tgt, w, owner: s });
-      }
+        const dist = Math.hypot(aimAt.x - s.x, aimAt.z - s.z);
+        if (tgt && dist > m.range * 1.05) continue;
+        const speed = m.role === 'beam' ? Infinity : m.spec.muzzleSpeed;
+        const a = speed === Infinity ? Math.atan2(aimAt.z - s.z, aimAt.x - s.x)
+          : leadSolution(s.x, s.z, s.vx, s.vz, aimAt.x, aimAt.z, aimAt.vx ?? 0, aimAt.vz ?? 0, 0, 0, speed, this.sol).angle;
+        if (m.def.turret) dir = a;
+        else if (Math.abs(angDiff(s.rot, a)) < GIMBAL) dir = a;
+        else if (!s.isPlayer) continue; // AI trigger discipline: fixed guns hold until the nose is on
+        if (m.tracker.target !== aimAt.id) m.tracker.acquire(aimAt.id, this.crng);
+        m.tracker.noise = this.aimNoise(s, tgt, dist);
+      } else if (m.def.turret) continue;
+      if (m.role === 'beam') this.fireBeam(s, m, dir, dt);
+      else this.fireGun(s, m, aimAt ? m.tracker.aim(dir, this.crng) : dir);
     }
   }
 
-  private fireBeam(s: SimShip, wp: WeaponMount, dir: number, dt: number): void {
-    const w = wp.w; const cx = Math.cos(dir), cz = Math.sin(dir);
-    let hitD = w.range, hitShip: SimShip | null = null, hitRoid: SimRoid | null = null;
+  /** Aim noise multiplier: crew fatigue, bridge damage and the target's jamming (ECM vs this ship's ECCM). */
+  private aimNoise(s: SimShip, tgt: SimShip | null, dist: number): number {
+    const c = s.combat;
+    let k = 1 / Math.max(0.2, c.crew.accuracyFactor);
+    const bridge = c.hull.zoneEfficiency('bridge');
+    k *= 1 + (1 - bridge);
+    if (tgt && tgt.combat.jam > 0) k *= Math.min(4, noiseFromQuality(lockQuality(1e6, tgt.contact.radar, dist, tgt.combat.jam, c.eccm)));
+    return k;
+  }
+
+  /** Effective fire rate multiplier of a mount: heat, hardpoint condition, power. */
+  private mountRate(s: SimShip, m: CombatMount): number {
+    const c = s.combat.hull;
+    if (c.powerless || !m.heat.canFire) return 0;
+    const hp = m.hardpoint >= 0 ? c.components[m.hardpoint].efficiency : 1;
+    return m.heat.rateFactor * hp;
+  }
+
+  /** Fire one projectile (a packet of rounds) from a gun or rocket mount if it is ready. */
+  private fireGun(s: SimShip, m: CombatMount, dir: number): boolean {
+    if (m.cooldown > 0 || m.rounds < 1 || m.shotRate <= 0) return false;
+    const rate = this.mountRate(s, m); if (rate <= 0) return false;
+    const w = m.def.legacy, cost = w ? w.energy : 0;
+    if (s.energy < cost) return false;
+    const idx = this.sim.bodies.indexOf(s.body), pool = this.sim.projectiles, before = pool.count;
+    s.body.ammoMass = AMMO_RESERVE + s.combat.ammoMass;
+    if (idx < 0 || !this.sim.fire(idx, m.spec, dir) || pool.count === before) return false;
+    s.energy -= cost;
+    m.cooldown += 1 / (m.shotRate * rate);
+    const n = Math.min(m.packet, m.rounds); m.rounds -= n;
+    m.heat.fired(n); m.fired++;
+    this.roundOf.set(pool.serial[pool.count - 1], m);
+    this.countShot(s, m);
+    bus.emit('weaponFired', { shipId: String(s.id), weapon: s.weapons[m.legacyIndex]?.w ?? FAMILIES[0], x: s.x, z: s.z });
+    return true;
+  }
+
+  private countShot(s: SimShip, m: CombatMount): void {
+    const f = m.family, st = this.combatStats;
+    s.combat.stats.shots++; s.combat.stats.shotsByFamily[f] = (s.combat.stats.shotsByFamily[f] ?? 0) + 1;
+    st.shotsByFamily[f] = (st.shotsByFamily[f] ?? 0) + 1;
+    if (st.firstShot[f] === undefined) st.firstShot[f] = this.sim.time;
+  }
+
+  /** Launch a missile or torpedo from mount `m` at `tgt`. */
+  fireLauncher(s: SimShip, m: CombatMount, tgt: SimShip): boolean {
+    if (m.cooldown > 0 || m.rounds < 1 || !m.missile) return false;
+    const rate = this.mountRate(s, m); if (rate <= 0) return false;
+    const w = m.def.legacy, cost = w ? w.energy : 0;
+    if (s.energy < cost) return false;
+    const am = this.missiles.find(x => !x.m.alive);
+    if (!am) return false;
+    const a = Math.atan2(tgt.z - s.z, tgt.x - s.x) + (this.crng.next() - 0.5) * 0.3, d = s.body.radius + 3;
+    const v0 = Math.min(60, Math.max(15, m.def.weapon.muzzleVelocity * 0.75 * 0.1));
+    const id = am.m.body.id;
+    am.m.reset(id, MISSILE_TEAM, tgt.id, s.x + Math.cos(a) * d, s.z + Math.sin(a) * d, s.vx + Math.cos(a) * v0, s.vz + Math.sin(a) * v0, m.missile);
+    am.owner = s; am.mount = m; am.torpedo = m.family === 'torpedo';
+    this.sim.addBody(am.m.body); this.liveMissiles++;
+    // Renderer ghost: a non-colliding pooled projectile that mirrors the missile body each step.
+    const pool = this.sim.projectiles;
+    const gi = pool.spawn(am.m.body.x, am.m.body.y, am.m.body.vx, am.m.body.vy, 0, 0.01, 1, Math.max(0, m.def.visual), GHOST_OWNER);
+    am.ghost = gi >= 0 ? pool.serial[gi] : -1;
+    if (am.ghost >= 0) this.ghostOf.set(am.ghost, am);
+    s.energy -= cost;
+    m.cooldown += 1 / (m.shotRate * rate);
+    m.rounds -= 1; m.heat.fired(1); m.fired++;
+    s.combat.stats.launches++;
+    const st = this.combatStats; st.launches++; if (am.torpedo) st.torpedoLaunches++;
+    this.countShot(s, m);
+    bus.emit('weaponFired', { shipId: String(s.id), weapon: s.weapons[m.legacyIndex]?.w ?? FAMILIES[0], x: s.x, z: s.z });
+    return true;
+  }
+
+  /** Continuous beam: hit-scan, energy and heat per second; ablates armour (weak against it) and shoots down missiles. */
+  private fireBeam(s: SimShip, m: CombatMount, dir: number, dt: number): void {
+    const rate = this.mountRate(s, m); if (rate <= 0) return;
+    const w = m.def.legacy, cost = (w ? w.energy : m.def.weapon.powerDraw * 0.1) * dt;
+    if (s.energy < cost) return;
+    s.energy -= cost;
+    const wp = s.weapons[m.legacyIndex];
+    const cx = Math.cos(dir), cz = Math.sin(dir);
+    let hitD = m.range, hitShip: SimShip | null = null, hitRoid: SimRoid | null = null;
     for (const o of this.ships) {
       if (!canHit(s, o, this.target)) continue;
       const along = (o.x - s.x) * cx + (o.z - s.z) * cz; if (along < 0 || along > hitD) continue;
@@ -544,50 +830,385 @@ export class Arena {
       const along = (o.x - s.x) * cx + (o.z - s.z) * cz; if (along < 0 || along > hitD) continue;
       const perp = Math.abs(-(o.x - s.x) * cz + (o.z - s.z) * cx); if (perp < o.r) { hitD = along; hitRoid = o; hitShip = null; }
     }
-    if (hitShip) this.damage(hitShip, w.dmg * dt, w, s);
-    if (hitRoid) this.hitRoid(hitRoid, w.dmg * dt * (w.mining ?? 0.15), s);
-    wp.beamOn = true; wp.beamLen = hitD; wp.beamDir = dir;
-    if ((hitShip || hitRoid) && this.rng.next() < 0.3) this.flash(s.x + cx * hitD, s.z + cz * hitD, w.color, 14, 0.15);
+    const mj = (w ? w.dmg * HULL_MJ : m.def.weapon.powerDraw * BEAM_MJ_PER_POWER) * rate * dt;
+    m.heat.fired(rate * dt);
+    if (hitShip) {
+      const u = this.mun; u.effect = 'he'; u.massKg = 0; u.speedMps = 0; u.calibreMm = m.def.weapon.calibreMm; u.penetration = 1; u.fillKg = mj / HE_MJ_PER_KG; u.armourMult = undefined;
+      const ox = -cx * hitShip.radius, oz = -cz * hitShip.radius;
+      this.hitShip(hitShip, u, 1, w ? w.shield : 1, ox, oz, cx, cz, s);
+    }
+    if (hitRoid) this.hitRoid(hitRoid, (w ? w.dmg : mj / HULL_MJ / dt) * dt * (w?.mining ?? 0.15), s);
+    if (wp) { wp.beamOn = true; wp.beamLen = hitD; wp.beamDir = dir; }
+    if ((hitShip || hitRoid) && this.rng.next() < 0.3) this.flash(s.x + cx * hitD, s.z + cz * hitD, wp?.w.color ?? 0xff5a5a, 14, 0.15);
+    m.fired++; this.countShot(s, m);
   }
 
-  /** Homing missiles steer their pooled projectile's velocity before the physics step. */
-  private steerMissiles(dt: number): void {
-    if (!this.missiles.size) return;
-    const pool = this.sim.projectiles, seen = this.seen; seen.clear();
-    for (let i = 0; i < pool.count; i++) {
-      const m = this.missiles.get(pool.serial[i]); if (!m) continue;
-      seen.add(pool.serial[i]);
-      if (m.tgt?.dead) m.tgt = null;
-      const t = m.tgt; if (!t) continue;
-      const w = m.w;
-      const want = Math.atan2(t.z - pool.y[i], t.x - pool.x[i]); let a = Math.atan2(pool.vy[i], pool.vx[i]);
-      a += clamp(angDiff(a, want), -w.homing! * dt, w.homing! * dt);
-      const sp = Math.min(w.speed * 1.6, Math.hypot(pool.vx[i], pool.vy[i]) + w.speed * 1.2 * dt);
-      pool.vx[i] = Math.cos(a) * sp; pool.vy[i] = Math.sin(a) * sp;
-      const pd = t.st.pd; const d2 = (t.x - pool.x[i]) ** 2 + (t.z - pool.y[i]) ** 2;
-      if (pd > 0 && d2 < 380 * 380 && this.rng.next() < pd * 0.55 * dt) { pool.life[i] = 0; this.flash(pool.x[i], pool.y[i], 0xffe0a0, 26, 0.25); }
+  /** Choose ammo for every mount against the target class (and point defence against missiles): the same rule for all. */
+  private chooseLoads(s: SimShip, t: SimShip): void {
+    const cls = engagementOf(t.def.size);
+    for (let i = 0; i < s.combat.mounts.length; i++) {
+      const m = s.combat.mounts[i];
+      if (m.role === 'beam' || m.cooldown > 0) continue;
+      const pick = chooseAmmo(m.def.weapon, this.availableAmmo(s, m), m.role === 'pd' ? 'swarm' : cls);
+      if (pick && pick !== m.ammo) this.setAmmo(s, i, pick);
     }
-    for (const k of this.missiles.keys()) if (!seen.has(k)) this.missiles.delete(k);
   }
+
+  /** Ammo a ship can load into a mount: legal rounds sold to its faction, plus whatever it already carries. */
+  availableAmmo(s: SimShip, m: CombatMount): AmmoRecord[] {
+    const pirate = !!FACTION[s.faction]?.pirate;
+    return ammoFor(m.def.weapon).filter(a => a === m.def.ammo || ((pirate || !a.illegal) && (!a.availability || a.availability.includes(s.faction))));
+  }
+
+  // ------------------------------------------------------------ combat systems
+
+  /** Per-ship systems before physics: cooldowns, heat and radiators, damage control, drive damage, point defence, countermeasures. */
+  private shipSystems(s: SimShip, dt: number): void {
+    const c = s.combat, h = c.hull, b = s.body, rng = this.crng;
+    for (const m of c.mounts) if (m.cooldown > 0) m.cooldown = Math.max(-1 / Math.max(1, m.shotRate), m.cooldown - dt); else m.cooldown = 0;
+    // Radiators by preset: defensive keeps them in (smaller, cooler target), alpha runs them out, balanced as needed.
+    const load = c.thermal.load;
+    c.thermal.extended = c.preset === 'alpha' ? true : c.preset === 'defensive' ? load > 0.85 : load > 0.5 ? true : load < 0.2 ? false : c.thermal.extended;
+    c.thermal.radiatorEfficiency = Math.max(0.2, h.zoneEfficiency('radiator'));
+    const rep = c.thermal.step(dt, Math.max(0, s.thrust), rng, r => r.int(h.components.length));
+    if (rep.shipMJ > 0 && rep.shipComponent >= 0) h.damageComponent(rep.shipComponent, rep.shipMJ, rng, this.report);
+    for (let i = 0; i < c.mounts.length; i++) {
+      const mj = rep.weaponMJ[i], m = c.mounts[i];
+      if (mj > 0 && m.hardpoint >= 0) h.damageComponent(m.hardpoint, mj, rng, this.report);
+    }
+    if (this.report.cookOffs) { c.stats.cookOffs += this.report.cookOffs; this.report.reset(); }
+    // Damage control (components; hull points are repaired by drones and docks as before).
+    h.repair(dt, h.maxStructure * 0.0025, c.crew.repairFactor * Math.max(0.2, h.zoneEfficiency('crew')));
+    // Drive damage scales thrust; no drive (or no power) leaves the hull drifting.
+    const base = c.base, t = b.thrusters;
+    if (base && t) {
+      const eff = h.mobilityKill ? 0 : Math.max(0.15, h.zoneEfficiency('drive'));
+      t.main = base.main * eff; t.maneuver = base.maneuver * eff; t.rcs = base.rcs * (h.mobilityKill ? 0 : Math.max(0.3, eff));
+      if (h.mobilityKill) { b.input.throttle = 0; b.input.strafe = 0; b.input.assist = false; s.thrust = 0; }
+    }
+    this.pointDefence(s, dt);
+    this.countermeasures(s, dt);
+  }
+
+  /** Automatic point defence (A5 beat 3), and PDC anti-ship fire when nothing is inbound (beat 5) or on alpha strike. */
+  private pointDefence(s: SimShip, dt: number): void {
+    const c = s.combat;
+    if (!c.pd) return;
+    const th = this.threatBodies; th.length = 0;
+    for (const a of this.missiles) if (a.m.alive && this.threatens(a, s)) th.push(a.m.body);
+    for (let i = 0; i < c.pdMounts.length; i++) {
+      const m = c.pdMounts[i];
+      c.pd.mounts[i].rateFactor = m.rounds >= 1 ? this.mountRate(s, m) : 0;
+    }
+    const idx = this.sim.bodies.indexOf(s.body);
+    if (th.length && (c.preset !== 'alpha' || !this.pdShipTarget(s))) {
+      c.pd.step(dt, s.x, s.z, s.vx, s.vz, s.body.radius * 2, th, this.crng, (mi, angle) => this.firePd(s, idx, c.pdMounts[mi], angle, false));
+      return;
+    }
+    if (c.preset === 'defensive') return;
+    const t = this.pdShipTarget(s);
+    if (!t || c.crew.blackout) return;
+    for (const m of c.pdMounts) {
+      if (m.cooldown > 0) continue;
+      const dist = Math.hypot(t.x - s.x, t.z - s.z);
+      if (dist > m.range) continue;
+      const sol = leadSolution(s.x, s.z, s.vx, s.vz, t.x, t.z, t.vx, t.vz, 0, 0, m.spec.muzzleSpeed, this.sol);
+      if (sol.t < 0) continue;
+      if (m.tracker.target !== t.id) m.tracker.acquire(t.id, this.crng);
+      m.tracker.noise = this.aimNoise(s, t, dist);
+      const rate = this.mountRate(s, m);
+      if (rate > 0 && this.firePd(s, idx, m, m.tracker.aim(sol.angle, this.crng), true)) { m.cooldown += 1 / (m.shotRate * rate); m.tracker.walk(); }
+    }
+  }
+
+  /** The ship PDCs may fire on: the current target when hostile and inside PD reach (balanced: inside 70% of it). */
+  private pdShipTarget(s: SimShip): SimShip | null {
+    const t = (s.isPlayer ? (this.target && isShip(this.target) ? this.target : null) : s.ai?.tgt) as SimShip | null;
+    if (!t || t.dead || !this.hostile(s, t)) return null;
+    const reach = s.combat.reach(m => m.role === 'pd') * (s.combat.preset === 'alpha' ? 1 : 0.7);
+    return (t.x - s.x) ** 2 + (t.z - s.z) ** 2 < reach * reach ? t : null;
+  }
+
+  private firePd(s: SimShip, idx: number, m: CombatMount, angle: number, antiShip: boolean): boolean {
+    if (m.rounds < 1 || idx < 0) return false;
+    const pool = this.sim.projectiles, before = pool.count;
+    s.body.ammoMass = AMMO_RESERVE + s.combat.ammoMass;
+    if (!this.sim.fire(idx, m.spec, angle) || pool.count === before) return false;
+    const n = Math.min(m.packet, m.rounds); m.rounds -= n; m.heat.fired(n); m.fired++;
+    this.roundOf.set(pool.serial[pool.count - 1], m);
+    s.combat.stats.pdShots++; this.combatStats.pdShots++;
+    if (antiShip) this.combatStats.pdAntiShipShots++;
+    this.countShot(s, m);
+    return true;
+  }
+
+  /** Whether missile `a` is a threat to ship `s` (aimed at it, locked on it, or fired by an enemy). */
+  private threatens(a: ArenaMissile, s: SimShip): boolean {
+    if (a.owner === s) return false;
+    return a.m.designated === s.id || a.m.locked === s.id || (!!a.owner && this.hostile(s, a.owner));
+  }
+
+  /** Chaff against radar seekers, flares against IR, decoys against either, when a seeker locked on us gets close. */
+  private countermeasures(s: SimShip, dt: number): void {
+    const c = s.combat;
+    c.cmCooldown -= dt;
+    if (c.cmCooldown > 0) return;
+    const reach = c.preset === 'defensive' ? 900 : 600;
+    for (const a of this.missiles) {
+      const m = a.m;
+      if (!m.alive || m.locked !== s.id) continue;
+      if ((m.body.x - s.x) ** 2 + (m.body.y - s.z) ** 2 > reach * reach) continue;
+      const sk = m.spec.seeker;
+      const kind: CountermeasureKind | null = sk === 'ir' ? (c.cm.flare > 0 ? 'flare' : c.cm.decoy > 0 ? 'decoy' : null)
+        : sk === 'radar' ? (c.cm.chaff > 0 ? 'chaff' : c.cm.decoy > 0 ? 'decoy' : null) : null;
+      if (kind && this.cms.deploy(kind, s.x, s.z, s.vx, s.vz, s.id, this.crng) !== -1) { c.cm[kind]--; c.cmCooldown = 0.8; c.stats.decoysDeployed++; }
+      break;
+    }
+  }
+
+  /** Update what seekers see of every ship and countermeasure. */
+  private refreshContacts(): void {
+    for (const s of this.ships) {
+      const k = s.contact, b = s.body, th = s.combat.thermal;
+      k.x = b.x; k.y = b.y; k.vx = b.vx; k.vy = b.vy;
+      // Radar cross-section relative to a light fighter (countermeasure signatures are on the same scale).
+      k.radar = s.dead ? 0 : Math.sqrt(s.radius / RCS_RADIUS) * th.crossSection;
+      k.ir = s.dead ? 0 : th.irSignature(Math.max(0, s.thrust));
+      k.jam = s.combat.jam;
+    }
+    const cm = this.cmContacts; cm.length = this.cms.count;
+    for (let i = 0; i < this.cms.count; i++) {
+      const k = cm[i] ?? (cm[i] = { id: 0, x: 0, y: 0, vx: 0, vy: 0, radar: 0, ir: 0, jam: 0, decoy: true, team: -1, radius: 0 });
+      k.id = this.cms.id[i]; k.x = this.cms.x[i]; k.y = this.cms.y[i]; k.vx = this.cms.vx[i]; k.vy = this.cms.vy[i];
+      k.radar = this.cms.signature(i, 'radar'); k.ir = this.cms.signature(i, 'ir'); k.decoy = true; k.team = -1;
+    }
+  }
+
+  /** Contacts a missile may home on: ships hostile to its launcher (or its designated target), and every countermeasure. */
+  private contactsFor(a: ArenaMissile): Contact[] {
+    const out = this.scratch; out.length = 0;
+    const o = a.owner;
+    for (const s of this.ships) if (!s.dead && s !== o && (s.id === a.m.designated || (o && this.hostile(o, s)))) out.push(s.contact);
+    for (const k of this.cmContacts) out.push(k);
+    return out;
+  }
+
+  /** Seeker and guidance for every missile in flight (velocity only; the world integrates positions). */
+  private guideMissiles(dt: number): void {
+    if (!this.liveMissiles) return;
+    for (const a of this.missiles) {
+      const m = a.m;
+      if (!m.alive) continue;
+      const was = m.locked;
+      m.guide(dt, this.contactsFor(a), this.crng);
+      if (!m.alive) { this.combatStats.missilesExpired++; this.missileGone(a); continue; }
+      if (m.locked !== was && m.locked >= CM_ID_BASE) this.combatStats.decoyed++;
+    }
+  }
+
+  private missileGone(a: ArenaMissile): void {
+    this.liveMissiles = Math.max(0, this.liveMissiles - 1); this.bodiesDirty = true;
+  }
+
+  /** After physics: renderer ghosts, countermeasures, proximity fuzes, debris, crew g-load. */
+  private afterPhysics(dt: number): void {
+    this.cms.step(dt);
+    this.refreshContacts();
+    if (this.liveMissiles) for (const a of this.missiles) {
+      const m = a.m;
+      if (!m.alive) continue;
+      const hit = m.fuze(dt, this.contactsFor(a));
+      if (hit === -1) continue;
+      this.missileGone(a);
+      const t = this.entities.get(hit);
+      if (!(t instanceof SimShip) || t.dead) continue;
+      const b = m.body, rvx = b.vx - t.vx, rvz = b.vy - t.vz;
+      const ammo = a.mount?.ammo, cal = a.mount?.def.weapon.calibreMm ?? 127;
+      if (ammo) {
+        const u = munitionFromAmmo(ammo, realSpeed(Math.hypot(rvx, rvz)), cal);
+        this.hitShip(t, u, 1, a.mount?.def.legacy?.shield ?? 1, b.x - t.x, b.y - t.z, rvx, rvz, a.owner);
+      }
+      this.combatStats.missileHits++;
+      this.flash(b.x, b.y, 0xffb060, a.torpedo ? 120 : 60, 0.4);
+    }
+    this.syncGhosts();
+    this.debris.step(dt, this.sim.bodies, this.sim.hash, this.onDebris);
+    // Crew g-load from this step's velocity change under thrust and impacts (cruise and jump moves happen outside the physics step).
+    for (let i = 0; i < this.ships.length && i < this.vx0.length; i++) {
+      const s = this.ships[i];
+      if (s.dead) continue;
+      const g = s.cruiseF > 0.05 || (s.isPlayer && this.jumping > 0) ? 0 : accelG(this.vx0[i], this.vy0[i], s.vx, s.vz, dt);
+      s.combat.lastG = g; s.combat.crew.step(dt, g);
+    }
+    // Missiles killed this step (intercepted, expired) leave the pool.
+    for (const a of this.missiles) if (!a.m.alive && a.ghost >= 0) { this.ghostOf.delete(a.ghost); a.ghost = -1; }
+    // Forget mounts of rounds no longer in flight.
+    if (this.sim.tick % 60 === 0 && this.roundOf.size > this.sim.projectiles.count) {
+      const live = new Set<number>(); const p = this.sim.projectiles;
+      for (let i = 0; i < p.count; i++) live.add(p.serial[i]);
+      for (const k of this.roundOf.keys()) if (!live.has(k)) this.roundOf.delete(k);
+    }
+  }
+
+  /** Keep each ghost projectile on its missile body; retire ghosts of dead missiles. */
+  private syncGhosts(): void {
+    if (!this.ghostOf.size) return;
+    const p = this.sim.projectiles;
+    for (let i = 0; i < p.count; i++) {
+      if (p.owner[i] !== GHOST_OWNER) continue;
+      const a = this.ghostOf.get(p.serial[i]);
+      if (!a || !a.m.alive) { p.life[i] = 0; continue; }
+      const b = a.m.body;
+      p.px[i] = b.px; p.py[i] = b.py; p.x[i] = b.x; p.y[i] = b.y; p.vx[i] = b.vx; p.vy[i] = b.vy; p.life[i] = 1;
+    }
+  }
+
+  /** Sensor sweep: who holds whom on IR and radar (A5 beat 1). */
+  private sensorSweep(): void {
+    const tick = this.sim.tick;
+    for (const o of this.ships) {
+      if (o.dead) continue;
+      const seen = o.combat.seen;
+      for (const t of this.ships) {
+        if (t === o || t.dead) continue;
+        const r = Math.hypot(t.x - o.x, t.z - o.z);
+        const mask = r > 6000 ? 0 : detect(r, t.contact.ir, t.contact.radar, t.combat.jam, o.combat.eccm);
+        const had = seen.get(t.id) ?? 0;
+        if (mask) seen.set(t.id, mask); else if (had) seen.delete(t.id);
+        const fresh = mask & ~had;
+        if (fresh && this.hostile(o, t)) {
+          if (fresh & IR) this.sensorEvent({ observer: o.id, contact: t.id, sensor: IR, range: r, tick });
+          if (fresh & RADAR) this.sensorEvent({ observer: o.id, contact: t.id, sensor: RADAR, range: r, tick });
+        }
+      }
+    }
+  }
+  private sensorEvent(e: SensorEvent): void {
+    if (this.sensorEvents.length >= MAX_SENSOR_EVENTS) this.sensorEvents.shift();
+    this.sensorEvents.push(e);
+  }
+
+  private nearestHostile(s: SimShip): SimShip | null {
+    let best: SimShip | null = null, bd = Infinity;
+    for (const o of this.ships) {
+      if (o === s || !worthEngaging(o) || !this.hostile(s, o)) continue;
+      const d = (o.x - s.x) ** 2 + (o.z - s.z) ** 2;
+      if (d < bd) { bd = d; best = o; }
+    }
+    return best;
+  }
+
+  private tactical(s: SimShip): TacticalSelf {
+    const c = s.combat, t = this.tSelf;
+    t.x = s.x; t.z = s.z; t.vx = s.vx; t.vz = s.vz; t.rot = s.rot; t.speed = s.st.speed;
+    t.armour = c.hull.armour.mm;
+    t.fixedRange = c.reach(m => m.role === 'gun' && !m.def.turret && m.family !== 'railgun');
+    t.turretRange = c.reach(m => (m.role === 'gun' || m.role === 'beam') && m.def.turret && !m.isLauncher);
+    t.standoffRange = c.reach(m => m.family === 'railgun');
+    t.launcherRange = c.reach(m => m.isLauncher);
+    t.hasLaunchers = t.launcherRange > 0;
+    t.fixedReady = false;
+    for (const m of c.mounts) if (!m.def.turret && (m.role === 'gun' || m.role === 'beam') && m.rounds >= 1 && m.cooldown < 1.2) { t.fixedReady = true; break; }
+    t.mobilityKill = c.hull.mobilityKill; t.firepowerKill = c.hull.firepowerKill;
+    t.phase = s.id;
+    return t;
+  }
+  private tacticalTarget(o: SimShip): TacticalTarget {
+    const t = this.tTgt;
+    t.x = o.x; t.z = o.z; t.vx = o.vx; t.vz = o.vz; t.size = o.def.size; t.crippled = o.crippled;
+    return t;
+  }
+  /** Incoming missiles aimed at `s`, with time to impact. */
+  private incoming(s: SimShip): IncomingThreat[] {
+    const out = this.threats; let n = 0;
+    for (const a of this.missiles) {
+      if (!a.m.alive || !this.threatens(a, s)) continue;
+      const b = a.m.body;
+      const tti = timeToImpact(s.x, s.z, s.vx, s.vz, s.radius * 2, b);
+      const k = out[n] ?? (out[n] = { x: 0, z: 0, vx: 0, vz: 0, tti: 0 });
+      k.x = b.x; k.z = b.y; k.vx = b.vx; k.vz = b.vy; k.tti = tti; n++;
+    }
+    out.length = n;
+    return out;
+  }
+
+  // ------------------------------------------------------------ hits
 
   private handleHit(h: HitRecord): void {
-    const w = WEAPON_FAMILIES[h.family]; if (!w) return;
-    const owner = this.entities.get(h.owner), target = this.entities.get(h.targetId);
-    if (!(owner instanceof SimShip) || !target) return;
+    const owner = this.entities.get(h.owner);
+    const mis = this.missileById.get(h.targetId);
+    if (mis) {
+      if (!mis.m.alive) return;
+      mis.m.kill(); this.missileGone(mis);
+      this.combatStats.intercepts++;
+      if (owner instanceof SimShip) owner.combat.stats.intercepts++;
+      const b = mis.m.body;
+      this.debris.burst(b.x, b.y, b.vx, b.vy, b.mass * 0.5, 4, 30, 1, this.crng, -1);
+      this.flash(b.x, b.y, 0xffe0a0, mis.torpedo ? 40 : 26, 0.25);
+      return;
+    }
+    const target = this.entities.get(h.targetId);
+    if (!target) return;
+    const mount = this.roundOf.get(h.serial);
+    if (mount) this.roundOf.delete(h.serial);
+    const w = mount?.def.legacy ?? FAMILIES[h.family];
     if (target instanceof SimShip) {
-      this.damage(target, w.dmg, w, owner);
-      this.flash(h.x, h.y, w.color, w.kind === 'missile' ? 60 : 16, 0.25);
-    } else if (!target.dead) {
+      const by = owner instanceof SimShip ? owner : null;
+      const ammo = mount?.ammo ?? this.familyAmmo(h.family), cal = mount?.def.weapon.calibreMm ?? this.familyCalibre(h.family);
+      if (!ammo) return;
+      const rvx = h.vx - target.vx, rvz = h.vy - target.vz;
+      const u = munitionFromAmmo(ammo, realSpeed(Math.hypot(rvx, rvz)), cal);
+      this.hitShip(target, u, mount?.packet ?? 1, w?.shield ?? 1, h.x - target.x, h.y - target.z, rvx, rvz, by);
+      if (mount?.role === 'pd' && by) this.combatStats.pdAntiShipHits++;
+      this.flash(h.x, h.y, w?.color ?? 0xffffff, w?.kind === 'missile' ? 60 : 16, 0.25);
+    } else if (!target.dead && owner instanceof SimShip && w) {
       this.hitRoid(target, w.dmg * (w.mining ?? 0.15), owner);
       this.flash(h.x, h.y, 0xc0b0a0, 14, 0.2);
     }
   }
 
+  /** Ammo and calibre for a projectile with no recorded mount (spawned directly): the family's bridged default. */
+  private familyAmmo(f: number): AmmoRecord | null { return familyMount(f)?.ammo ?? null; }
+  private familyCalibre(f: number): number { return familyMount(f)?.weapon.calibreMm ?? 20; }
+
+  private handleDebrisHit(h: HitRecord): void {
+    this.combatStats.debrisHits++;
+    const t = this.entities.get(h.targetId);
+    if (t instanceof SimShip && !t.dead) {
+      const rvx = h.vx - t.vx, rvz = h.vy - t.vz, u = this.mun;
+      u.effect = 'fragment'; u.massKg = h.mass / MASS_SCALE; u.speedMps = realSpeed(Math.hypot(rvx, rvz)); u.calibreMm = 30; u.penetration = 0.5; u.fillKg = 0; u.armourMult = undefined;
+      this.hitShip(t, u, 1, 1, h.x - t.x, h.y - t.z, rvx, rvz, null);
+      return;
+    }
+    const mis = this.missileById.get(h.targetId);
+    if (mis && mis.m.alive) { mis.m.kill(); this.missileGone(mis); }
+  }
+
+  /** Resolve rounds against a ship through the combat model, then hull points, events, anger and death. */
+  private hitShip(s: SimShip, u: Munition, packet: number, shieldMult: number, ox: number, oz: number, rvx: number, rvz: number, by: SimShip | null): void {
+    if (s.dead) return;
+    const wasHostile = by?.isPlayer ? this.hostile(by, s) : true;
+    const h = s.combat.hull, hull0 = s.hull, sh0 = s.shield;
+    h.structure = s.hull * HULL_MJ;
+    applyMunition(s, u, packet, shieldMult, ox, oz, rvx, rvz, this.crng, this.report);
+    s.hull = h.structure / HULL_MJ;
+    if (!s.wasCrippled && h.crippled && s.hull > 0) {
+      s.wasCrippled = true; this.combatStats.crippled++;
+      if (this.combatStats.firstCrippled < 0) this.combatStats.firstCrippled = this.sim.time;
+    }
+    this.afterHit(s, by, hull0 - s.hull, s.shield < sh0, wasHostile);
+  }
+
+  /** Non-combat damage in hull points (star heat): shields, then hull. */
   damage(s: SimShip, amt: number, w: WeaponDef | null, by: SimShip | null): void {
     if (s.dead) return;
     const wasHostile = by?.isPlayer ? this.hostile(by, s) : true;
     const res = resolveDamage(s, amt, w, by);
-    bus.emit('hit', { targetId: String(s.id), dmg: res.hullLost, shield: res.shieldHit, x: s.x, z: s.z });
+    this.afterHit(s, by, res.hullLost, res.shieldHit, wasHostile);
+  }
+
+  private afterHit(s: SimShip, by: SimShip | null, hullLost: number, shieldHit: boolean, wasHostile: boolean): void {
+    bus.emit('hit', { targetId: String(s.id), dmg: hullLost, shield: shieldHit, x: s.x, z: s.z });
     if (by && s.ai) {
       if (by.isPlayer && !s.angry) {
         s.angry = true;
@@ -598,9 +1219,73 @@ export class Arena {
     if (s.hull <= 0) this.kill(s, by);
   }
 
+  // ------------------------------------------------------------ combat view (HUD contract, src/sim/combat/view.ts)
+
+  /** Read-only snapshot for the combat HUD: threat rings, ordnance trajectories, presets, own and target status. */
+  combatView(): CombatView {
+    const p = this.player, c = p.combat;
+    const tgt = this.target && isShip(this.target) && !this.target.dead ? this.target : null;
+    const ordnance: OrdnanceView[] = [];
+    for (const a of this.missiles) {
+      if (!a.m.alive) continue;
+      const b = a.m.body, hostile = !!a.owner && a.owner !== p && (this.hostile(p, a.owner) || a.m.designated === p.id);
+      const tti = timeToImpact(p.x, p.z, p.vx, p.vz, p.radius * 2, b);
+      ordnance.push({ id: b.id, kind: a.torpedo ? 'torpedo' : 'missile', x: b.x, z: b.y, vx: b.vx, vz: b.vy, hostile, lockedOnPlayer: a.m.locked === p.id,
+        timeToImpact: tti, path: predictPath(b.x, b.y, b.vx, b.vy, Math.min(TRAJECTORY_SECONDS, Number.isFinite(tti) ? tti : TRAJECTORY_SECONDS)) });
+    }
+    const pool = this.sim.projectiles;
+    for (let i = 0; i < pool.count; i++) {
+      const m = this.roundOf.get(pool.serial[i]);
+      if (!m || (m.family !== 'railgun' && m.family !== 'rocket')) continue;
+      const owner = this.entities.get(pool.owner[i]);
+      if (!(owner instanceof SimShip) || owner === p) continue;
+      const tti = timeToImpact(p.x, p.z, p.vx, p.vz, p.radius * 2, { id: pool.serial[i], x: pool.x[i], y: pool.y[i], vx: pool.vx[i], vy: pool.vy[i], alive: true });
+      if (!Number.isFinite(tti)) continue;
+      ordnance.push({ id: pool.serial[i], kind: m.family === 'railgun' ? 'slug' : 'rocket', x: pool.x[i], z: pool.y[i], vx: pool.vx[i], vz: pool.vy[i], hostile: this.hostile(p, owner),
+        lockedOnPlayer: false, timeToImpact: tti, path: predictPath(pool.x[i], pool.y[i], pool.vx[i], pool.vy[i], Math.min(TRAJECTORY_SECONDS, tti)) });
+    }
+    const rings: RingView[] = [];
+    const pd = c.reach(m => m.role === 'pd'), gun = c.reach(m => m.role === 'gun' || m.role === 'beam'), msl = c.reach(m => m.role === 'missile');
+    if (pd) rings.push({ x: p.x, z: p.z, r: pd, kind: 'pd', shipId: p.id });
+    if (gun) rings.push({ x: p.x, z: p.z, r: gun, kind: 'gun', shipId: p.id });
+    if (msl) rings.push({ x: p.x, z: p.z, r: msl, kind: 'missile', shipId: p.id });
+    for (const s of this.ships) {
+      if (s === p || s.dead || !this.hostile(p, s) || !c.seen.has(s.id)) continue;
+      const r = s.combat.reach(() => true);
+      if (r > 0) rings.push({ x: s.x, z: s.z, r, kind: 'threat', shipId: s.id });
+    }
+    const contacts = [...c.seen].map(([id, mask]) => { const s = this.entities.get(id) as SimShip; return { id, x: s?.x ?? 0, z: s?.z ?? 0, ir: !!(mask & IR), radar: !!(mask & RADAR), hostile: !!s && this.hostile(p, s) }; });
+    const mounts: MountView[] = c.mounts.map(m => ({
+      name: m.def.weapon.name, family: m.family, ammoId: m.ammo.id, ammoName: m.ammo.name,
+      rounds: Number.isFinite(m.rounds) ? Math.floor(m.rounds) : -1, maxRounds: Number.isFinite(m.maxRounds) ? m.maxRounds : -1,
+      heat: m.heat.load, ready: m.cooldown <= 0 && this.mountRate(p, m) > 0 && m.rounds >= 1, role: m.role,
+    }));
+    return {
+      tick: this.sim.tick, preset: c.preset, presets: FIRE_PRESETS.map(k => PRESET_INFO[k]),
+      self: { ...this.statusOf(p, tgt), mounts, countermeasures: { ...c.cm } },
+      target: tgt ? this.statusOf(tgt, p) : null,
+      ordnance, rings, contacts, debris: this.debris.count,
+    };
+  }
+
+  private statusOf(s: SimShip, other: SimShip | null): ShipStatusView {
+    const c = s.combat, h = c.hull, a = h.armour;
+    const facingTo = other ? facingOf(s.x, s.z, s.rot, other.x, other.z) : 0;
+    return {
+      id: s.id, armour: [a.integrity(0), a.integrity(1), a.integrity(2), a.integrity(3)], facingTo,
+      structure: h.maxStructure > 0 ? s.hull / s.st.hullMax : 0,
+      heatLoad: c.thermal.load, radiatorsExtended: c.thermal.extended, fatigue: c.crew.fatigue, blackout: c.crew.blackout,
+      crippled: h.crippled, mobilityKill: h.mobilityKill, firepowerKill: h.firepowerKill,
+      components: h.components.map(k => ({ zone: k.zone, efficiency: k.efficiency })),
+    };
+  }
+
   private kill(s: SimShip, by: SimShip | null): void {
-    s.dead = true;
+    s.dead = true; s.body.alive = false; // out of collisions now, so its own wreckage does not hit it
+    this.combatStats.shipsDestroyed++;
     bus.emit('shipDestroyed', { shipId: String(s.id), size: s.def.size, faction: s.faction, byPlayer: !!by?.isPlayer });
+    // Wreckage: simulated fragments for a few seconds, budgeted (A2).
+    this.debris.burst(s.x, s.z, s.vx, s.vz, s.def.mass * 0.05, 10 + s.def.size * 10, 60, 2.5, this.crng, -1);
     const L = s.radius * 2;
     this.flash(s.x, s.z, 0xffc070, L * 5, 0.9); this.flash(s.x, s.z, 0xffffff, L * 2.5, 0.4);
     for (let i = 0; i < 4; i++) this.flash(s.x + this.rng.range(-L, L), s.z + this.rng.range(-L, L), 0xff8040, L * this.rng.range(1, 2.5), this.rng.range(0.4, 1));
