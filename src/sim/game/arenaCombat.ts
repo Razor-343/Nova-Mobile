@@ -192,6 +192,19 @@ export class CombatMount {
 
   /** Mass of the rounds left (game mass units). */
   get ammoMass(): number { return Number.isFinite(this.rounds) ? kgToMass(this.roundKg) * this.rounds : 0; }
+
+  /** What a round fired now carries to impact: `packet` is the rounds actually spent on it. */
+  shot(packet: number, shield = this.def.legacy?.shield ?? 1): Shot {
+    return { mount: this, ammo: this.ammo, calibreMm: this.def.weapon.calibreMm, packet, shield };
+  }
+}
+
+/**
+ * One projectile or missile as fired: ammo, calibre, packet and shield multiplier are fixed at launch, so an ammo
+ * swap on the mount (player or AI `setAmmo`) never changes rounds already in flight. `mount` is kept for stats only.
+ */
+export interface Shot {
+  readonly mount: CombatMount; readonly ammo: AmmoRecord; readonly calibreMm: number; readonly packet: number; readonly shield: number;
 }
 
 /** Missile spec for a launcher record and its payload (A2: missiles ~1/10 of a railgun slug's speed, torpedoes slower and longer-legged). */

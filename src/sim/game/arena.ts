@@ -37,7 +37,7 @@ import { HE_MJ_PER_KG, Munition, munitionFromAmmo, realSpeed } from '../combat/p
 import { MASS_SCALE } from '../../content/scale';
 import { FIRE_PRESETS, FirePreset, PRESET_INFO, predictPath, CombatView, MountView, OrdnanceView, RingView, ShipStatusView, TRAJECTORY_SECONDS } from '../combat/view';
 import {
-  BEAM_MJ_PER_POWER, CombatMount, HULL_MJ, MAX_SHOT_RATE, MAX_SHOT_RATE_LOW, MountDef, ShipCombat, ShipCombatOptions, WEAPON_FAMILIES as FAMILIES,
+  BEAM_MJ_PER_POWER, CombatMount, HULL_MJ, MAX_SHOT_RATE, MAX_SHOT_RATE_LOW, MountDef, ShipCombat, ShipCombatOptions, Shot, WEAPON_FAMILIES as FAMILIES,
   AMMO_SWAP_S, ammoFor, applyMunition, buildShipCombat, mountsForModules,
 } from './arenaCombat';
 import { decide, chooseAmmo, engagementOf, fits, worthEngaging, IncomingThreat, TacticalSelf, TacticalTarget } from '../ai/tactics';
@@ -103,7 +103,7 @@ export interface FxEvent { x: number; z: number; color: number; size: number; li
 
 /** A guided missile or torpedo in flight: a body with a seeker, plus the pooled "ghost" projectile the renderer draws. */
 export interface ArenaMissile {
-  m: Missile; owner: SimShip | null; mount: CombatMount | null; ghost: number; torpedo: boolean;
+  m: Missile; owner: SimShip | null; shot: Shot | null; ghost: number; torpedo: boolean;
   /** Contacts its seeker may home on this step (built in guidance, reused by the fuze). */
   contacts: Contact[]; shipContacts: number;
 }
@@ -190,8 +190,8 @@ export class Arena {
   private readonly entities = new Map<number, SimShip | SimRoid>();
   private readonly missileById = new Map<number, ArenaMissile>();
   private readonly ghostOf = new Map<number, ArenaMissile>();
-  /** Projectile serial -> the mount that fired it (its ammo and packet size decide the hit). */
-  private readonly roundOf = new Map<number, CombatMount>();
+  /** Projectile serial -> the shot as fired (its ammo and packet size decide the hit, whatever the mount loads since). */
+  private readonly roundOf = new Map<number, Shot>();
   private readonly onHit = (h: HitRecord): void => this.handleHit(h);
   private readonly onDebris = (h: HitRecord): void => this.handleDebrisHit(h);
   private bodiesDirty = false;
@@ -258,7 +258,7 @@ export class Arena {
     for (let i = 0; i < this.budgets.maxMissiles; i++) {
       const m = new Missile(DEFAULT_MISSILE, MISSILE_ID_BASE + i, MISSILE_TEAM, -1, 0, 0, 0, 0);
       m.kill();
-      const am: ArenaMissile = { m, owner: null, mount: null, ghost: -1, torpedo: false, contacts: [], shipContacts: 0 };
+      const am: ArenaMissile = { m, owner: null, shot: null, ghost: -1, torpedo: false, contacts: [], shipContacts: 0 };
       this.missiles.push(am); this.missileById.set(m.body.id, am);
     }
   }
@@ -793,7 +793,7 @@ export class Arena {
     m.cooldown += 1 / (m.shotRate * rate);
     const n = Math.min(m.packet, m.rounds); m.rounds -= n;
     m.heat.fired(n); m.fired++;
-    this.roundOf.set(pool.serial[pool.count - 1], m);
+    this.roundOf.set(pool.serial[pool.count - 1], m.shot(n, (m.def.legacy ?? FAMILIES[m.spec.family])?.shield ?? 1));
     this.countShot(s, m);
     bus.emit('weaponFired', { shipId: String(s.id), weapon: s.weapons[m.legacyIndex]?.w ?? FAMILIES[0], x: s.x, z: s.z });
     return true;
@@ -818,7 +818,7 @@ export class Arena {
     const v0 = Math.min(60, Math.max(15, m.def.weapon.muzzleVelocity * 0.75 * 0.1));
     const id = am.m.body.id;
     am.m.reset(id, MISSILE_TEAM, tgt.id, s.x + Math.cos(a) * d, s.z + Math.sin(a) * d, s.vx + Math.cos(a) * v0, s.vz + Math.sin(a) * v0, m.missile);
-    am.owner = s; am.mount = m; am.torpedo = m.family === 'torpedo';
+    am.owner = s; am.shot = m.shot(1); am.torpedo = m.family === 'torpedo';
     this.sim.addBody(am.m.body); this.liveMissiles++;
     // Renderer ghost: a non-colliding pooled projectile that mirrors the missile body each step.
     const pool = this.sim.projectiles;
@@ -959,7 +959,7 @@ export class Arena {
     s.body.ammoMass = AMMO_RESERVE + s.combat.ammoMass;
     if (!this.sim.fire(idx, m.spec, angle) || pool.count === before) return false;
     const n = Math.min(m.packet, m.rounds); m.rounds -= n; m.heat.fired(n); m.fired++;
-    this.roundOf.set(pool.serial[pool.count - 1], m);
+    this.roundOf.set(pool.serial[pool.count - 1], m.shot(n, (m.def.legacy ?? FAMILIES[m.spec.family])?.shield ?? 1));
     s.combat.stats.pdShots++; this.combatStats.pdShots++;
     if (antiShip) this.combatStats.pdAntiShipShots++;
     this.countShot(s, m);
@@ -1050,10 +1050,10 @@ export class Arena {
       const t = this.entities.get(hit);
       if (!(t instanceof SimShip) || t.dead) continue;
       const b = m.body, rvx = b.vx - t.vx, rvz = b.vy - t.vz;
-      const ammo = a.mount?.ammo, cal = a.mount?.def.weapon.calibreMm ?? 127;
-      if (ammo) {
-        const u = munitionFromAmmo(ammo, realSpeed(Math.hypot(rvx, rvz)), cal);
-        this.hitShip(t, u, 1, a.mount?.def.legacy?.shield ?? 1, b.x - t.x, b.y - t.z, rvx, rvz, a.owner);
+      const sh = a.shot;
+      if (sh) {
+        const u = munitionFromAmmo(sh.ammo, realSpeed(Math.hypot(rvx, rvz)), sh.calibreMm);
+        this.hitShip(t, u, sh.packet, sh.shield, b.x - t.x, b.y - t.z, rvx, rvz, a.owner);
       }
       this.combatStats.missileHits++;
       this.flash(b.x, b.y, 0xffb060, a.torpedo ? 120 : 60, 0.4);
@@ -1176,17 +1176,17 @@ export class Arena {
     }
     const target = this.entities.get(h.targetId);
     if (!target) return;
-    const mount = this.roundOf.get(h.serial);
-    if (mount) this.roundOf.delete(h.serial);
-    const w = mount?.def.legacy ?? FAMILIES[h.family];
+    const shot = this.roundOf.get(h.serial);
+    if (shot) this.roundOf.delete(h.serial);
+    const w = shot?.mount.def.legacy ?? FAMILIES[h.family];
     if (target instanceof SimShip) {
       const by = owner instanceof SimShip ? owner : null;
-      const ammo = mount?.ammo ?? this.familyAmmo(h.family), cal = mount?.def.weapon.calibreMm ?? this.familyCalibre(h.family);
+      const ammo = shot?.ammo ?? this.familyAmmo(h.family), cal = shot?.calibreMm ?? this.familyCalibre(h.family);
       if (!ammo) return;
       const rvx = h.vx - target.vx, rvz = h.vy - target.vz;
       const u = munitionFromAmmo(ammo, realSpeed(Math.hypot(rvx, rvz)), cal);
-      this.hitShip(target, u, mount?.packet ?? 1, w?.shield ?? 1, h.x - target.x, h.y - target.z, rvx, rvz, by);
-      if (mount?.role === 'pd' && by) this.combatStats.pdAntiShipHits++;
+      this.hitShip(target, u, shot?.packet ?? 1, shot?.shield ?? w?.shield ?? 1, h.x - target.x, h.y - target.z, rvx, rvz, by);
+      if (shot?.mount.role === 'pd' && by) this.combatStats.pdAntiShipHits++;
       this.flash(h.x, h.y, w?.color ?? 0xffffff, w?.kind === 'missile' ? 60 : 16, 0.25);
     } else if (!target.dead && owner instanceof SimShip && w) {
       this.hitRoid(target, w.dmg * (w.mining ?? 0.15), owner);
@@ -1262,7 +1262,7 @@ export class Arena {
     }
     const pool = this.sim.projectiles;
     for (let i = 0; i < pool.count; i++) {
-      const m = this.roundOf.get(pool.serial[i]);
+      const m = this.roundOf.get(pool.serial[i])?.mount;
       if (!m || (m.family !== 'railgun' && m.family !== 'rocket')) continue;
       const owner = this.entities.get(pool.owner[i]);
       if (!(owner instanceof SimShip) || owner === p) continue;

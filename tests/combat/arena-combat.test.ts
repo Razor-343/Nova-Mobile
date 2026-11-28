@@ -234,6 +234,55 @@ describe('fire-control presets and the HUD view-model', () => {
   });
 });
 
+describe('rounds in flight keep the ammo they were fired with', () => {
+  it('a torpedo keeps its warhead when its launcher swaps ammo after launch', () => {
+    const torpedo = (swap: 'none' | 'after' | 'before') => {
+      const a = quietArena(5);
+      const atk = dummy(a, 'freehold', FIELD.x, FIELD.z, 'warden', [M('torp533', 'torp-blast')]);
+      const t = dummy(a, 'hegemony', FIELD.x + 700, FIELD.z, 'warden', []); t.shield = 0; t.hull = 100000;
+      a.step(SIM_DT);
+      if (swap === 'before') { expect(a.setAmmo(atk, 0, ammoRecord('pay-fusion'))).toBe(true); atk.combat.mounts[0].cooldown = 0; }
+      expect(a.fireLauncher(atk, atk.combat.mounts[0], t)).toBe(true);
+      if (swap === 'after') expect(a.setAmmo(atk, 0, ammoRecord('pay-fusion'))).toBe(true);
+      const h0 = t.hull;
+      run(a, 1200);
+      expect(a.combatStats.launches).toBe(1);
+      expect(a.combatStats.missileHits).toBe(1);
+      return h0 - t.hull;
+    };
+    const control = torpedo('none');
+    expect(control).toBeGreaterThan(0);
+    expect(torpedo('after')).toBeCloseTo(control, 6);
+    expect(torpedo('before')).toBeGreaterThan(control * 2); // the swap itself matters: a fusion warhead launched as such
+  });
+  it('a gun round keeps its ammo, calibre and packet when the mount swaps ammo before it lands', () => {
+    const slug = (swap: 'none' | 'after' | 'before') => {
+      const a = quietArena(6);
+      P.ship = 'warden'; P.mods = ['reactor1', 'pulse1']; a.refit();
+      const p = a.player; p.x = FIELD.x; p.z = FIELD.z; p.vx = p.vz = 0; p.rot = 0; a.assist = false;
+      const t = dummy(a, 'redwake', FIELD.x + 400, FIELD.z, 'warden', []); t.shield = 0; t.hull = 100000; t.rot = Math.PI;
+      a.target = t;
+      const m = p.combat.mounts[0];
+      expect(m.ammo.id).toBe('rail-ferrous');
+      if (swap === 'before') { expect(a.setAmmo(p, 0, ammoRecord('rail-frag'))).toBe(true); m.cooldown = 0; }
+      a.input.fire = true;
+      for (let i = 0; i < 30 && !m.fired; i++) a.step(SIM_DT);
+      a.input.fire = false;
+      expect(m.fired).toBe(1);
+      if (swap === 'after') expect(a.setAmmo(p, 0, ammoRecord('rail-frag'))).toBe(true);
+      const h0 = t.hull;
+      run(a, 120);
+      expect(m.fired).toBe(1);
+      return { lost: h0 - t.hull, hits: t.combat.stats.hitsTaken };
+    };
+    const control = slug('none'), after = slug('after');
+    expect(control.lost).toBeGreaterThan(0);
+    expect(after.hits).toBe(control.hits);
+    expect(after.lost).toBeCloseTo(control.lost, 6);
+    expect(slug('before').lost).not.toBeCloseTo(control.lost, 2); // the swap itself matters: a fragmenting round fired as such
+  });
+});
+
 describe('determinism on the live path', () => {
   const battle = (seed: number) => { const a = quietArena(seed); a5Fleets(a); return run(a, 60 * 40); };
   it('same seed -> identical state (combat included) after a 40 s fleet battle', () => {
