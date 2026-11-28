@@ -3,6 +3,7 @@ import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COM
 import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
 import { bus } from '../../core/events';
+import { LivingState, livingDefaults } from './living';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -15,13 +16,14 @@ export interface Mission {
 /** The player's effect on the seeded galaxy (design 3.5). Small by construction: only changes are stored. */
 export interface GalaxyDiff {
   owner: Record<string, string>;      // system id -> faction that now holds it
-  strength: Record<string, number>;   // system id -> faction strength offset
+  strength: Record<string, number>;   // `${sysId}|${faction}` -> control 0..100 (see living.controlKey)
   destroyed: string[];                // ids of stations that no longer exist
   outposts: { sys: number; body: string; kind: string }[];
 }
 export const emptyDiff = (): GalaxyDiff => ({ owner: {}, strength: {}, destroyed: [], outposts: [] });
 
-export interface Player {
+/** The save payload. Includes the M4 living-galaxy fields (ISL-25, src/sim/game/living.ts). */
+export interface Player extends LivingState {
   v: number; name: string; credits: number; ship: string; mods: string[];
   cargo: Record<string, number>; hull: number; fuel: number; sys: number;
   rep: Record<string, number>; missions: Mission[]; visited: number[];
@@ -82,14 +84,14 @@ export function newPlayer(name: string, startSys: number): Player {
   P = {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
-    day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(),
+    day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), ...livingDefaults(1),
   };
   void autoFit;
   return P;
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {

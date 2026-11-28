@@ -2,6 +2,7 @@
 import { FACTIONS, FACTION, MODULE, SHIP, COMMODITY } from '../content/tables';
 import { clamp } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
+import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, WorldEvent, DepthEntry } from '../sim/game/living';
 import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats } from '../sim/game/state';
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -40,6 +41,7 @@ function cleanMission(m: unknown): Mission | null {
 export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string, any>> = [
   /* 1 -> 2 */ o => ({ ...o, v: 2, rescues: 0 }),
   /* 2 -> 3 */ o => ({ ...o, v: 3, diff: { owner: {}, strength: {}, destroyed: [], outposts: [] } }),
+  /* 3 -> 4 */ o => ({ ...o, v: 4, ...livingDefaults(Number.isFinite(o.day) ? o.day : 1) }),
 ];
 
 /** Runs `raw` through every migration newer than its version. Returns null when the version is unknown or a migration throws. */
@@ -57,6 +59,40 @@ function cleanDiff(d: unknown): GalaxyDiff {
   if (Array.isArray(d.destroyed)) out.destroyed = d.destroyed.filter((x: unknown) => typeof x === 'string').slice(0, 500);
   if (Array.isArray(d.outposts)) out.outposts = d.outposts.filter((x: any) => isObj(x) && Number.isInteger(x.sys) && typeof x.body === 'string' && typeof x.kind === 'string')
     .map((x: any) => ({ sys: x.sys, body: x.body, kind: x.kind })).slice(0, 100);
+  return out;
+}
+
+const WING_IDS = /^[\w|:./-]{1,40}$/;
+function cleanFleet(v: unknown): Wingman[] {
+  if (!Array.isArray(v)) return [];
+  const out: Wingman[] = [];
+  for (const w of v) {
+    if (!isObj(w) || typeof w.id !== 'string' || !WING_IDS.test(w.id) || !SHIP[w.ship] || !FACTION[w.faction]) continue;
+    const mods = Array.isArray(w.mods) ? w.mods.filter((m: unknown) => typeof m === 'string' && MODULE[m]) : [];
+    if (!mods.length) continue;
+    out.push({
+      id: w.id, name: cleanName(w.name), portrait: Math.floor(num(w.portrait, 0, 0, 999)), skill: num(w.skill, 1, 1, 10), wage: Math.floor(num(w.wage, 0, 0, 1e6)),
+      line: String(w.line ?? '').slice(0, 160), faction: w.faction, ship: w.ship, mods, hull: num(w.hull, 1, 1), xp: num(w.xp, 0, 0), kills: Math.floor(num(w.kills, 0, 0)),
+      level: Math.floor(num(w.level, 1, 1, 20)), order: WING_ORDERS.includes(w.order) ? w.order : 'formation', hiredDay: Math.floor(num(w.hiredDay, 1, 1)),
+    });
+  }
+  return out.slice(0, MAX_FLEET);
+}
+function cleanNews(v: unknown): NewsItem[] {
+  if (!Array.isArray(v)) return [];
+  const kinds = ['war', 'event', 'law', 'market', 'player'];
+  return v.filter((n: any) => isObj(n) && typeof n.text === 'string' && kinds.includes(n.kind) && Number.isFinite(n.day))
+    .map((n: any): NewsItem => ({ day: n.day, kind: n.kind, text: n.text.slice(0, 240), ...(Number.isInteger(n.sys) ? { sys: n.sys } : {}) })).slice(0, NEWS_CAP);
+}
+function cleanWorldEvents(v: unknown, nSys: number): WorldEvent[] {
+  if (!Array.isArray(v)) return [];
+  const kinds = ['famine', 'war', 'plague', 'boom'];
+  return v.filter((e: any) => isObj(e) && typeof e.id === 'string' && kinds.includes(e.kind) && Number.isInteger(e.sys) && e.sys >= 0 && e.sys < nSys && Number.isFinite(e.start) && Number.isFinite(e.until))
+    .map((e: any): WorldEvent => ({ id: e.id, kind: e.kind, sys: e.sys, start: e.start, until: e.until })).slice(0, 40);
+}
+function cleanDepth(v: unknown): Record<string, DepthEntry> {
+  const out: Record<string, DepthEntry> = {}; let n = 0;
+  if (isObj(v)) for (const k in v) { const e = v[k]; if (isObj(e) && Number.isFinite(e.v) && Number.isFinite(e.day) && n++ < 400) out[k] = { v: e.v, day: e.day }; }
   return out;
 }
 
@@ -89,7 +125,10 @@ export function migrateSave(raw: unknown): Player | null {
     depleted: numRecord(o.depleted), looted: numRecord(o.looted), taken: numRecord(o.taken),
     log: (Array.isArray(o.log) ? o.log : []).filter((l: unknown) => typeof l === 'string').slice(0, 40),
     rescues: Math.floor(num(o.rescues, 0, 0)), diff: cleanDiff(o.diff),
+    fleet: cleanFleet(o.fleet), bounty: numRecord(o.bounty, k => !!FACTION[k]), news: cleanNews(o.news), worldEvents: cleanWorldEvents(o.worldEvents, nSys),
+    depth: cleanDepth(o.depth), lastTick: Math.floor(num(o.lastTick, o.day, 0, 1e7)), insured: o.insured === true, fakeUntil: Math.floor(num(o.fakeUntil, 0, 0, 1e7)),
   };
+  for (const k in p.bounty) if (p.bounty[k] <= 0) delete p.bounty[k];
   if (!p.visited.includes(p.sys)) p.visited.push(p.sys);
   return p;
 }
