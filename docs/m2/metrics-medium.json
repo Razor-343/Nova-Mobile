@@ -1,0 +1,9 @@
+{
+  "tier": "medium",
+  "maxCalls": 58,
+  "maxTriangles": 21711,
+  "maxParticles": 94,
+  "budgetParticles": 900,
+  "ships": 14,
+  "pipeline": "post"
+}

@@ -65,6 +65,7 @@ addLocale('en', {
   'cmb.ammoTitle': 'Tap to load the next ammunition type on {mount}',
   'cmb.track.missile': 'MSL', 'cmb.track.torpedo': 'TORP', 'cmb.track.rocket': 'RKT', 'cmb.track.slug': 'SLUG',
   'cmb.ring.pd': 'Point-defence envelope', 'cmb.ring.gun': 'Gun envelope', 'cmb.ring.missile': 'Missile envelope', 'cmb.ring.threat': 'Hostile reach',
+  'hud.menu': 'Menu', 'hud.shake': 'SHAKE', 'hud.damageNumbers': 'DMG#', 'hud.shakeOn': 'Screen shake on', 'hud.shakeOff': 'Screen shake off', 'hud.dmgOn': 'Damage numbers on', 'hud.dmgOff': 'Damage numbers off', 'hud.incoming': 'Incoming missile',
   // in-flight menu
   'menu.tab.ship': 'Ship', 'menu.tab.cargo': 'Cargo', 'menu.tab.missions': 'Contracts', 'menu.tab.factions': 'Standing', 'menu.tab.log': 'Log', 'menu.tab.game': 'Game',
   'menu.resume': 'Resume',

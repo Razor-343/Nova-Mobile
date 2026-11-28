@@ -9,48 +9,77 @@ import { clamp, fmt, hex } from '../core/util';
 import { t as i18n } from '../core/i18n';
 import { txt, css } from './dom';
 import { initCombatHud, updateCombatHud } from './combatHud';
+import { arcAlpha, avoidRects, combatState, edgePoint, offscreen, popupMotion, screenAngle, Rect } from '../render/hudmath';
 
 let w: World;
 const $ = (id: string) => document.getElementById(id)!;
 let radar: CanvasRenderingContext2D;
 const labels: HTMLDivElement[] = [];
+const edges: Record<string, HTMLElement> = {};
+const arcs: HTMLElement[] = [];
+const pops: HTMLElement[] = [];
+/** Pixels kept clear at the screen edge for edge indicators (status block, radar, buttons). Safe-area insets are added at runtime. */
+const EDGE_INSET = { l: 28, t: 76, r: 28, b: 96 };
+
+const icon = (name: string, cls = 'ic') => `<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`;
+const bar = (id: string, ic: string, color: string, title: string) => `<div class="hb" title="${title}">${icon(ic)}<span class="bar"><i id="${id}" style="background:${color}"></i></span></div>`;
 
 export function initHud(world: World) {
   w = world;
   $('hud').innerHTML = `
     <div id="touch"></div>
+    <div id="dmg"></div>
+    <div id="lcol">
     <div id="stat">
       <div class="bars">
-        <div class="hb"><label>SH</label><span><i id="b-sh" style="background:#4fb8ff"></i></span></div>
-        <div class="hb"><label>HU</label><span><i id="b-hu" style="background:#ff9a4a"></i></span></div>
-        <div class="hb"><label>EN</label><span><i id="b-en" style="background:#b6f04a"></i></span></div>
-        <div class="hb"><label>FU</label><span><i id="b-fu" style="background:#c09aff"></i></span></div>
-        <div class="hb" title="Delta-v: velocity change left in the reaction-mass tank"><label>ΔV</label><span><i id="b-dv" style="background:#7de0c0"></i></span></div>
+        ${bar('b-sh', 'shield', '#4fb8ff', 'Shield')}${bar('b-hu', 'hull', '#ff9a4a', 'Hull')}${bar('b-en', 'energy', '#b6f04a', 'Energy')}${bar('b-fu', 'fuel', '#c09aff', 'Jump fuel')}${bar('b-dv', 'deltav', '#7de0c0', 'Delta-v: velocity change left in the reaction-mass tank')}
       </div>
       <div id="info"><b id="i-sys"></b> · Day <span id="i-day"></span><br><span id="i-cr"></span> cr<br><span id="i-sp"></span> u/s <i class="cz" id="i-cz"></i></div>
     </div>
-    <div id="topbtns"><button data-h="galaxy">${i18n('hud.map')}</button><button data-h="system">${i18n('hud.system')}</button><button data-h="menu">${i18n('hud.ship')}</button></div>
+    <div id="menu">
+      <button id="menu-btn" aria-label="${i18n('hud.menu')}" aria-expanded="false" aria-controls="radial">${icon('menu', 'ic lg')}</button>
+      <div id="radial" role="menu" aria-hidden="true">
+        <button role="menuitem" class="rb r0" data-h="galaxy" tabindex="-1">${icon('map')}<span>${i18n('hud.map')}</span></button>
+        <button role="menuitem" class="rb r1" data-h="system" tabindex="-1">${icon('system')}<span>${i18n('hud.system')}</span></button>
+        <button role="menuitem" class="rb r2" data-h="menu" tabindex="-1">${icon('ship')}<span>${i18n('hud.ship')}</span></button>
+        <button role="menuitemcheckbox" class="rb r3 tog" id="k-shake" data-h="shake" tabindex="-1">${icon('shake')}<span>${i18n('hud.shake')}</span></button>
+        <button role="menuitemcheckbox" class="rb r4 tog" id="k-dmg" data-h="dmgnum" tabindex="-1">${icon('number')}<span>${i18n('hud.damageNumbers')}</span></button>
+      </div>
+    </div>
+    </div>
     <canvas id="radar" width="240" height="240"></canvas>
     <div id="tgt"><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
     <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
-    <div id="labels"></div>
-    <div id="arrow-nav" class="arrow"><i>▲</i><span></span></div><div id="arrow-tgt" class="arrow t"><i>▲</i><span></span></div><div id="bracket"></div>
+    <div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
-      <div class="rowb"><button data-h="zoomin">+</button><button data-h="zoomout">−</button><button data-h="auto" id="k-auto">${i18n('hud.auto')}</button><button data-h="cruise" id="k-cruise">${i18n('hud.cruise')}</button></div>
-      <div class="rowb"><button data-h="assist" id="k-assist" class="on">${i18n('hud.assist')}</button><button data-h="target" class="mid">${i18n('hud.target')}</button><button id="k-msl" class="mid">${i18n('hud.missile')}</button><button id="k-fire" class="fire">${i18n('hud.fire')}</button></div>
+      <div class="rowb nc"><button data-h="zoomin" aria-label="Zoom in">${icon('plus')}</button><button data-h="zoomout" aria-label="Zoom out">${icon('minus')}</button><button data-h="auto" id="k-auto">${icon('auto')}${i18n('hud.auto')}</button><button data-h="cruise" id="k-cruise">${icon('cruise')}${i18n('hud.cruise')}</button></div>
+      <div class="rowb"><button data-h="assist" id="k-assist" class="on">${i18n('hud.assist')}</button><button data-h="target" class="mid">${icon('target')}<span>${i18n('hud.target')}</span></button><button id="k-msl" class="mid">${icon('missile')}<span>${i18n('hud.missile')}</span></button><button id="k-fire" class="fire">${icon('fire')}<span>${i18n('hud.fire')}</span></button></div>
     </div>`;
   radar = ($('radar') as HTMLCanvasElement).getContext('2d')!;
   for (let i = 0; i < 14; i++) { const d = document.createElement('div'); d.className = 'lbl'; $('labels').appendChild(d); labels.push(d); }
+  // Edge indicators, damage arcs and popups are pooled: created here, only restyled afterwards.
+  for (const [k, cls] of [['nav', 'nav'], ['tgt', 'tgt'], ['m0', 'msl'], ['m1', 'msl'], ['m2', 'msl'], ['m3', 'msl']]) {
+    const e = document.createElement('div'); e.className = `edge ${cls}`; e.innerHTML = `${icon('arrow')}<span></span>`; $('edges').appendChild(e); edges[k] = e;
+  }
+  for (let i = 0; i < 4; i++) { const a = document.createElement('div'); a.className = 'arc'; $('dmg').appendChild(a); arcs.push(a); }
+  for (let i = 0; i < 12; i++) { const p = document.createElement('div'); p.className = 'pop'; $('popups').appendChild(p); pops.push(p); }
+  frame = 0; combat = false;
+  syncToggles();
 
   const tap: Record<string, () => void> = {
-    galaxy: galaxyScreen, system: systemScreen, menu: () => menuScreen('ship'),
+    galaxy: () => { closeRadial(); galaxyScreen(); }, system: () => { closeRadial(); systemScreen(); }, menu: () => { closeRadial(); menuScreen('ship'); },
+    shake: () => { w.setFeel({ shake: !w.feel.shake }); syncToggles(); app.toast(i18n(w.feel.shake ? 'hud.shakeOn' : 'hud.shakeOff')); },
+    dmgnum: () => { w.setFeel({ damageNumbers: !w.feel.damageNumbers }); syncToggles(); app.toast(i18n(w.feel.damageNumbers ? 'hud.dmgOn' : 'hud.dmgOff')); },
     zoomin: () => { w.camH = clamp(w.camH * 0.7, 70, 9000); }, zoomout: () => { w.camH = clamp(w.camH * 1.4, 70, 9000); },
     auto: toggleAuto, cruise: toggleCruise, assist: toggleAssist, target: () => w.cycleTarget(),
   };
   $('hud').addEventListener('click', e => { const el = (e.target as HTMLElement).closest('[data-h]') as HTMLElement; if (el) tap[el.dataset.h!](); });
   $('radar').addEventListener('click', systemScreen);
+  $('menu-btn').addEventListener('click', () => setRadial(!$('menu').classList.contains('open')));
+  // Tapping the play field or pressing Escape closes the radial menu.
+  $('touch').addEventListener('pointerdown', () => closeRadial());
   $('k-ctx').addEventListener('click', contextAction);
   hold($('k-fire'), v => w.input.fire = v); hold($('k-msl'), v => w.input.fire2 = v);
   initTouch(); initKeys(); initCombatHud(w);
@@ -130,49 +159,70 @@ function initKeys() {
     else if (e.code === 'KeyE' || e.code === 'Enter') contextAction();
     else if (e.code === 'KeyM') galaxyScreen();
     else if (e.code === 'KeyN') systemScreen();
-    else if (e.code === 'Escape') menuScreen('ship');
+    else if (e.code === 'Escape') { if ($('menu').classList.contains('open')) closeRadial(); else menuScreen('ship'); }
   });
   window.addEventListener('keyup', e => { const k = map[e.code]; if (k) (w.input as any)[k] = false; });
 }
 
-let frame = 0;
+function setRadial(open: boolean) {
+  $('menu').classList.toggle('open', open); $('menu-btn').setAttribute('aria-expanded', String(open)); $('radial').setAttribute('aria-hidden', String(!open));
+  $('radial').querySelectorAll('button').forEach(b => b.setAttribute('tabindex', open ? '0' : '-1'));
+}
+const closeRadial = () => { if ($('menu').classList.contains('open')) setRadial(false); };
+function syncToggles() {
+  $('k-shake').classList.toggle('on', w.feel.shake); $('k-shake').setAttribute('aria-checked', String(w.feel.shake));
+  $('k-dmg').classList.toggle('on', w.feel.damageNumbers); $('k-dmg').setAttribute('aria-checked', String(w.feel.damageNumbers));
+}
+
+// The HUD markup is built once in initHud. Per frame we only write values that changed, never innerHTML. Bars update every frame;
+// text, panels and button states are throttled to 10 Hz (design 6.2).
+const SLOW_MS = 100;
+let frame = 0, lastSlow = 0, combat = false;
+
 export function updateHud() {
   const p = w.player, st = p.st; frame++;
-  const setW = (id: string, v: number) => css($(id), 'width', clamp(v * 100, 0, 100) + '%');
+  const setW = (id: string, v: number) => css($(id), 'width', clamp(v * 100, 0, 100).toFixed(1) + '%');
   setW('b-sh', st.shieldMax ? p.shield / st.shieldMax : 0); setW('b-hu', p.hull / st.hullMax); setW('b-en', p.energy / st.ecap); setW('b-fu', P.fuel / st.fuelMax); setW('b-dv', w.deltaV() / w.deltaVFull());
+  const now = performance.now();
+  if (now - lastSlow >= SLOW_MS) { lastSlow = now; slowUpdate(); }
+  drawRadar(); drawMarkers(); drawArcs(); drawPopups();
+}
+
+function slowUpdate() {
+  const p = w.player;
   const sys = w.det.sys;
-  if (frame % 6 === 0) {
-    const sp = Math.hypot(p.vx, p.vz);
-    txt($('i-sys'), sys.name); txt($('i-day'), String(P.day)); txt($('i-cr'), fmt(P.credits)); txt($('i-sp'), fmt(sp));
-    txt($('i-cz'), w.jumping > 0 ? 'JUMP' : p.cruiseF > 0.1 ? 'CRUISE' : '');
-    $('k-assist').classList.toggle('on', w.assist); $('b-dv').parentElement!.parentElement!.title = `Delta-v ${fmt(w.deltaV())} u/s`; $('k-auto').classList.toggle('on', w.autopilot); $('k-cruise').classList.toggle('on', w.cruise);
-    // context button
-    const c = w.context, cb = $('k-ctx');
-    if (c.label) { css(cb, 'display', 'block'); txt($('k-ctx-l'), c.label); txt($('k-ctx-s'), c.kind === 'body' ? c.body!.name : c.hint || ''); cb.classList.toggle('off', !c.kind); } else css(cb, 'display', 'none');
-    // target panel
-    const t = w.target;
-    if (t) {
-      const d = Math.hypot(t.x - p.x, t.z - p.z), hl = $('t-hl'), ship = isShip(t);
-      if (ship) {
-        const host = w.hostile(p, t);
-        css($('t-name'), 'color', host ? '#ff6a5a' : hex(FACTION[t.faction].color)); txt($('t-name'), t.name);
-        txt($('t-sub'), `${t.def.cls} · ${host ? 'HOSTILE' : FACTION[t.faction].short} · ${fmt(d)} u`);
-        css($('t-sh'), 'width', (t.st.shieldMax ? t.shield / t.st.shieldMax * 100 : 0) + '%');
-        css(hl, 'width', Math.max(0, t.hull / t.st.hullMax * 100) + '%'); css(hl, 'background', '#ff9a4a');
-      } else {
-        const r = t as Roid; css($('t-name'), 'color', ''); txt($('t-name'), i18n('hud.asteroid')); txt($('t-sub'), `${r.type} · ${fmt(d)} u`);
-        css(hl, 'width', r.hp / (r.r * 9) * 100 + '%'); css(hl, 'background', '#c0b0a0');
-      }
-      css($('t-shb'), 'display', ship ? 'block' : 'none');
-      css($('tgt'), 'display', 'block');
-    } else css($('tgt'), 'display', 'none');
-    const n = w.nav, hop = w.nextHop();
-    if (n) { css($('navbox'), 'display', 'block'); txt($('n-name'), n.name); txt($('n-sub'), `${fmt(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))} u${w.autopilot ? ' · AUTOPILOT' : ''}`); }
-    else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
-    else css($('navbox'), 'display', 'none');
-    if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed}`; })());
-  }
-  drawRadar(); drawMarkers(); updateCombatHud();
+  const sp = Math.hypot(p.vx, p.vz);
+  txt($('i-sys'), sys.name); txt($('i-day'), String(P.day)); txt($('i-cr'), fmt(P.credits)); txt($('i-sp'), fmt(sp));
+  txt($('i-cz'), w.jumping > 0 ? 'JUMP' : p.cruiseF > 0.1 ? 'CRUISE' : '');
+  $('k-assist').classList.toggle('on', w.assist); $('k-auto').classList.toggle('on', w.autopilot); $('k-cruise').classList.toggle('on', w.cruise);
+  // Combat declutter: AUTO, CRUISE and zoom hide while hostiles are near and return when the area is clear.
+  const c2 = combatState(combat, w.nearestHostile()); if (c2 !== combat) { combat = c2; $('hud').classList.toggle('combat', combat); }
+  // context button
+  const c = w.context, cb = $('k-ctx');
+  if (c.label) { css(cb, 'display', 'block'); txt($('k-ctx-l'), c.label); txt($('k-ctx-s'), c.kind === 'body' ? c.body!.name : c.hint || ''); cb.classList.toggle('off', !c.kind); } else css(cb, 'display', 'none');
+  // target panel
+  const t = w.target;
+  if (t) {
+    const d = Math.hypot(t.x - p.x, t.z - p.z), hl = $('t-hl'), ship = isShip(t);
+    if (ship) {
+      const host = w.hostile(p, t);
+      css($('t-name'), 'color', host ? '#ff6a5a' : hex(FACTION[t.faction].color)); txt($('t-name'), t.name);
+      txt($('t-sub'), `${t.def.cls} · ${host ? 'HOSTILE' : FACTION[t.faction].short} · ${fmt(d)} u`);
+      css($('t-sh'), 'width', (t.st.shieldMax ? t.shield / t.st.shieldMax * 100 : 0).toFixed(0) + '%');
+      css(hl, 'width', Math.max(0, t.hull / t.st.hullMax * 100).toFixed(0) + '%'); css(hl, 'background', '#ff9a4a');
+    } else {
+      const r = t as Roid; css($('t-name'), 'color', ''); txt($('t-name'), i18n('hud.asteroid')); txt($('t-sub'), `${r.type} · ${fmt(d)} u`);
+      css(hl, 'width', (r.hp / (r.r * 9) * 100).toFixed(0) + '%'); css(hl, 'background', '#c0b0a0');
+    }
+    css($('t-shb'), 'display', ship ? 'block' : 'none');
+    css($('tgt'), 'display', 'block');
+  } else css($('tgt'), 'display', 'none');
+  const n = w.nav, hop = w.nextHop();
+  if (n) { css($('navbox'), 'display', 'block'); txt($('n-name'), n.name); txt($('n-sub'), `${fmt(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))} u${w.autopilot ? ' · AUTOPILOT' : ''}`); }
+  else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
+  else css($('navbox'), 'display', 'none');
+  if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(), s = w.stats, v = w.vfxCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed} · ${s.calls} calls ${(s.triangles / 1000).toFixed(0)}k tri ${s.frameMs.toFixed(1)} ms · fx ${v.particles}/${v.cap}`; })());
+  updateCombatHud();
 }
 const debugOn = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 
@@ -208,8 +258,22 @@ function drawRadar() {
   x.restore();
 }
 
+/** Edge indicator inset plus the device's safe-area insets, read through a hidden probe element (env() cannot be read directly). */
+function safeInset() {
+  let pr = document.getElementById('safe-probe'); if (!pr) { pr = document.createElement('div'); pr.id = 'safe-probe'; $('hud').appendChild(pr); }
+  const cs = getComputedStyle(pr), px = (v: string) => parseFloat(v) || 0;
+  return { l: EDGE_INSET.l + px(cs.paddingLeft), t: EDGE_INSET.t + px(cs.paddingTop), r: EDGE_INSET.r + px(cs.paddingRight), b: EDGE_INSET.b + px(cs.paddingBottom) };
+}
+let insetCache = EDGE_INSET, insetAt = 0;
+/** Blocks edge indicators must not land on: status, menu, radar and button cluster. Re-measured about once a second. */
+let blocks: Rect[] = [];
+function measureBlocks() {
+  blocks = ['lcol', 'radar', 'btns', 'tgt', 'navbox'].map(id => $(id).getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - 4, t: r.top - 4, r: r.right + 4, b: r.bottom + 4 }));
+}
+
 function drawMarkers() {
   const p = w.player, W = window.innerWidth, H = window.innerHeight;
+  if (performance.now() - insetAt > 1000) { insetAt = performance.now(); insetCache = safeInset(); measureBlocks(); }
   // labels for the nearest on-screen bodies
   const on: { b: Body; s: { x: number; y: number }; d: number }[] = [];
   for (const b of w.det.bodies) {
@@ -222,16 +286,23 @@ function drawMarkers() {
     css(el, 'display', 'block'); css(el, 'transform', `translate(${o.s.x}px,${o.s.y}px) translate(-50%,8px)`);
     txt(el, o.b.name); el.classList.toggle('nav', o.b === w.nav);
   });
-  const edge = (el: HTMLElement, tx: number, tz: number, show: boolean, text: string) => {
+  // Off-screen edge indicators: target, destination and incoming missiles, clamped to the inset screen rectangle.
+  const edge = (el: HTMLElement, tx: number, tz: number, show: boolean, text: string, color = '') => {
     const s = show ? w.project(tx, 0, tz) : null;
-    const off = show && (!s || s.x < 30 || s.y < 60 || s.x > W - 30 || s.y > H - 60);
-    if (!off) { css(el, 'display', 'none'); return; }
-    const a = Math.atan2(tz - p.z, tx - p.x); const R = Math.min(W, H) * 0.36;
-    css(el, 'display', 'block'); css(el, 'transform', `translate(${W / 2 + Math.cos(a) * R}px,${H / 2 + Math.sin(a) * R}px) translate(-50%,-50%)`);
-    css(el.firstElementChild as HTMLElement, 'transform', `rotate(${a + Math.PI / 2}rad)`); txt(el.lastElementChild!, text);
+    if (!show || !offscreen(s, W, H, insetCache)) { css(el, 'display', 'none'); return; }
+    // direction on screen: toward the projected point, or (behind the camera) along the world direction from the ship
+    const c = w.project(p.x, 0, p.z), a = w.project(p.x + (tx - p.x) * 1e-3, 0, p.z + (tz - p.z) * 1e-3);
+    const dx = s ? s.x - W / 2 : a && c ? a.x - c.x : tx - p.x, dy = s ? s.y - H / 2 : a && c ? a.y - c.y : tz - p.z;
+    const e = edgePoint(dx, dy, W, H, insetCache);
+    const q = avoidRects(e, blocks, { l: insetCache.l, t: insetCache.t, r: W - insetCache.r, b: H - insetCache.b });
+    css(el, 'display', 'block'); css(el, 'transform', `translate(${q.x.toFixed(0)}px,${q.y.toFixed(0)}px) translate(-50%,-50%)`);
+    css(el.firstElementChild as HTMLElement, 'transform', `rotate(${(e.angle + Math.PI / 2).toFixed(3)}rad)`); txt(el.lastElementChild!, text); if (color) css(el, 'color', color);
   };
-  const n = w.nav; edge($('arrow-nav'), n ? n.x : 0, n ? n.z : 0, !!n, n ? `${n.name} ${fmt(Math.hypot(n.x - p.x, n.z - p.z))}` : '');
-  const t = w.target as Ship | Roid | null; edge($('arrow-tgt'), t ? t.x : 0, t ? t.z : 0, !!t, t ? fmt(Math.hypot(t.x - p.x, t.z - p.z)) : '');
+  const n = w.nav; edge(edges.nav, n ? n.x : 0, n ? n.z : 0, !!n, n ? `${n.name} ${fmt(Math.hypot(n.x - p.x, n.z - p.z))}` : '');
+  const t = w.target as Ship | Roid | null;
+  edge(edges.tgt, t ? t.x : 0, t ? t.z : 0, !!t, t ? fmt(Math.hypot(t.x - p.x, t.z - p.z)) : '', t && isShip(t) ? (w.hostile(p, t) ? '#ff6a5a' : hex(FACTION[t.faction].color)) : '#c0b0a0');
+  const inc = w.incoming();
+  for (let i = 0; i < 4; i++) { const m = inc[i]; edge(edges['m' + i], m ? m.x : 0, m ? m.z : 0, !!m, m ? '!' : ''); }
   const br = $('bracket');
   const ts = t ? w.project(t.x, 0, t.z) : null;
   if (t && ts) {
@@ -239,4 +310,31 @@ function drawMarkers() {
     css(br, 'display', 'block'); css(br, 'width', size + 'px'); css(br, 'transform', `translate(${ts.x - size / 2}px,${ts.y - size / 2}px)`);
     br.style.height = size + 'px'; css(br, 'borderColor', isShip(t) && w.hostile(p, t) ? '#ff5040' : '#40e0ff');
   } else css(br, 'display', 'none');
+}
+
+/** Red arcs at the screen edge pointing at where recent hits came from. */
+function drawArcs() {
+  const p = w.player, W = window.innerWidth, H = window.innerHeight, dirs = w.damageDirs;
+  const c = w.project(p.x, 0, p.z);
+  for (let i = 0; i < arcs.length; i++) {
+    const d = dirs[dirs.length - 1 - i], el = arcs[i];
+    if (!d || !c) { css(el, 'opacity', '0'); continue; }
+    const a = w.project(p.x + Math.cos(d.angle) * 200, 0, p.z + Math.sin(d.angle) * 200); if (!a) { css(el, 'opacity', '0'); continue; }
+    const ang = screenAngle(c, a), e = edgePoint(Math.cos(ang), Math.sin(ang), W, H, { l: 6, t: 6, r: 6, b: 6 });
+    css(el, 'transform', `translate(${e.x.toFixed(0)}px,${e.y.toFixed(0)}px) rotate(${ang.toFixed(3)}rad) translate(-100%,-50%)`);
+    css(el, 'opacity', arcAlpha(d.age).toFixed(2));
+  }
+}
+
+/** Floating "+340 cr" and damage numbers: world-anchored, rising and fading. */
+function drawPopups() {
+  const list = w.popups.list;
+  for (let i = 0; i < pops.length; i++) {
+    const el = pops[i], pu = list[i];
+    if (!pu) { css(el, 'display', 'none'); continue; }
+    const s = w.project(pu.x, 0, pu.z); if (!s) { css(el, 'display', 'none'); continue; }
+    const m = popupMotion(pu.age, pu.life);
+    css(el, 'display', 'block'); txt(el, pu.text); if (el.dataset.k !== pu.kind) { el.dataset.k = pu.kind; el.className = 'pop ' + pu.kind; }
+    css(el, 'transform', `translate(${s.x.toFixed(0)}px,${(s.y + m.dy - 30).toFixed(0)}px) translate(-50%,-50%)`); css(el, 'opacity', m.alpha.toFixed(2));
+  }
 }

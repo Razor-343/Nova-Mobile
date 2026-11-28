@@ -15,10 +15,14 @@ function disposeRes(r: Res) { if (kept.has(r)) return; r.dispose(); disposed++; 
 export function disposeObject(root: THREE.Object3D) {
   root.traverse(o => {
     const m = o as THREE.Mesh;
+    if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose(); // instance matrix/colour buffers
     if (m.geometry && !(o as THREE.Sprite).isSprite) disposeRes(m.geometry); // sprites share one internal quad
     const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
     for (const mat of mats) {
       for (const v of Object.values(mat)) if (v instanceof THREE.Texture) disposeRes(v);
+      // ShaderMaterial textures live in uniforms.
+      const u = (mat as THREE.ShaderMaterial).uniforms;
+      if (u) for (const k in u) { const v = u[k].value; if (v instanceof THREE.Texture) disposeRes(v); }
       disposeRes(mat);
     }
   });

@@ -6,6 +6,7 @@ import { newPlayer, P } from '../src/sim/game/state';
 import { galaxy } from '../src/sim/game/galaxy';
 import { World } from '../src/render/scene';
 import { planetMesh } from '../src/render/meshes';
+import { HULL_SETS } from '../src/render/materials';
 import { disposeObject } from '../src/render/dispose';
 
 // --- minimal DOM stubs: only what procedural textures need (no jsdom dependency) ---
@@ -25,8 +26,8 @@ function fakeRenderer() {
   };
   return {
     live,
-    info: { memory: { get geometries() { return live.geometries.size; }, get textures() { return live.textures.size; } }, programs: [] },
-    setPixelRatio() { }, setSize() { }, outputColorSpace: '',
+    info: { memory: { get geometries() { return live.geometries.size; }, get textures() { return live.textures.size; } }, programs: [], render: { calls: 0, triangles: 0 }, reset() { } },
+    setPixelRatio() { }, setSize() { }, outputColorSpace: '', initTexture(t: THREE.Texture) { upload(live.textures, t); },
     render(scene: THREE.Scene) {
       scene.traverse(o => {
         const m = o as THREE.Mesh; if (m.geometry) upload(live.geometries, m.geometry);
@@ -63,8 +64,9 @@ describe('resource disposal', () => {
       // Nothing uploaded for an earlier system may survive: live GPU objects are exactly those in the current scene.
       const live = reachable();
       expect(r.live.geometries.size, `geometries after jump ${i + 1}`).toBe(live.geo.size);
-      expect(r.live.materials.size, `materials after jump ${i + 1}`).toBe(live.mat.size);
-      expect(r.live.textures.size, `textures after jump ${i + 1}`).toBe(live.tex.size);
+      // Faction hull and light materials are shared for the whole session (kept), so allow exactly those beyond the current scene's.
+      expect(r.live.materials.size - live.mat.size, `materials after jump ${i + 1}`).toBeLessThanOrEqual(2 * Object.keys(HULL_SETS).length);
+      expect(r.live.textures.size - live.tex.size, `textures after jump ${i + 1}`).toBeLessThanOrEqual(3 * Object.keys(HULL_SETS).length);
     }
     // Back at the starting system, texture count is back to baseline (geometry counts vary with random traffic).
     P.sys = 0; world.load(0, 1); world.render(0.016);
@@ -72,17 +74,17 @@ describe('resource disposal', () => {
     expect(world.gpuCounts().disposed).toBeGreaterThan(0);
   });
 
-  it('planet texture cache does not keep disposed textures', () => {
-    const body: any = { id: 7777, sub: 'terran', kind: 'planet', radius: 100, seed: 5, ring: false };
-    const a = planetMesh(body); const tex = (a.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial;
-    const map = tex.map!; const spy = vi.fn(); map.addEventListener('dispose', spy);
+  it('planet shader textures (biome lookup) are freed with the planet and never shared', () => {
+    const body: any = { id: 7777, sub: 'terran', kind: 'planet', radius: 100, seed: 5, ring: false, sites: [] };
+    const a = planetMesh(body); const mat = (a.children[0] as THREE.Mesh).material as THREE.ShaderMaterial;
+    const lut = mat.uniforms.uLut.value as THREE.Texture; const spy = vi.fn(); lut.addEventListener('dispose', spy);
     disposeObject(a); expect(spy).toHaveBeenCalled();
-    const b = planetMesh(body); expect((b.children[0] as any).material.map).not.toBe(map);
+    const b = planetMesh(body); expect(((b.children[0] as THREE.Mesh).material as THREE.ShaderMaterial).uniforms.uLut.value).not.toBe(lut);
   });
 
-  it('planet mesh exposes its spin target', () => {
-    const body: any = { id: 7778, sub: 'terran', kind: 'planet', radius: 100, seed: 5, ring: false };
-    const g = planetMesh(body); expect(g.userData.spin).toBe(g.children[0]);
+  it('planet mesh exposes its spin target and animation handle', () => {
+    const body: any = { id: 7778, sub: 'terran', kind: 'planet', radius: 100, seed: 5, ring: false, sites: [] };
+    const g = planetMesh(body); expect(g.userData.spin).toBe(g.children[0]); expect(typeof g.userData.planet.tick).toBe('function');
   });
 });
 

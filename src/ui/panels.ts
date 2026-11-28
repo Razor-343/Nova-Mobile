@@ -22,11 +22,14 @@ let after: (() => void) | null = null;
 const acts: Record<string, (arg: string) => void> = {};
 
 export function isOpen() { return !!render; }
+let mapOpen = false;
+function openMap(fn: () => string, post?: () => void) { open(fn, post ?? null); if (!mapOpen) { mapOpen = true; bus.emit('mapToggled', { open: true }); } }
 function open(fn: () => string, post: (() => void) | null = null) {
   render = fn; after = post; if (app.world) app.world.paused = true;
   ov().classList.add('open'); refresh(true);
 }
 export function close() {
+  if (mapOpen) { mapOpen = false; bus.emit('mapToggled', { open: false }); }
   render = null; after = null; ov().classList.remove('open'); ov().innerHTML = '';
   if (app.world) { app.world.paused = false; app.world.input.fire = app.world.input.fire2 = false; }
 }
@@ -143,10 +146,12 @@ acts.scan = () => {
   const st = stats(); const b = body; const sys = galaxy()[b.sysId];
   const val = Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * (sys.faction === 'none' ? 2.2 : 1));
   P.scanned[b.id] = st.scan; P.data += val;
+  bus.emit('scannerPing', { x: app.world.player.x, z: app.world.player.z });
   msgs = [`Survey complete. Data worth about ${cr(val)} to a cartographer.`];
   for (const m of P.missions) if (m.type === 'survey' && m.bodyId === b.id && !m.done) { m.done = true; msgs.push(finish(m)); }
 };
 acts.skim = () => {
+  bus.emit('skimStarted', {});
   const st = stats(); const out = skimPass(st, body.id, new RNG(Date.now()));
   app.world.player.hull = P.hull;
   const dry = skimEfficiency(body.id) <= 0 && !out.helium ? ' The upper atmosphere is stripped of Helium-3 for now.' : '';
@@ -417,6 +422,8 @@ acts.choose = i => {
   if (o.rep) { const f = o.rep[0] === 'local' ? galaxy()[P.sys].faction : o.rep[0]; if (FACTION[f]) { adjustRep(f, o.rep[1]); fx.push(`${FACTION[f].short} standing ${o.rep[1] > 0 ? '+' : ''}${o.rep[1]}`); } }
   if (o.days) { P.day += o.days; fx.push(`${o.days} day${o.days > 1 ? 's' : ''} pass`); }
   if (o.fuel) { P.fuel = Math.min(st.fuelMax, P.fuel + o.fuel); fx.push(`+${o.fuel} fuel`); }
+  if (c.need === 'probes') bus.emit('probeLaunched', { x: app.world.player.x, z: app.world.player.z });
+  bus.emit('expeditionOutcome', { outcome: o.hull ? 'injury' : o.data ? 'discovery' : o.credits && o.credits[1] < 0 ? 'loss' : 'success' });
   P.looted[evKey] = (P.looted[evKey] || 0) + 1; P.looted[evKey + 'd'] = P.day; P.day += 1;
   evResult = o.text + (fx.length ? `<br><b class="pay">${fx.join(' · ')}</b>` : '');
   save();
@@ -485,7 +492,7 @@ acts.quit = () => { save(); location.reload(); };
 
 // ------------------------------------------------------------------ system map
 
-export function systemScreen() { open(systemRender); }
+export function systemScreen() { openMap(systemRender); }
 function systemRender(): string {
   const w = app.world, det = w.det, p = w.player, sys = det.sys;
   const dist = (b: Body) => Math.hypot(b.x - p.x, b.z - p.z);
@@ -500,7 +507,7 @@ acts.course = i => { const w = app.world; w.nav = w.det.bodies[+i]; w.autopilot 
 // ------------------------------------------------------------------ galaxy map
 
 let gsel = -1; const gv = { x: 0, y: 0, k: 0.55, init: false };
-export function galaxyScreen() { gsel = P.routeTo ?? P.sys; if (!gv.init) { gv.x = galaxy()[P.sys].x; gv.y = galaxy()[P.sys].y; gv.init = true; } open(galaxyRender, galaxyDraw); }
+export function galaxyScreen() { gsel = P.routeTo ?? P.sys; if (!gv.init) { gv.x = galaxy()[P.sys].x; gv.y = galaxy()[P.sys].y; gv.init = true; } openMap(galaxyRender, galaxyDraw); }
 function galaxyRender(): string {
   const g = galaxy(); const s = g[gsel]; const seen = P.visited.includes(s.id);
   const known = seen || s.links.some(l => P.visited.includes(l));

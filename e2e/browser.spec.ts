@@ -50,19 +50,38 @@ test('offline first launch works after one online visit (production build, subpa
   await ctx.close();
 });
 
+const overlaps = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
 for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landscape', width: 844, height: 390 }]) {
-  test(`HUD speed readout does not overlap MAP button (${vp.name})`, async ({ page }, info) => {
+  // The old MAP button now lives in the radial menu (design 6.2). Closed, it must not exist on screen; open, it and its siblings must clear the status block.
+  test(`HUD status block does not overlap the menu button or the radial menu (${vp.name})`, async ({ page }, info) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.goto('http://localhost:5191/');
     await page.getByText('New game').click();
     await page.waitForSelector('#i-sp', { state: 'attached' });
     await page.waitForTimeout(1000);
     const box = async (s: string) => (await page.locator(s).boundingBox())!;
-    const a = await box('#info'), b = await box('[data-h="galaxy"]');
+    const stat = await box('#stat'), info_ = await box('#info'), menuBtn = await box('#menu-btn');
+    expect(await page.locator('[data-h="galaxy"]').isVisible()).toBe(false); // collapsed
+    expect(overlaps(stat, menuBtn)).toBe(false);
+    await page.locator('#menu-btn').click();
+    await expect(page.locator('[data-h="galaxy"]')).toBeVisible();
+    await page.waitForTimeout(350); // radial transition
     await page.screenshot({ path: info.outputPath(`hud-${vp.name}.png`) });
-    const overlap = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-    console.log(vp.name, 'info', a, 'map', b);
-    expect(overlap).toBe(false);
+    for (const sel of ['[data-h="galaxy"]', '[data-h="system"]', '[data-h="menu"]', '#k-shake', '#k-dmg']) {
+      const r = await box(sel);
+      console.log(vp.name, sel, r);
+      expect(overlaps(info_, r), `${sel} overlaps the speed readout`).toBe(false);
+      expect(overlaps(stat, r), `${sel} overlaps the status block`).toBe(false);
+      expect(r.x).toBeGreaterThanOrEqual(0); expect(r.y).toBeGreaterThanOrEqual(0);
+      expect(r.x + r.width).toBeLessThanOrEqual(vp.width); expect(r.y + r.height).toBeLessThanOrEqual(vp.height);
+    }
+    // The radial must not cover the weapon cluster either.
+    const btns = await box('#btns');
+    for (const sel of ['[data-h="galaxy"]', '[data-h="system"]', '[data-h="menu"]']) expect(overlaps(btns, await box(sel))).toBe(false);
+    await page.keyboard.press('Escape'); // closes the radial first, then (second press) would open the ship menu
+    await expect(page.locator('[data-h="galaxy"]')).toBeHidden();
   });
 }
 

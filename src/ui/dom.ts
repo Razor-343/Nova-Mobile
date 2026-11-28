@@ -6,7 +6,7 @@ export function put(el: Element, key: string, v: string, write: () => void) {
   if (m[key] !== v) { m[key] = v; write(); }
 }
 export const txt = (el: Element, v: string) => put(el, 'text', v, () => { el.textContent = v; });
-export const css = (el: HTMLElement, prop: 'color' | 'background' | 'width' | 'height' | 'display' | 'transform' | 'borderColor', v: string) => put(el, prop, v, () => { el.style[prop] = v; });
+export const css = (el: HTMLElement, prop: 'color' | 'background' | 'width' | 'height' | 'display' | 'transform' | 'borderColor' | 'opacity', v: string) => put(el, prop, v, () => { el.style[prop] = v; });
 export const attr = (el: Element, name: string, v: string) => put(el, 'a:' + name, v, () => el.setAttribute(name, v));
 export const cls = (el: Element, name: string, on: boolean) => put(el, 'c:' + name, on ? '1' : '0', () => el.classList.toggle(name, on));
 
