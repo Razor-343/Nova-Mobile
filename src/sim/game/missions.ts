@@ -4,6 +4,8 @@ import { COMMODITY, FACTION, SHIPS } from '../../content/tables';
 import { Site, galaxy, allSites, systemDetail, route } from './galaxy';
 import { P, Mission, adjustRep, addCredits, removeCargo, cargoFree, stats, paxUsed, logLine } from './state';
 import { bus } from '../../core/events';
+import { perkFx, addXp, missionAccess, factionTier, tierIndex } from '../progression';
+import { XP, MISSION_TRACK, PerkFx } from '../../content/data/progression';
 
 function nearbySystems(from: number, maxJumps: number): { id: number; jumps: number }[] {
   const g = galaxy(); const seen = new Map<number, number>([[from, 0]]); const q = [from];
@@ -53,12 +55,43 @@ export function offers(site: Site): Mission[] {
         reward: Math.round(900 + d.jumps * 800 + (det.sys.faction === 'none' ? 1500 : 0)), deadline: P.day + 45 }));
     }
   }
+  if (lawful) out.push(...factionContracts(site, epoch, ports, near));
   return out.filter(m => !P.taken[m.id]);
 }
+
+/**
+ * Unique contracts a faction posts only to pilots it trusts (design 9.2): a Trusted bounty on a heavier target and an
+ * Honoured high-value consignment. Seeded separately, so they never reshuffle the ordinary board.
+ */
+function factionContracts(site: Site, epoch: number, ports: { id: number; jumps: number; sites: Site[] }[], near: { id: number; jumps: number }[]): Mission[] {
+  const tier = tierIndex(factionTier(P, site.faction)); if (tier < tierIndex('trusted')) return [];
+  const r = new RNG(`${site.id}|${epoch}|faction`); const g = galaxy(); const f = FACTION[site.faction]; const out: Mission[] = [];
+  const base = { faction: site.faction, desc: '', destSys: site.sysId, destName: '' };
+  const targets = SHIPS.filter(s => (s.faction === 'redwake' || (!s.faction && s.role === 'war')) && s.size >= 2 && s.size <= 3);
+  const close = near.filter(x => x.jumps <= 3);
+  if (targets.length && close.length) {
+    const d = r.pick(close), hull = r.pick(targets), name = `${r.pick(['Warlord', 'Iron', 'Grim', 'Hollow'])} ${makeName(r)}`;
+    out.push({ ...base, id: `${site.id}|${epoch}|ft`, type: 'bounty', exclusive: 'trusted', minRank: 4, title: `${f.short} contract: ${name}`,
+      desc: `${f.name} asks you, by name, to end the raider ${name} (${hull.name}, ${hull.cls}), last seen in ${g[d.id].name}.`, destSys: d.id, destName: g[d.id].name,
+      targetName: name, targetShip: hull.id, reward: Math.round((hull.cost * 0.06 + 2500 + d.jumps * 600) * 1.6), deadline: P.day + 40 });
+  }
+  if (tier >= tierIndex('honoured') && ports.length) {
+    const d = r.pick(ports), s = r.pick(d.sites), id = r.pick(['medicine', 'electronics', 'machinery']), qty = r.pick([6, 10, 16]);
+    out.push({ ...base, id: `${site.id}|${epoch}|fh`, type: 'delivery', exclusive: 'honoured', minRank: 6, title: `${f.short} consignment to ${g[d.id].name}`,
+      desc: `Sealed ${COMMODITY[id].name} for ${s.name}: ${f.short} trusts this cargo only to you.`, destSys: d.id, destSite: s.id, destName: `${s.name}, ${g[d.id].name}`,
+      cargo: { id, qty }, reward: Math.round((350 + d.jumps * 420) * (1 + qty / 14) * 2.5), deadline: P.day + 12 + d.jumps * 6 });
+  }
+  return out;
+}
+
+/** Reward multiplier the player's perks give a completed mission of type `t`. */
+const PAY_FX: Record<Mission['type'], keyof PerkFx> = { delivery: 'deliveryPay', smuggle: 'deliveryPay', passenger: 'paxPay', bounty: 'bounty', mining: 'miningPay', survey: 'surveyPay' };
+export function missionPay(m: Mission): number { return Math.round(m.reward * (perkFx(P)[PAY_FX[m.type]] as number)); }
 
 /** Returns '' if the mission can be accepted, otherwise the reason. */
 export function acceptBlock(m: Mission): string {
   if (P.missions.length >= 8) return 'Mission log full';
+  const locked = missionAccess(P, m); if (locked) return locked;
   if (m.cargo && m.type !== 'mining' && m.cargo.qty > cargoFree()) return 'Not enough cargo space';
   if (m.pax && m.pax > stats().cabins - paxUsed()) return 'Not enough cabins';
   if (m.type === 'survey' && !stats().scan) return 'Needs a survey scanner';
@@ -76,11 +109,13 @@ export function finish(m: Mission): string {
     logLine(`Missed the deadline for "${m.title}"`);
     return `Mission failed (deadline passed): ${m.title}`;
   }
-  addCredits(m.reward); adjustRep(m.faction, m.type === 'bounty' ? 4 : 2);
+  const pay = missionPay(m);
+  addCredits(pay); adjustRep(m.faction, (m.type === 'bounty' ? 4 : 2) * perkFx(P).repGain);
   P.missions = P.missions.filter(x => x.id !== m.id);
   bus.emit('missionUpdated', { id: m.id, state: 'complete' });
-  logLine(`Completed "${m.title}" for ${m.reward.toLocaleString()} cr`);
-  return `Mission complete: ${m.title} (+${m.reward.toLocaleString()} cr)`;
+  addXp(P, MISSION_TRACK[m.type], XP.mission + m.reward * XP.missionPerCredit);
+  logLine(`Completed "${m.title}" for ${pay.toLocaleString()} cr`);
+  return `Mission complete: ${m.title} (+${pay.toLocaleString()} cr)`;
 }
 
 /** Called on arrival at a site. Completes and expires missions; returns messages for the player. */

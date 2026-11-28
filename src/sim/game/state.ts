@@ -4,7 +4,8 @@ import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
 import { bus } from '../../core/events';
 import type { SkillTrack, RepTier } from '../../content/data/progression';
-import { emptyXp, noteRepChange } from '../progression';
+import { emptyXp, noteRepChange, perkFx, hullAccess, repUnlocks, addXp } from '../progression';
+import { XP } from '../../content/data/progression';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -129,14 +130,19 @@ export function cargoUsed(): number {
   return n;
 }
 export function cargoFree(): number { return computeStats(SHIP[P.ship], P.mods).cargo - cargoUsed(); }
-export function addCargo(id: string, qty: number): number {
+/** Adds up to `qty` t. `unitCost` (default: the base price) feeds the held cargo's average price paid, for trade XP on sale. */
+export function addCargo(id: string, qty: number, unitCost = COMMODITY[id]?.base ?? 0): number {
   const n = Math.max(0, Math.min(qty, cargoFree()));
-  if (n > 0) { P.cargo[id] = (P.cargo[id] || 0) + n; bus.emit('cargoChanged', {}); }
+  if (n > 0) {
+    const held = P.cargo[id] || 0, basis = P.paid[id] ?? COMMODITY[id]?.base ?? 0;
+    P.paid[id] = (basis * held + unitCost * n) / (held + n);
+    P.cargo[id] = held + n; bus.emit('cargoChanged', {});
+  }
   return n;
 }
 export function removeCargo(id: string, qty: number) {
   P.cargo[id] = (P.cargo[id] || 0) - qty;
-  if (P.cargo[id] <= 0) delete P.cargo[id];
+  if (P.cargo[id] <= 0) { delete P.cargo[id]; delete P.paid[id]; }
   bus.emit('cargoChanged', {});
 }
 
@@ -176,16 +182,22 @@ export function shipValue(): number {
 
 // ------------------------------------------------------------------ shipyard
 
-/** Price to move into `d` with its standard fit, net of the trade-in value of the current ship. */
+/** Faction that holds the player's current system ('none' when unclaimed), after the player's changes to the galaxy. */
+export function localFaction(): string { return P.diff.owner[String(P.sys)] ?? galaxy()[P.sys]?.faction ?? 'none'; }
+/** Price multiplier the local faction's reputation tier puts on hulls and modules (1 outside faction space). */
+export function localPriceMul(): number { const f = localFaction(); return FACTION[f] ? repUnlocks(rep(f)).priceMul : 1; }
+
+/** Price to move into `d` with its standard fit, net of the trade-in value of the current ship. Reputation discounts the new ship, not the trade-in. */
 export function shipQuote(d: ShipDef, tech: number): { mods: string[]; net: number } {
   const mods = autoFit(d, tech, hashStr(d.id));
   const fit = mods.reduce((n, m) => n + MODULE[m].cost, 0);
-  return { mods, net: d.cost + fit - shipValue() };
+  return { mods, net: Math.round((d.cost + fit) * localPriceMul()) - shipValue() };
 }
 
 /** Buys `id` if allowed. Hull and fuel carry over proportionally: a purchase is not a free repair or refuel. */
 export function buyShip(id: string, tech: number): { ok: boolean; msg: string } {
   const d = SHIP[id]; if (!d) return { ok: false, msg: 'Unknown ship.' };
+  const locked = hullAccess(P, d); if (locked) return { ok: false, msg: `${locked}.` };
   const { mods, net } = shipQuote(d, tech); const st = computeStats(d, mods);
   if (P.credits < net) return { ok: false, msg: 'Not enough credits.' };
   if (st.cargo < cargoUsed()) return { ok: false, msg: `The ${d.name} cannot hold your current cargo. Sell some first.` };
@@ -208,7 +220,8 @@ export function unfitBlock(idx: number): string {
 
 // ------------------------------------------------------------------ fuel and rescue
 
-export const jumpCostOf = (st: Stats) => Math.max(0.35, 1 - st.jump);
+/** Fuel per jump: drive modules, then the Exploration fuel perk. */
+export const jumpCostOf = (st: Stats) => Math.max(0.35, 1 - st.jump) * (P ? perkFx(P).jumpFuel : 1);
 
 /** True when the ship cannot make even one jump. */
 export function strandedFuel(): boolean { return P.fuel < jumpCostOf(stats()); }
@@ -221,7 +234,7 @@ export function callRescue(): { ok: boolean; msg: string } {
   const st = stats(); const jc = jumpCostOf(st);
   if (P.fuel >= jc) return { ok: false, msg: 'You have enough fuel to jump. No rescue needed.' };
   const units = Math.min(st.fuelMax, jc * 3) - P.fuel;
-  const fee = Math.min(P.credits, Math.round(units * 85 * 2));
+  const fee = Math.min(P.credits, Math.round(units * 85 * 2 * perkFx(P).rescueFee));
   addCredits(-fee); P.fuel += units; P.day += 2; P.rescues++;
   logLine(`Distress call answered: ${fee.toLocaleString()} cr for ${units.toFixed(1)} fuel`);
   return { ok: true, msg: `A fuel tanker answers your distress call. ${fee ? `Fee ${fee.toLocaleString()} cr` : 'No fee: you had no credits to take'}, ${units.toFixed(1)} fuel delivered, two days lost.` };
@@ -241,7 +254,8 @@ export function skimEfficiency(bodyId: string): number {
 export function skimPass(st: Stats, bodyId: string, r: RNG): { fuel: number; helium: number; dmg: number } {
   const eff = skimEfficiency(bodyId);
   const fuel = Math.max(0, Math.min(st.fuelMax - P.fuel, st.scoop * 1.5)); P.fuel += fuel;
-  const helium = eff > 0 ? addCargo('helium', Math.floor(r.int(1, 3) * st.scoop * eff)) : 0;
+  const helium = eff > 0 ? addCargo('helium', Math.floor(r.int(1, 3) * st.scoop * eff * perkFx(P).skim)) : 0;
+  addXp(P, 'mining', helium * XP.skimPerTonne);
   const dmg = st.heat ? 0 : Math.round(st.hullMax * r.range(0.02, 0.06)); P.hull = Math.max(1, P.hull - dmg);
   const runs = P.day - (P.looted['s' + bodyId + 'd'] ?? -Infinity) >= SKIM_RESET_DAYS ? 0 : (P.depleted['s' + bodyId] || 0);
   P.depleted['s' + bodyId] = runs + 1; P.looted['s' + bodyId + 'd'] = P.day; P.day += 1;

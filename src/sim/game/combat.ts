@@ -1,6 +1,7 @@
 // Combat rules: who is hostile to whom, and damage resolution. Pure functions over plain data.
 import { FACTION, WeaponDef } from '../../content/tables';
-import { rep } from './state';
+import { P, rep } from './state';
+import { perkFx } from '../progression';
 import type { Combatant } from './types';
 
 export function isHostile(a: Combatant, b: Combatant): boolean {
@@ -22,13 +23,21 @@ export function canHit(owner: Combatant, s: Combatant, playerTarget: unknown): b
   return isHostile(owner, s) || s === owner.ai?.tgt;
 }
 
+/** Combat-perk damage multiplier: dmgOut on what the player deals, dmgIn on what ships deal the player. */
+export function damageMul(s: { isPlayer: boolean }, by: { isPlayer: boolean } | null): number {
+  if (!by || !P) return 1;
+  return s.isPlayer && !by.isPlayer ? perkFx(P).dmgIn : by.isPlayer && !s.isPlayer ? perkFx(P).dmgOut : 1;
+}
+
 export interface DamageResult { hullLost: number; shieldHit: boolean; applied: boolean; }
 
 /**
  * Applies `amt` raw damage to shield then hull, mutating `s`. Weapons scale shield and hull damage separately;
  * armour resistance applies to hull only. Hits the player takes from other ships are reduced by 30%.
+ * Combat perks scale what the player deals (dmgOut) and takes from ships (dmgIn).
  */
 export function resolveDamage(s: Combatant, amt: number, w: WeaponDef | null, by: Combatant | null): DamageResult {
+  amt *= damageMul(s, by);
   if (s.isPlayer && by) amt *= 0.7;
   let shieldHit = false;
   if (w && s.shield > 0) {

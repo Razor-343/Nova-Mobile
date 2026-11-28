@@ -8,7 +8,7 @@
 // penetration, hit locations and cook-off; missiles and torpedoes are bodies with seekers that point defence shoots
 // down and decoys, chaff and flares seduce; weapons and drives heat the ship; hard burns tire the crew; wrecks leave
 // debris. AI ships decide through src/sim/ai/tactics.ts and act through the same fire control as the player.
-import { FACTION, MODULE, SHIP, SHIPS, ShipDef, WeaponDef, autoFit, COMMODITIES, RANKS } from '../../content/tables';
+import { FACTION, MODULE, SHIP, SHIPS, ShipDef, WeaponDef, autoFit, COMMODITIES, COMMODITY } from '../../content/tables';
 import type { AmmoRecord } from '../../content/schema';
 import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
 import { bus, type FlightState, type NearKind } from '../../core/events';
@@ -17,7 +17,9 @@ import { Rng } from '../../core/rng';
 import { P, addCredits, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from './state';
 import { RNG, TAU, clamp, angDiff } from '../../core/util';
 import type { AI, AIRole, Combatant } from './types';
-import { isHostile, canHit, resolveDamage, reactToHit } from './combat';
+import { isHostile, canHit, resolveDamage, reactToHit, damageMul } from './combat';
+import { addXp, perkFx } from '../progression';
+import { XP, REP_HOSTILE_MAX } from '../../content/data/progression';
 import { pickHull, pirateMaxSize, pickDestination, acquireTarget } from './ai';
 import { nextHop as routeNextHop, jumpLimitFor } from './navigation';
 import { Body, FlightInput, ThrusterSpec } from '../body';
@@ -1322,6 +1324,8 @@ export class Arena {
     h.structure = s.hull * HULL_MJ;
     applyMunition(s, u, packet, shieldMult, ox, oz, rvx, rvz, this.crng, this.report);
     s.hull = h.structure / HULL_MJ;
+    const mul = damageMul(s, by); // combat perks scale what the hit took off, shield and hull alike
+    if (mul !== 1) { s.hull = hull0 - (hull0 - s.hull) * mul; s.shield = sh0 - (sh0 - s.shield) * mul; h.structure = s.hull * HULL_MJ; }
     if (!s.wasCrippled && h.crippled && s.hull > 0) {
       s.wasCrippled = true; this.combatStats.crippled++;
       if (this.combatStats.firstCrippled < 0) this.combatStats.firstCrippled = this.sim.time;
@@ -1429,11 +1433,13 @@ export class Arena {
     for (let i = 0; i < 4; i++) this.flash(s.x + this.rng.range(-L, L), s.z + this.rng.range(-L, L), 0xff8040, L * this.rng.range(1, 2.5), this.rng.range(0.4, 1));
     if (s.isPlayer) { P.hull = 0; this.on.dead(); return; }
     if (by?.isPlayer) {
-      const rankBefore = Math.floor(Math.log2(P.kills + 1)); P.kills++;
-      if (Math.floor(Math.log2(P.kills + 1)) > rankBefore && rankBefore < RANKS.length - 1) bus.emit('rankUp', { rank: Math.floor(Math.log2(P.kills + 1)) });
+      P.kills++;
       const f = FACTION[s.faction];
+      // Combat XP for pirates and factions already at war with the player, not for gunning down the lawful.
+      if (f.pirate || rep(s.faction) <= REP_HOSTILE_MAX) addXp(P, 'combat', XP.kill + XP.killPerSize * s.def.size + (s.def.size >= 3 && s.def.role === 'war' ? XP.killCapital : 0));
       if (f.pirate) {
-        if (s.bounty) { addCredits(s.bounty); this.on.toast(`${s.name} destroyed. Bounty ${s.bounty.toLocaleString()} cr`); }
+        const bounty = Math.round(s.bounty * perkFx(P).bounty);
+        if (bounty) { addCredits(bounty); this.on.toast(`${s.name} destroyed. Bounty ${bounty.toLocaleString()} cr`); }
         const lf = this.det.sys.faction; if (FACTION[lf] && !FACTION[lf].pirate) adjustRep(lf, 1.5);
         adjustRep(s.faction, -2);
       } else { adjustRep(s.faction, -14); this.on.toast(`${s.name} destroyed. ${f.short} standing falls`); }
@@ -1456,7 +1462,8 @@ export class Arena {
     const drop = () => {
       const res = o.field.res; let tot = 0; for (const k in res) tot += res[k];
       let x = this.rng.next() * tot, id = 'ferrous'; for (const k in res) { x -= res[k]; if (x <= 0) { id = k; break; } }
-      this.dropPickup(o.x + this.rng.range(-o.r, o.r), o.z + this.rng.range(-o.r, o.r), id, this.rng.int(1, 2), id === 'crystal' ? 0xa090ff : id === 'ice' ? 0xc8ecff : id === 'rareearth' ? 0xd0b060 : 0x9a8878);
+      const qty = this.rng.int(1, 2), mul = by.isPlayer ? perkFx(P).oreYield : 1; // Mining perks: more ore per pickup
+      this.dropPickup(o.x + this.rng.range(-o.r, o.r), o.z + this.rng.range(-o.r, o.r), id, mul === 1 ? qty : Math.round(qty * mul), id === 'crystal' ? 0xa090ff : id === 'ice' ? 0xc8ecff : id === 'rareearth' ? 0xd0b060 : 0x9a8878);
     };
     while (o.acc >= 55) { o.acc -= 55; bus.emit('roidCracked', { x: o.x, z: o.z, r: o.r }); if (by.isPlayer || this.rng.chance(0.3)) drop(); }
     if (o.hp <= 0) {
@@ -1464,7 +1471,7 @@ export class Arena {
       this.flash(o.x, o.z, 0xb0a090, o.r * 4, 0.6);
       bus.emit('roidBroken', { x: o.x, z: o.z, r: o.r, byPlayer: by.isPlayer });
       for (let i = 0; i < 1 + Math.floor(o.r / 12); i++) drop();
-      if (by.isPlayer) P.depleted[o.field.id] = (P.depleted[o.field.id] || 0) + 1;
+      if (by.isPlayer) { P.depleted[o.field.id] = (P.depleted[o.field.id] || 0) + 1; addXp(P, 'mining', XP.roidBroken); }
     }
   }
   /** Asteroids ride their field's orbit: give each body the velocity that carries it there this step. */
@@ -1489,7 +1496,7 @@ export class Arena {
       k.x += k.vx * dt; k.z += k.vz * dt;
       if (d < p.radius + 14) {
         const got = addCargo(k.id, k.qty);
-        if (got > 0) { k.life = 0; bus.emit('pickupCollected', { commodity: k.id, qty: got, x: k.x, z: k.z }); this.on.toast(`+${got} ${COMMODITIES.find(c => c.id === k.id)!.name}`); }
+        if (got > 0) { k.life = 0; if (COMMODITY[k.id]?.ore) addXp(P, 'mining', got * XP.miningPerTonne); bus.emit('pickupCollected', { commodity: k.id, qty: got, x: k.x, z: k.z }); this.on.toast(`+${got} ${COMMODITIES.find(c => c.id === k.id)!.name}`); }
         else if (P.clock - this.fullToast > 5) { this.fullToast = P.clock; this.on.toast('Cargo hold full'); }
       }
     }
@@ -1543,7 +1550,7 @@ export class Arena {
     else { p.rot = face; const sp = p.st.speed * 40; p.vx = Math.cos(face) * sp; p.vz = Math.sin(face) * sp; p.cruiseF = 1; p.thrust = 1; this.spin(p, 0, dt); }
     if (this.jumping <= 0) {
       const from = P.sys; P.fuel -= this.jumpCost(); P.sys = this.jumpTo;
-      if (!P.visited.includes(P.sys)) P.visited.push(P.sys);
+      if (!P.visited.includes(P.sys)) { P.visited.push(P.sys); addXp(P, 'exploration', XP.firstVisit); }
       P.day += 1 + Math.round(Math.hypot(to.x - sys.x, to.y - sys.y) / 90);
       if (P.routeTo === P.sys) P.routeTo = null;
       P.pos = null; this.on.loaded(P.sys, from); bus.emit('jumpArrived', { systemId: P.sys }); this.on.jumped(from);

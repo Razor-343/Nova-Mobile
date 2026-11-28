@@ -4,6 +4,7 @@ import { newPlayer, P } from '../src/sim/game/state';
 import { Arena, DEFAULT_BUDGETS } from '../src/sim/game/arena';
 import { bus, type GameEvents } from '../src/core/events';
 import { SHIP } from '../src/content/tables';
+import { xpForRank } from '../src/sim/progression';
 import { SIM_DT } from '../src/sim/units';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
@@ -56,7 +57,7 @@ describe('review fixes: real producers', () => {
     expect(log.map(l => l[0])).toEqual(['beamStop', 'shipDestroyed']); expect(log[0][1].shipId).toBe(String(t.id));
   });
   it('rankUp fires when a player kill crosses a rank threshold', () => {
-    const a = fresh(); P.kills = 2; watch('rankUp');
+    const a = fresh(); P.xp.combat = xpForRank(2) - 1; watch('rankUp'); // one XP short of pilot rank 2
     const t = a.makeShip(SHIP['skiff'], [], 'redwake', 'Dummy', null);
     (a as any).kill(t, a.player);
     expect(log.length).toBe(1); expect(log[0][1].rank).toBe(2);

@@ -28,7 +28,7 @@ describe('1. shipyard trade-in', () => {
   it('buying and selling back never increases credits', () => {
     P.credits = 5e6;
     for (const id of others) {
-      newPlayer('T', 0); P.credits = 5e6; const start = P.credits;
+      newPlayer('T', 0); P.credits = 5e6; P.xp.combat = 1e6; const start = P.credits; // rank 20: this checks trade-in, not rank gates
       expect(buyShip(id, 3).ok).toBe(true);
       expect(buyShip('skiff', 3).ok).toBe(true);
       expect(P.credits, `${id} round trip`).toBeLessThanOrEqual(start);
