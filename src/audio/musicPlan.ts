@@ -32,6 +32,7 @@ export function stemGains(state: MusicState, precursor = false): Record<Stem, nu
     case 'jump': g.pad = 0.5; g.texture = 1; break;
   }
   if (precursor && (state === 'calm' || state === 'near')) { g.eerie = 1; g.melody *= 0.3; g.pad *= 0.6; }
+  if (precursor && state === 'docked') { g.eerie = 1; g.docked = 0.4; g.pad = 0.5; } // precursor ruins: the eerie theme under a faint station loop
   return g;
 }
 
@@ -63,7 +64,7 @@ export const FACTION_MOTIFS: Readonly<Record<string, readonly number[]>> = {
   rimward:     [0, 2, 7, 4, 9, 11],              // frontier optimism
   sable:       [0, 1, 4, 6, 4, 1, -1],           // creeping chromatic
   cinder:      [0, 6, 7, 0, 6, 7, -1],           // burning tritone stabs
-  gravewind:   [0, -1, 3, -2, 6, 0, -5],         // howling, atonal               // plain, hopeful
+  gravewind:   [0, -1, 3, -2, 6, 0, -5],         // howling, atonal
 };
 export const DEFAULT_MOTIF: readonly number[] = [0, 4, 7, 4];
 export const motifFor = (faction: string): readonly number[] => FACTION_MOTIFS[faction] ?? DEFAULT_MOTIF;
@@ -71,8 +72,16 @@ export const motifFor = (faction: string): readonly number[] => FACTION_MOTIFS[f
 /** Root note (MIDI) per faction so each station theme has its own key; a jump key change shifts it by a fifth. */
 export const FACTION_ROOT: Readonly<Record<string, number>> = {
   concord: 57, hegemony: 50, combine: 55, freehold: 52, covenant: 59, drift: 54, redwake: 48, ashen: 46, independent: 53,
+  korvane: 49, helix: 58, ironvein: 45, aurelian: 60, thalassa: 56, orison: 51, vesper: 61, kestrel: 47, brandt: 44,
+  quorum: 62, stellan: 43, tessera: 63, longhaul: 42, rimward: 64, sable: 41, cinder: 40, gravewind: 39,
 };
+/** Factions whose station themes are major; every other faction (pirates, militaries, the odd and the grim) plays minor. */
+export const MAJOR_FACTIONS: ReadonlySet<string> = new Set(['concord', 'freehold', 'independent', 'helix', 'aurelian', 'rimward', 'vesper', 'longhaul', 'thalassa']);
+export const isMinor = (faction: string): boolean => !MAJOR_FACTIONS.has(faction);
 export const rootFor = (faction: string, keyShift = 0): number => (FACTION_ROOT[faction] ?? 53) + keyShift;
+
+/** What makes a faction's station theme recognisable: its key, its mode and its motif (design 5.3: a separate docked theme per faction). */
+export function stationTheme(faction: string): { root: number; minor: boolean; motif: readonly number[] } { return { root: rootFor(faction), minor: isMinor(faction), motif: motifFor(faction) }; }
 
 export const midiHz = (m: number): number => 440 * Math.pow(2, (m - 69) / 12);
 
@@ -92,7 +101,7 @@ const h32 = (a: number, b: number) => { let h = Math.imul(a ^ 0x9e3779b9, 0x85eb
  * `semis` are offsets from the key root.
  */
 export function scheduleBar(stem: Stem, bar: number, faction: string): NoteEvent[] {
-  const motif = motifFor(faction), minor = faction !== 'concord' && faction !== 'freehold' && faction !== 'independent';
+  const motif = motifFor(faction), minor = isMinor(faction);
   const scale = minor ? MINOR : MAJOR;
   const out: NoteEvent[] = [];
   switch (stem) {

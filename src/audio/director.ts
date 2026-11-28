@@ -35,7 +35,9 @@ export const UI_SOUND_ID: Record<UiSound, string> = {
 };
 export const BIG_PROFIT = 3000;
 
-export interface DirectorDeps { engine: AudioEngine; music?: MusicPlayer | null; clock?: () => number }
+/** Where a docking happened, so the station's own theme plays rather than the system's. */
+export type StationInfo = { faction: string; precursor: boolean } | null;
+export interface DirectorDeps { engine: AudioEngine; music?: MusicPlayer | null; clock?: () => number; /** station id to its faction (and whether it is a precursor ruin) */ station?: (stationId: string) => StationInfo }
 
 export function attachDirector(bus: Pick<EventBus<GameEvents>, 'on'>, deps: DirectorDeps): () => void {
   const { engine, music } = deps, clock = deps.clock ?? (() => Date.now() / 1000);
@@ -104,10 +106,11 @@ export function attachDirector(bus: Pick<EventBus<GameEvents>, 'on'>, deps: Dire
     bus.on('lockOn', () => engine.play('ui_target_lock')),
     bus.on('missileLaunched', e => { if (e.atPlayer) engine.play('ui_missile_lock_warning'); }),
     bus.on('cruiseChanged', e => engine.play(e.on ? 'ship_cruise_spool_up' : 'ship_cruise_spool_down')),
-    bus.on('docked', () => {
+    bus.on('docked', e => {
       engine.stopAllLoops(); engine.play('ship_dock_clamp'); engine.play('ship_landing_gear', { delay: 0.7 });
       engine.setLoop('station', stationHumId(last?.nearSub ?? ''), 1);
-      music?.onDocked();
+      let info: StationInfo = null; try { info = deps.station?.(e.stationId) ?? null; } catch { /* a lookup failure must not silence the dock */ }
+      music?.onDocked(info?.faction, !!info?.precursor);
     }),
     bus.on('jumpStart', () => { engine.play('ship_jump_charge'); music?.onJumpStart(); }),
     bus.on('jumpEngaged', () => { engine.stopLoop('cruise', 0.2); engine.play('ship_jump'); }),

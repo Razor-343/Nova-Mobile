@@ -19,6 +19,7 @@ export class MusicPlayer {
   private keyShift = 0;
   private faction = 'independent';
   private lastNearFaction = ''; private lastMotifAt = -99;
+  private dockedPrecursor = false;
   private started = false;
   constructor(private readonly engine: AudioEngine) { }
 
@@ -35,14 +36,19 @@ export class MusicPlayer {
     } else if (!f.nearShipFaction) this.lastNearFaction = '';
     this.refresh();
   }
-  onDocked(): void { this.inputs.docked = true; this.refresh(); }
+  /** Docked: the station's own faction theme (not the system's), and the eerie ruins theme at a precursor site. */
+  onDocked(faction?: string, precursor = false): void {
+    this.inputs.docked = true; this.dockedPrecursor = precursor;
+    if (faction) this.faction = faction;
+    this.refresh();
+  }
   onMap(open: boolean): void { this.inputs.mapOpen = open; this.refresh(); }
   onJumpStart(): void { this.inputs.jumping = true; this.refresh(); this.riser(); }
   onJumpArrived(): void { this.inputs.jumping = false; this.inputs.docked = false; this.keyShift = (this.keyShift + 7) % 12; this.refresh(); this.arrivalChord(); }
 
   private refresh(): void {
     this.state = chooseState(this.inputs);
-    const g = stemGains(this.state, this.inputs.flight?.nearKind === 'derelict' && this.state !== 'docked');
+    const g = stemGains(this.state, this.state === 'docked' ? this.dockedPrecursor : this.inputs.flight?.nearKind === 'derelict');
     Object.assign(this.target, g);
     const ctx = this.engine.ctx; if (!ctx) return;
     this.ensureStarted();
