@@ -2,7 +2,7 @@
 import { FACTIONS, FACTION, MODULE, SHIP, COMMODITY } from '../content/tables';
 import { clamp } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
-import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats } from '../sim/game/state';
+import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress } from '../sim/game/state';
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown, d: number, lo = -Infinity, hi = Infinity) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : d);
@@ -40,6 +40,7 @@ function cleanMission(m: unknown): Mission | null {
 export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string, any>> = [
   /* 1 -> 2 */ o => ({ ...o, v: 2, rescues: 0 }),
   /* 2 -> 3 */ o => ({ ...o, v: 3, diff: { owner: {}, strength: {}, destroyed: [], outposts: [] } }),
+  /* 3 -> 4 */ o => ({ ...o, v: 4, tut: newTut(true) }), // saves that predate the tutorial never get it
 ];
 
 /** Runs `raw` through every migration newer than its version. Returns null when the version is unknown or a migration throws. */
@@ -48,6 +49,24 @@ export function migrateRaw(raw: unknown): Record<string, any> | null {
   let o: Record<string, any> = raw;
   try { while (o.v < SAVE_VERSION) o = MIGRATIONS[o.v - 1](o); } catch { return null; }
   return o;
+}
+
+function cleanTut(t: unknown): TutProgress {
+  const d = newTut(true); if (!isObj(t)) return d;
+  const strs = (v: unknown, max: number) => (Array.isArray(v) ? v.filter((x: unknown): x is string => typeof x === 'string').slice(0, max) : []);
+  const nSys = galaxy().length;
+  const m = t.mentor;
+  const mentor = isObj(m) && typeof m.name === 'string' && typeof m.site === 'string' && Number.isInteger(m.sys) && m.sys >= 0 && m.sys < nSys
+    ? { name: cleanName(m.name), sys: m.sys as number, site: m.site, seed: Math.floor(num(m.seed, 0, 0, 4294967295)) } : null;
+  const l = t.loan;
+  const loan = isObj(l) && typeof l.ship === 'string' && SHIP[l.ship] && typeof l.missionId === 'string'
+    ? { ship: l.ship, mods: strs(l.mods, 40).filter(x => !!MODULE[x]), missionId: l.missionId } : null;
+  return {
+    step: typeof t.step === 'string' && t.step.length < 24 ? t.step : 'done', skipped: t.skipped === true, tips: t.tips !== false, seen: strs(t.seen, 60),
+    mentor, first: typeof t.first === 'string' ? t.first : null,
+    intro: (Array.isArray(t.intro) ? t.intro : []).map(cleanMission).filter((x: Mission | null): x is Mission => !!x).slice(0, 3),
+    picked: typeof t.picked === 'string' ? t.picked : null, loan: loan && loan.mods.length ? loan : null,
+  };
 }
 
 function cleanDiff(d: unknown): GalaxyDiff {
@@ -88,7 +107,7 @@ export function migrateSave(raw: unknown): Player | null {
     routeTo: Number.isInteger(o.routeTo) && o.routeTo >= 0 && o.routeTo < nSys ? o.routeTo : null,
     depleted: numRecord(o.depleted), looted: numRecord(o.looted), taken: numRecord(o.taken),
     log: (Array.isArray(o.log) ? o.log : []).filter((l: unknown) => typeof l === 'string').slice(0, 40),
-    rescues: Math.floor(num(o.rescues, 0, 0)), diff: cleanDiff(o.diff),
+    rescues: Math.floor(num(o.rescues, 0, 0)), diff: cleanDiff(o.diff), tut: cleanTut(o.tut),
   };
   if (!p.visited.includes(p.sys)) p.visited.push(p.sys);
   return p;

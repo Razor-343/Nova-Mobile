@@ -19,8 +19,8 @@ describe('migrations', () => {
     expect(p.missions).toHaveLength(1); expect(p.missions[0].destSite).toBe('13:2/0'); expect(p.visited).toEqual([160, 13]); expect(p.sys).toBe(160);
     expect(p.pos).toEqual({ x: 1200, z: -340 }); expect(p.routeTo).toBe(13);
   });
-  it('a v2 save gains only the galaxy diff', () => {
-    const o = migrateRaw({ ...v1(), v: 2, rescues: 3 })!; expect(o.v).toBe(3); expect(o.rescues).toBe(3); expect(o.diff).toBeTruthy();
+  it('a v2 save gains the galaxy diff and (as an old save) a finished tutorial', () => {
+    const o = migrateRaw({ ...v1(), v: 2, rescues: 3 })!; expect(o.v).toBe(SAVE_VERSION); expect(o.tut.step).toBe('done'); expect(o.rescues).toBe(3); expect(o.diff).toBeTruthy();
   });
   it('rejects unknown or future versions and survives a throwing migration input', () => {
     expect(migrateRaw({ v: SAVE_VERSION + 1 })).toBeNull(); expect(migrateRaw({ v: 0 })).toBeNull(); expect(migrateRaw(null)).toBeNull();
@@ -28,6 +28,19 @@ describe('migrations', () => {
   it('sanitises a hostile galaxy diff', () => {
     const p = migrateSave({ ...JSON.parse(JSON.stringify(P)), diff: { owner: { '3': 'concord', '4': 'bogus', '5': 7 }, strength: { a: 1, b: 'x' }, destroyed: ['s', 4], outposts: [{ sys: 1, body: 'b', kind: 'k' }, { sys: 'x' }] } })!;
     expect(p.diff).toEqual({ owner: { '3': 'concord' }, strength: { a: 1 }, destroyed: ['s'], outposts: [{ sys: 1, body: 'b', kind: 'k' }] });
+  });
+});
+
+describe('tutorial progress field', () => {
+  it('a new player has a finished tutorial unless the game starts it', () => { expect(P.tut).toMatchObject({ step: 'done', skipped: true, tips: true }); });
+  it('v3 saves get a finished tutorial', () => { const p = migrateSave({ ...JSON.parse(JSON.stringify(P)), v: 3, tut: undefined })!; expect(p.tut.step).toBe('done'); expect(p.tut.skipped).toBe(true); });
+  it('sanitises a hostile tutorial block', () => {
+    const p = migrateSave({ ...JSON.parse(JSON.stringify(P)), tut: { step: 7, skipped: 'x', tips: false, seen: ['a', 4], mentor: { name: '<b>Ann</b>', sys: 9999, site: 's' }, intro: [{ id: 'x' }], loan: { ship: 'nope', mods: [], missionId: 'm' } } })!;
+    expect(p.tut).toEqual({ step: 'done', skipped: false, tips: false, seen: ['a'], mentor: null, first: null, intro: [], picked: null, loan: null });
+  });
+  it('keeps a mid-tutorial block', () => {
+    const t = { step: 'market', skipped: false, tips: true, seen: ['gas'], mentor: { name: 'Ann', sys: 3, site: '3:1/0', seed: 5 }, first: null, intro: [], picked: null, loan: null };
+    expect(migrateSave({ ...JSON.parse(JSON.stringify(P)), tut: t })!.tut).toEqual(t);
   });
 });
 

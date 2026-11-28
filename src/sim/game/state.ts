@@ -21,6 +21,18 @@ export interface GalaxyDiff {
 }
 export const emptyDiff = (): GalaxyDiff => ({ owner: {}, strength: {}, destroyed: [], outposts: [] });
 
+/** First-hour tutorial progress (design 7.1). Pure data; the state machine that drives it lives in src/ui/tutorial. */
+export interface TutProgress {
+  /** Current step id ('done' once the sandbox is open). */ step: string;
+  skipped: boolean; /** contextual first-time tips enabled */ tips: boolean; /** tip ids already shown */ seen: string[];
+  mentor: { name: string; sys: number; site: string; seed: number } | null;
+  /** id of the first delivery contract */ first: string | null;
+  /** the three introductory contracts still on offer */ intro: Mission[];
+  /** id of the intro contract the player took */ picked: string | null;
+  /** the player's own ship, held while a loaner is flown */ loan: { ship: string; mods: string[]; missionId: string } | null;
+}
+export const newTut = (skipped = false): TutProgress => ({ step: skipped ? 'done' : 'steer', skipped, tips: true, seen: [], mentor: null, first: null, intro: [], picked: null, loan: null });
+
 export interface Player {
   v: number; name: string; credits: number; ship: string; mods: string[];
   cargo: Record<string, number>; hull: number; fuel: number; sys: number;
@@ -28,7 +40,7 @@ export interface Player {
   scanned: Record<string, number>; data: number; day: number; clock: number; kills: number;
   pos: { x: number; z: number } | null; routeTo: number | null;
   depleted: Record<string, number>; looted: Record<string, number>; taken: Record<string, number>;
-  log: string[]; rescues: number; diff: GalaxyDiff;
+  log: string[]; rescues: number; diff: GalaxyDiff; tut: TutProgress;
 }
 
 export interface Stats {
@@ -82,14 +94,14 @@ export function newPlayer(name: string, startSys: number): Player {
   P = {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
-    day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(),
+    day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
   };
   void autoFit;
   return P;
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {
