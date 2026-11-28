@@ -4,7 +4,7 @@
 // The renderer only mirrors this state (src/render/scene.ts); it never writes back.
 import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, COMMODITIES } from '../../content/tables';
 import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
-import { bus } from '../../core/events';
+import { bus, type FlightState, type NearKind } from '../../core/events';
 import { FixedStep } from '../../core/fixedstep';
 import { Rng } from '../../core/rng';
 import { P, addCredits, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from './state';
@@ -37,13 +37,13 @@ export function shipLength(def: ShipDef): number {
 export interface ArenaBudgets { maxProjectiles: number; maxMissiles: number; maxShips: number; maxParticles: number }
 export const DEFAULT_BUDGETS: ArenaBudgets = { maxProjectiles: 1500, maxMissiles: 60, maxShips: 40, maxParticles: 300 };
 
-export interface WeaponMount { m: ModuleDef; w: WeaponDef; cd: number; beamOn: boolean; beamLen: number; beamDir: number }
+export interface WeaponMount { m: ModuleDef; w: WeaponDef; cd: number; beamOn: boolean; beamLen: number; beamDir: number; beamEmit?: boolean }
 
 /** A ship in the simulation. Position, velocity and heading live on the physics `body`; x/z/rot are views of it. */
 export class SimShip implements Combatant {
   weapons: WeaponMount[] = [];
   bank = 0; thrust = 0; hull: number; shield: number; energy: number;
-  isPlayer = false; dead = false; angry = false; bounty = 0; cruiseF = 0; missionId?: string;
+  isPlayer = false; dead = false; shieldDown = false; angry = false; bounty = 0; cruiseF = 0; missionId?: string;
   constructor(readonly id: number, readonly def: ShipDef, public mods: string[], public st: Stats, readonly faction: string, public name: string,
     public ai: AI | null, readonly radius: number, readonly body: Body) {
     this.hull = st.hullMax; this.shield = st.shieldMax; this.energy = st.ecap;
@@ -95,7 +95,7 @@ export class Arena {
   on = { toast: (_: string) => { }, dead: () => { }, jumped: (_from: number) => { }, missionDone: (_: Mission) => { }, loaded: (_sys: number, _from: number) => { } };
   rng = new RNG(1);
   private nextId = 1; private spawnT = 4; private ambushT = 30;
-  private fullToast = 0; private heatToast = 0;
+  private fullToast = 0; private heatToast = 0; private roidHitT = 0; private stepNo = 0; private beamMining = false; private lastCruise = false; private jumpWasEngaged = false; private tractoring = false;
   private readonly missiles = new Map<number, MissileState>();
   private readonly seen = new Set<number>();
   private readonly entities = new Map<number, SimShip | SimRoid>();
@@ -282,6 +282,36 @@ export class Arena {
     this.updateContext();
     if (P.pos) { P.pos.x = this.player.x; P.pos.z = this.player.z; } else P.pos = { x: this.player.x, z: this.player.z };
     P.hull = this.player.hull;
+    if (++this.stepNo % 6 === 0) this.emitFlightState();
+    if (this.cruise !== this.lastCruise) { this.lastCruise = this.cruise; bus.emit('cruiseChanged', { on: this.cruise }); }
+  }
+
+  /** Telemetry for presentation (audio engine loops, adaptive music, haptics). Read-only: no RNG, no sim state touched. */
+  private emitFlightState(): void {
+    const p = this.player, st = p.st;
+    let nearKind: NearKind = '', nearSub = '', nearProx = 0, bestD = Infinity;
+    for (const b of this.det.bodies) {
+      const d = Math.hypot(b.x - p.x, b.z - p.z) - b.radius, reach = b.kind === 'star' ? b.radius * 1.5 : Math.max(900, b.radius * 2.2);
+      if (d < reach && d < bestD) { bestD = d; nearKind = b.kind; nearSub = b.sub; nearProx = clamp(1 - Math.max(0, d) / reach, 0, 1); }
+    }
+    let nearShipFaction = '', nd = 2500 * 2500;
+    for (const s of this.ships) {
+      if (s === p || s.dead || this.hostile(p, s)) continue;
+      const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < nd) { nd = d; nearShipFaction = s.faction; }
+    }
+    const star = this.det.bodies[0], sd = Math.hypot(p.x, p.z);
+    const state: FlightState = {
+      throttle: p.thrust, speed: Math.hypot(p.vx, p.vz), speedMax: this.maxSpeed(p), cruiseF: p.cruiseF, afterburn: this.input.up && p.thrust >= 1,
+      hullFrac: clamp(p.hull / st.hullMax, 0, 1), shieldFrac: st.shieldMax > 0 ? clamp(p.shield / st.shieldMax, 0, 1) : 0,
+      fuelFrac: st.fuelMax > 0 ? clamp(P.fuel / st.fuelMax, 0, 1) : 0, energyFrac: st.ecap > 0 ? clamp(p.energy / st.ecap, 0, 1) : 0,
+      shipSize: p.def.size, x: p.x, z: p.z,
+      hostilesNear: !!this.hostileNear(3500), combat: !!this.hostileNear(1500),
+      nearKind, nearSub, nearProx,
+      starHeat: sd < star.radius * 1.5 ? clamp(1 - sd / (star.radius * 1.5), 0, 1) : 0,
+      tractoring: this.tractoring, jumping: this.jumping > 0,
+      sysFaction: this.det.sys.faction, nearShipFaction,
+    };
+    bus.emit('flightState', state);
   }
 
   private pruneBodies(): void {
@@ -383,7 +413,7 @@ export class Arena {
     const p = this.player, st = p.st, inp = this.input, b = p.body, fin: FlightInput = b.input;
     p.thrust = 0; fin.throttle = 0; fin.strafe = 0; fin.turn = 0; fin.assist = this.assist; fin.targetVx = 0; fin.targetVy = 0;
     // passive systems
-    p.shield = Math.min(st.shieldMax, p.shield + st.regen * dt);
+    p.shield = Math.min(st.shieldMax, p.shield + st.regen * dt); this.checkShieldRestored(p);
     p.energy = Math.min(st.ecap, p.energy + st.eregen * dt);
     if (st.repair > 0 && p.hull < st.hullMax) p.hull = Math.min(st.hullMax, p.hull + st.repair * dt);
     // star heat
@@ -435,7 +465,7 @@ export class Arena {
 
   private updateAI(s: SimShip, dt: number): void {
     const ai = s.ai!, st = s.st, fin = s.body.input;
-    s.shield = Math.min(st.shieldMax, s.shield + st.regen * dt);
+    s.shield = Math.min(st.shieldMax, s.shield + st.regen * dt); this.checkShieldRestored(s);
     s.energy = Math.min(st.ecap, s.energy + st.eregen * dt);
     s.thrust = 0; fin.throttle = 0; fin.strafe = 0; fin.turn = 0; fin.assist = true; fin.targetVx = fin.targetVy = 0;
     ai.think -= dt;
@@ -526,8 +556,17 @@ export class Arena {
         const idx = this.sim.bodies.indexOf(s.body), pool = this.sim.projectiles, before = pool.count;
         if (idx < 0 || !this.sim.fire(idx, this.specFor(w, !s.isPlayer), dir)) continue;
         bus.emit('weaponFired', { shipId: String(s.id), weapon: w, x: s.x, z: s.z });
-        if (missile && pool.count > before) this.missiles.set(pool.serial[pool.count - 1], { tgt, w, owner: s });
+        if (missile && pool.count > before) {
+          this.missiles.set(pool.serial[pool.count - 1], { tgt, w, owner: s });
+          bus.emit('missileLaunched', { shipId: String(s.id), targetId: tgt ? String(tgt.id) : '', atPlayer: !!tgt?.isPlayer, x: s.x, z: s.z });
+        }
       }
+    }
+    for (const wp of s.weapons) {
+      if (wp.w.kind !== 'beam' || wp.beamOn === !!wp.beamEmit) continue;
+      wp.beamEmit = wp.beamOn;
+      if (wp.beamOn) bus.emit('beamStart', { shipId: String(s.id), x: s.x, z: s.z, mining: this.beamMining });
+      else if (!s.weapons.some(o => o !== wp && o.w.kind === 'beam' && o.beamEmit)) bus.emit('beamStop', { shipId: String(s.id) });
     }
   }
 
@@ -546,6 +585,7 @@ export class Arena {
     }
     if (hitShip) this.damage(hitShip, w.dmg * dt, w, s);
     if (hitRoid) this.hitRoid(hitRoid, w.dmg * dt * (w.mining ?? 0.15), s);
+    this.beamMining = !!hitRoid && !hitShip;
     wp.beamOn = true; wp.beamLen = hitD; wp.beamDir = dir;
     if ((hitShip || hitRoid) && this.rng.next() < 0.3) this.flash(s.x + cx * hitD, s.z + cz * hitD, w.color, 14, 0.15);
   }
@@ -583,10 +623,16 @@ export class Arena {
     }
   }
 
+  private checkShieldRestored(s: SimShip): void {
+    if (s.shieldDown && s.shield > s.st.shieldMax * 0.25) { s.shieldDown = false; bus.emit('shieldRestored', { shipId: String(s.id), isPlayer: s.isPlayer, x: s.x, z: s.z }); }
+  }
+
   damage(s: SimShip, amt: number, w: WeaponDef | null, by: SimShip | null): void {
     if (s.dead) return;
     const wasHostile = by?.isPlayer ? this.hostile(by, s) : true;
+    const hadShield = s.shield > 0;
     const res = resolveDamage(s, amt, w, by);
+    if (hadShield && s.shield <= 0 && !s.shieldDown) { s.shieldDown = true; bus.emit('shieldDown', { shipId: String(s.id), isPlayer: s.isPlayer, x: s.x, z: s.z }); }
     bus.emit('hit', { targetId: String(s.id), dmg: res.hullLost, shield: res.shieldHit, x: s.x, z: s.z });
     if (by && s.ai) {
       if (by.isPlayer && !s.angry) {
@@ -628,15 +674,17 @@ export class Arena {
 
   private hitRoid(o: SimRoid, dmg: number, by: SimShip): void {
     o.hp -= dmg; o.acc += dmg;
+    if (P.clock - this.roidHitT >= 0.12) { this.roidHitT = P.clock; bus.emit('roidHit', { x: o.x, z: o.z, r: o.r, byPlayer: by.isPlayer }); }
     const drop = () => {
       const res = o.field.res; let tot = 0; for (const k in res) tot += res[k];
       let x = this.rng.next() * tot, id = 'ferrous'; for (const k in res) { x -= res[k]; if (x <= 0) { id = k; break; } }
       this.dropPickup(o.x + this.rng.range(-o.r, o.r), o.z + this.rng.range(-o.r, o.r), id, this.rng.int(1, 2), id === 'crystal' ? 0xa090ff : id === 'ice' ? 0xc8ecff : id === 'rareearth' ? 0xd0b060 : 0x9a8878);
     };
-    while (o.acc >= 55) { o.acc -= 55; if (by.isPlayer || this.rng.chance(0.3)) drop(); }
+    while (o.acc >= 55) { o.acc -= 55; bus.emit('roidCracked', { x: o.x, z: o.z, r: o.r }); if (by.isPlayer || this.rng.chance(0.3)) drop(); }
     if (o.hp <= 0) {
       o.dead = true; o.body.alive = false; this.entities.delete(o.id); this.bodiesDirty = true;
       this.flash(o.x, o.z, 0xb0a090, o.r * 4, 0.6);
+      bus.emit('roidBroken', { x: o.x, z: o.z, r: o.r, byPlayer: by.isPlayer });
       for (let i = 0; i < 1 + Math.floor(o.r / 12); i++) drop();
       if (by.isPlayer) P.depleted[o.field.id] = (P.depleted[o.field.id] || 0) + 1;
     }
@@ -654,19 +702,20 @@ export class Arena {
     this.pickups.push({ x, z, vx: this.rng.range(-25, 25), vz: this.rng.range(-25, 25), id, qty, color, life: 120 });
   }
   private updatePickups(dt: number): void {
-    const p = this.player; const tr = p.st.tractor;
+    const p = this.player; const tr = p.st.tractor; let pulled = false;
     for (const k of this.pickups) {
       k.life -= dt;
       const dx = p.x - k.x, dz = p.z - k.z, d = Math.hypot(dx, dz) || 1;
-      if (d < tr && cargoFree() > 0) { const pull = 260 + (tr - d); k.vx += dx / d * pull * dt * 3; k.vz += dz / d * pull * dt * 3; k.vx *= 0.96; k.vz *= 0.96; }
+      if (d < tr && cargoFree() > 0) { pulled = true; const pull = 260 + (tr - d); k.vx += dx / d * pull * dt * 3; k.vz += dz / d * pull * dt * 3; k.vx *= 0.96; k.vz *= 0.96; }
       else { k.vx *= 0.99; k.vz *= 0.99; }
       k.x += k.vx * dt; k.z += k.vz * dt;
       if (d < p.radius + 14) {
         const got = addCargo(k.id, k.qty);
-        if (got > 0) { k.life = 0; this.on.toast(`+${got} ${COMMODITIES.find(c => c.id === k.id)!.name}`); }
+        if (got > 0) { k.life = 0; bus.emit('pickupCollected', { commodity: k.id, qty: got, x: k.x, z: k.z }); this.on.toast(`+${got} ${COMMODITIES.find(c => c.id === k.id)!.name}`); }
         else if (P.clock - this.fullToast > 5) { this.fullToast = P.clock; this.on.toast('Cargo hold full'); }
       }
     }
+    this.tractoring = pulled;
     if (this.pickups.some(k => k.life <= 0)) this.pickups = this.pickups.filter(k => k.life > 0);
   }
 
@@ -703,7 +752,7 @@ export class Arena {
   startJump(): void {
     const hop = this.nextHop(); if (hop < 0 || this.jumping > 0) return;
     if (this.hostileNear(1200)) { this.on.toast('Cannot spool the jump drive under fire'); return; }
-    bus.emit('jumpStart', {});
+    bus.emit('jumpStart', {}); this.jumpWasEngaged = false;
     this.jumpTo = hop; this.jumping = 3.2 * (1 - this.player.st.jump * 0.6); this.autopilot = false; this.cruise = false;
     this.on.toast(`Jump drive spooling: ${galaxy()[hop].name}`);
   }
@@ -711,6 +760,7 @@ export class Arena {
     const p = this.player, g = galaxy(); const sys = this.det.sys, to = g[this.jumpTo];
     const face = Math.atan2(to.y - sys.y, to.x - sys.x);
     this.jumping -= dt;
+    if (!this.jumpWasEngaged && this.jumping <= 0.7) { this.jumpWasEngaged = true; bus.emit('jumpEngaged', {}); }
     if (this.jumping > 0.7) { p.body.input.assist = true; this.steer(p, 0, 0, face, dt); }
     else { p.rot = face; const sp = p.st.speed * 40; p.vx = Math.cos(face) * sp; p.vz = Math.sin(face) * sp; p.cruiseF = 1; p.thrust = 1; this.spin(p, 0, dt); }
     if (this.jumping <= 0) {
@@ -731,8 +781,11 @@ export class Arena {
       .sort((a, b) => (Number(this.hostile(p, b)) - Number(this.hostile(p, a))) || d2(a) - d2(b));
     if (!list.length) { // fall back to the nearest asteroid so miners can lock rocks
       const ro = this.roids.filter(o => d2(o) < 1500 ** 2).sort((a, b) => d2(a) - d2(b));
-      const i = ro.indexOf(this.target as SimRoid); this.target = ro.length ? ro[(i + 1) % ro.length] : null; return;
+      const i = ro.indexOf(this.target as SimRoid); this.target = ro.length ? ro[(i + 1) % ro.length] : null;
+      if (this.target) bus.emit('lockOn', { targetId: String(this.target.id), kind: 'asteroid', hostile: false });
+      return;
     }
-    const i = list.indexOf(this.target as SimShip); this.target = list[(i + 1) % list.length];
+    const i = list.indexOf(this.target as SimShip); const t = this.target = list[(i + 1) % list.length];
+    bus.emit('lockOn', { targetId: String(t.id), kind: 'ship', hostile: this.hostile(p, t) });
   }
 }

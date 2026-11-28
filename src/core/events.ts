@@ -13,7 +13,61 @@ export type GameEvents = {
   creditsChanged: { delta: number };
   repChanged: { faction: string; delta: number };
   missionUpdated: { id: string; state: 'offered' | 'accepted' | 'complete' | 'failed' };
+
+  // ---- ISL-31 (design 5, audio/haptics/VFX). All emitted from the sim or UI; presentation only subscribes.
+  /** Player flight telemetry, ~10 Hz while the arena is stepping (not while a panel pauses the world). */
+  flightState: FlightState;
+  /** A ship's shield just hit zero / just recovered above 25% after being down. */
+  shieldDown: { shipId: string; isPlayer: boolean; x: number; z: number };
+  shieldRestored: { shipId: string; isPlayer: boolean; x: number; z: number };
+  /** The player locked a target (cycleTarget). */
+  lockOn: { targetId: string; kind: 'ship' | 'asteroid'; hostile: boolean };
+  /** A guided missile launched. atPlayer = another ship fired it at the player (missile-lock warning). */
+  missileLaunched: { shipId: string; targetId: string; atPlayer: boolean; x: number; z: number };
+  /** Cruise drive engaged / disengaged (player). */
+  cruiseChanged: { on: boolean };
+  /** A beam weapon started / stopped firing. mining = it is currently hitting an asteroid. */
+  beamStart: { shipId: string; x: number; z: number; mining: boolean };
+  beamStop: { shipId: string };
+  /** Mining beam or shot damaged an asteroid. The sim emits at most ~8/s; subscribers may throttle further. */
+  roidHit: { x: number; z: number; r: number; byPlayer: boolean };
+  roidCracked: { x: number; z: number; r: number };
+  roidBroken: { x: number; z: number; r: number; byPlayer: boolean };
+  /** Cargo pod / ore picked up by the player. */
+  pickupCollected: { commodity: string; qty: number; x: number; z: number };
+  /** The jump drive finished charging and the ship is leaving (between jumpStart and jumpArrived). */
+  jumpEngaged: Record<string, never>;
+  /** Player rank increased. (Emitter lands with the rank/progression work; audio is ready for it.) */
+  rankUp: { rank: number };
+  /** Expedition resolved. (Emitter lands with the expedition system; audio is ready for it.) */
+  expeditionOutcome: { outcome: 'success' | 'injury' | 'discovery' | 'loss' };
+  /** Scanner ping / probe launch / gas-giant skim started. Emitted by the action that causes them. */
+  scannerPing: { x: number; z: number };
+  probeLaunched: { x: number; z: number };
+  skimStarted: Record<string, never>;
+  /** Generic UI sound request: any UI module may emit this instead of touching audio. */
+  uiSound: { sound: UiSound };
+  /** Map screen opened/closed. */
+  mapToggled: { open: boolean };
 };
+
+export type UiSound = 'tap' | 'back' | 'buy' | 'sell' | 'bigProfit' | 'error' | 'accept' | 'complete' | 'rankUp' | 'notify' | 'mapOpen' | 'mapClose';
+
+export type NearKind = 'station' | 'planet' | 'moon' | 'field' | 'derelict' | 'star' | '';
+export interface FlightState {
+  /** 0..1 */ throttle: number; /** world units/s */ speed: number; speedMax: number;
+  /** 0..1 how far the cruise drive has spooled */ cruiseF: number; afterburn: boolean;
+  hullFrac: number; shieldFrac: number; fuelFrac: number; energyFrac: number;
+  /** ship size class 1..3 */ shipSize: number;
+  x: number; z: number;
+  hostilesNear: boolean; /** hostile within weapons range and shooting/being shot */ combat: boolean;
+  nearKind: NearKind; nearSub: string; /** 0..1 (1 = touching) */ nearProx: number;
+  /** 0..1 star-heat damage intensity */ starHeat: number;
+  /** a pickup is being pulled by the tractor beam */ tractoring: boolean;
+  jumping: boolean;
+  /** faction owning the system, and faction of the nearest non-hostile ship within 2500 ('' if none) */
+  sysFaction: string; nearShipFaction: string;
+}
 
 export type Handler<T> = (payload: T) => void;
 
