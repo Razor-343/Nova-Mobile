@@ -1,0 +1,12 @@
+{
+  "name": "Driftline",
+  "short_name": "Driftline",
+  "description": "A 3D space trading, mining and combat game.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#05070d",
+  "theme_color": "#05070d",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

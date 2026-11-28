@@ -1,0 +1,56 @@
+// Entry point: boot, game loop, wiring between the simulation and the interfaces.
+import './style.css';
+import { app } from './app';
+import { World } from './world';
+import { galaxy, systemDetail } from './galaxy';
+import { P, newPlayer, load, save } from './state';
+import { initPanels, titleScreen, deathScreen, isOpen } from './panels';
+import { initHud, updateHud } from './hud';
+import { finish } from './missions';
+
+const toastEl = document.getElementById('toast')!;
+app.toast = (msg: string) => {
+  const d = document.createElement('div'); d.textContent = msg; toastEl.appendChild(d);
+  while (toastEl.children.length > 4) toastEl.firstChild!.remove();
+  setTimeout(() => d.classList.add('out'), 3200); setTimeout(() => d.remove(), 3800);
+};
+
+app.startGame = (name: string | null) => {
+  const fresh = !!name;
+  if (name) {
+    const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
+    newPlayer(name, home.id);
+    // Start beside the capital's trade hub so the first dock is seconds away.
+    const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub') || systemDetail(home.id).bodies[1];
+    P.pos = { x: hub.x + 250, z: hub.z + 110 };
+    save();
+  } else if (!load()) { titleScreen(); return; }
+  const world = new World(document.getElementById('gl') as HTMLCanvasElement);
+  app.world = world;
+  world.on.toast = app.toast;
+  world.on.dead = () => setTimeout(deathScreen, 1400);
+  world.on.jumped = () => { save(); app.toast(`Arrived in ${galaxy()[P.sys].name}`); };
+  world.on.missionDone = m => app.toast(finish(m));
+  world.load(P.sys);
+  initHud(world);
+  document.body.classList.add('playing');
+  if (fresh) {
+    const hub = world.det.bodies.find(b => b.sub === 'tradehub'); if (hub) world.nav = hub;
+    setTimeout(() => app.toast(`Welcome, ${P.name}. You own a Skiff and 6,000 credits.`), 600);
+    setTimeout(() => app.toast('Fly to the station ahead and press DOCK to find work.'), 4200);
+  }
+  let last = performance.now();
+  const loop = (now: number) => {
+    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+    if (!world.paused) { world.update(dt); world.render(dt); updateHud(); }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  // Background tabs get no animation frames; save when the app is hidden so progress survives.
+  document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
+  (window as any).__game = { world, P: () => P, galaxy, systemDetail }; // handle for debugging and automated tests
+};
+
+initPanels();
+titleScreen();
+if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').catch(() => { });
