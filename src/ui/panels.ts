@@ -11,11 +11,19 @@ import { bus } from '../core/events';
 import { t } from '../core/i18n';
 import { QUALITIES, getQuality, setQuality } from '../core/quality';
 import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, sellModule, payLandingFee, customsCheck } from '../sim/game/economy';
-import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo } from '../sim/game/missions';
+import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import type { GameEvent, Outcome } from '../content/schema';
 import { RNG, cr, fmt, hex, hashStr, clamp, esc } from '../core/util';
-import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, acceptTutorial, showTip, setTips } from './tutorial/runtime';
+import { btn, bar, facTag, accentOf, tabIcon } from './widgets';
+import { marketView, noteMarketVisit } from './market';
+import { outfitView, modInfo, fitSummary } from './outfitter';
+import { shipyardView, syncTurntable, disposeTurntable } from './shipyard';
+import { rankCard, skillsView, standingView, unlockList } from './progressView';
+import { repTier, REP_TIER_NAME } from '../sim/progression';
+import { engageRoute, cancelRoute } from './routeAuto';
+import { planRoute, reachable, bestMargin } from './routeModel';
+import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, tutorialBlock, acceptTutorial, showTip, setTips } from './tutorial/runtime';
 
 const ov = () => document.getElementById('overlay')!;
 let render: (() => string) | null = null;
@@ -31,7 +39,7 @@ function open(fn: () => string, post: (() => void) | null = null) {
 }
 export function close() {
   if (mapOpen) { mapOpen = false; bus.emit('mapToggled', { open: false }); }
-  render = null; after = null; ov().classList.remove('open'); ov().innerHTML = '';
+  render = null; after = null; disposeTurntable(); ov().classList.remove('open'); ov().innerHTML = '';
   if (app.world) { app.world.paused = false; app.world.input.fire = app.world.input.fire2 = false; }
 }
 function refresh(top = false) {
@@ -41,23 +49,38 @@ function refresh(top = false) {
   const b = ov().querySelector('.body') as HTMLElement; if (b) b.scrollTop = sc;
   if (after) after();
 }
+/** How long a press must be held to act on `data-lpv` instead of `data-v` (buy or sell the maximum). */
+export const LONG_PRESS_MS = 450;
+function runAct(el: HTMLElement, v: string) {
+  const fn = acts[el.dataset.a!]; if (!fn) return;
+  const before = render;
+  fn(v);
+  if (render && render === before) refresh(); // same screen: keep the scroll position
+}
 export function initPanels() {
-  ov().addEventListener('click', e => {
+  const o = ov(); let press: { timer: number } | null = null, swallow = false;
+  const clear = () => { if (press) clearTimeout(press.timer); press = null; setTimeout(() => { swallow = false; }, 0); };
+  o.addEventListener('pointerdown', e => {
+    const el = (e.target as HTMLElement).closest('[data-lpv]') as HTMLElement | null; if (!el || el.hasAttribute('disabled')) return;
+    press = { timer: window.setTimeout(() => { press = null; swallow = true; el.classList.add('lp'); runAct(el, el.dataset.lpv!); }, LONG_PRESS_MS) };
+  });
+  o.addEventListener('pointerup', clear); o.addEventListener('pointercancel', clear); o.addEventListener('pointerleave', clear);
+  o.addEventListener('contextmenu', e => { if ((e.target as HTMLElement).closest('[data-lpv]')) e.preventDefault(); });
+  o.addEventListener('click', e => {
+    if (swallow) { swallow = false; return; } // the long press already acted
     const el = (e.target as HTMLElement).closest('[data-a]') as HTMLElement | null;
     if (!el || el.hasAttribute('disabled')) return;
-    const fn = acts[el.dataset.a!]; if (!fn) return;
-    const before = render;
-    fn(el.dataset.v || '');
-    if (render && render === before) refresh(); // same screen: keep the scroll position
+    runAct(el, el.dataset.v || '');
+  });
+  // SVG slot nodes are role=button: Enter and Space press them like a button.
+  o.addEventListener('keydown', e => {
+    const el = (e.target as Element).closest?.('[role="button"][data-a]') as HTMLElement | null;
+    if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); runAct(el, el.dataset.v || ''); }
   });
 }
 
-const btn = (label: string, a: string, v: string | number = '', cls = '', off = '') =>
-  `<button class="b ${cls}" data-a="${a}" data-v="${v}" ${off ? 'disabled title="' + off + '"' : ''}>${label}${off ? `<small>${off}</small>` : ''}</button>`;
-const frame = (title: string, sub: string, body: string, foot: string, tabs = '') =>
-  `<div class="panel"><header><div><h1>${title}</h1><div class="sub">${sub}</div></div><div class="cred">${cr(P.credits)}<small>Hold ${cargoUsed()}/${stats().cargo} t · Fuel ${P.fuel.toFixed(1)}/${stats().fuelMax}</small></div></header>${tabs}<div class="body">${body}</div><footer>${foot}</footer></div>`;
-const bar = (v: number, color: string) => `<span class="meter"><i style="width:${clamp(v * 100, 0, 100)}%;background:${color}"></i></span>`;
-const facTag = (f: string) => FACTION[f] ? `<span class="tag" style="border-color:${hex(FACTION[f].color)};color:${hex(FACTION[f].color)}">${FACTION[f].short}</span>` : '<span class="tag">Unclaimed</span>';
+const frame = (title: string, sub: string, body: string, foot: string, tabs = '', accent = '') =>
+  `<div class="panel"${accent ? ` style="--fac:${accent}"` : ''}><header><div><h1>${title}</h1><div class="sub">${sub}</div></div><div class="cred">${cr(P.credits)}<small>Hold ${cargoUsed()}/${stats().cargo} t · Fuel ${P.fuel.toFixed(1)}/${stats().fuelMax}</small></div></header>${tabs}<div class="body">${body}</div><footer>${foot}</footer></div>`;
 
 // ------------------------------------------------------------------ title
 
@@ -184,8 +207,9 @@ function land(s: Site) {
   if (s.kind === 'ruins') showTip({ ruins: true });
   msgs.push(...arriveAt(s));
   logLine(`Landed at ${s.name}, ${galaxy()[s.sysId].name}`);
+  noteMarketVisit(s);
   save();
-  open(siteScreen);
+  open(siteScreen, siteAfter);
 }
 
 // ------------------------------------------------------------------ site screen
@@ -195,16 +219,19 @@ function siteScreen(): string {
   if (s.services.some(x => ['repair', 'fuel', 'carto', 'refine', 'drill'].includes(x))) tabsAvail.splice(1, 0, 'services');
   const names = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.tab.' + String(k)) });
   const hint = hintTab();
-  const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
-  const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: tMarket, outfit: tOutfit, shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore };
+  const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${tabIcon(t)}<span>${names[t]}</span></button>`).join('')}</nav>`;
+  const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore };
   const sys = galaxy()[s.sysId];
-  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${P.day}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + fn[tab](), btn(t('site.depart'), 'depart', '', 'big'), tabs);
+  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${P.day}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + fn[tab](), btn(t('site.depart'), 'depart', '', 'big'), tabs, accentOf(s.faction));
 }
+/** After each render of the station screen: keep the shipyard turntable alive on its tab and free it everywhere else. */
+function siteAfter() { if (tab === 'shipyard') syncTurntable(yardPreview, site); else disposeTurntable(); }
+let yardPreview: ShipDef | null = null;
 acts.tab = t => { tab = t; msgs = []; refresh(true); };
 acts.depart = () => {
   const st = stats();
   if (st.powerFree < 0) { msgs = ['Reactor output is below demand. Remove a module or add power before launch.']; return; }
-  save();
+  save(); disposeTurntable();
   if (body.kind === 'station') close(); else { msgs = []; open(orbitScreen); }
 };
 
@@ -212,7 +239,7 @@ function tOverview(): string {
   const s = site; const f = FACTION[s.faction];
   return `<p>${s.desc}</p><div class="card">
     <div class="row"><span>Authority</span>${facTag(s.faction)}</div>
-    ${f ? `<div class="row"><span>Your standing</span><b>${repLabel(rep(s.faction))} (${Math.round(rep(s.faction))})</b></div>` : ''}
+    ${f ? `<div class="row"><span>Your standing</span><b>${REP_TIER_NAME[repTier(rep(s.faction))]} (${Math.round(rep(s.faction))})</b></div><div class="chipsrow">${unlockList(s.faction, repTier(rep(s.faction))).map(x => `<span class="chip good">${esc(x)}</span>`).join('')}</div>` : ''}
     ${s.services.includes('market') ? `<div class="row"><span>Economy</span><b>${ECON[s.econ].name}</b></div><div class="row"><span>Exports</span><b>${ECON[s.econ].out.map(c => COMMODITY[c].name).join(', ')}</b></div><div class="row"><span>Pays extra for</span><b>${ECON[s.econ].in.map(c => COMMODITY[c].name).join(', ')}</b></div>` : ''}
     <div class="row"><span>Tech level</span><b>${s.tech}</b></div>
     <div class="row"><span>Facilities</span><b>${s.services.map(x => SVC[x]).join(', ')}</b></div></div>
@@ -249,75 +276,11 @@ acts.refine = v => {
   const m = refine(from, to, +ratio, +fee); if (m) msgs = [m];
 };
 
-// market
-function tMarket(): string {
-  const s = site; const st = new Set(stock(s)); const black = s.services.includes('black');
-  let h = `<table class="mkt"><tr><th>Commodity</th><th>Price</th><th>Hold</th><th></th></tr>`;
-  for (const c of COMMODITIES) {
-    const have = P.cargo[c.id] || 0; const inStock = st.has(c.id);
-    if (!inStock && !have) continue;
-    const pr = price(s, c.id, P.day); const sell = Math.round(pr * (inStock ? 0.93 : 1));
-    const canSell = !c.illegal || black;
-    const e = ECON[s.econ]; const hint = e.out.includes(c.id) ? '<i class="lo">low</i>' : e.in.includes(c.id) ? '<i class="hi">high</i>' : '';
-    h += `<tr><td>${c.name}${c.illegal ? ' <i class="warn">illegal</i>' : ''}</td><td>${fmt(pr)} ${hint}</td><td>${have || ''}</td><td class="acts">
-      ${inStock ? btn('Buy', 'buy', c.id + '|1', 'sm') + btn('Buy 10', 'buy', c.id + '|10', 'sm') + btn('Max', 'buy', c.id + '|9999', 'sm') + '<br>' : ''}
-      ${have ? (canSell ? btn('Sell', 'sell', c.id + '|1', 'sm') + btn(`Sell all · ${fmt(sell * have)}`, 'sell', c.id + '|9999', 'sm') : '<span class="dim">No buyer here</span>') : ''}</td></tr>`;
-  }
-  return h + '</table><p class="dim">"low" and "high" mark what this economy exports cheaply and what it pays extra for.</p>';
-}
+// market: see market.ts
 acts.buy = v => { const [id, q] = v.split('|'); const err = buyCommodity(site, id, +q); msgs = err ? [err] : []; if (!err) tutEvent('bought'); };
 acts.sell = v => { const [id, q] = v.split('|'); if ((P.cargo[id] || 0) <= 0 || +q <= 0) return; sellCommodity(site, id, +q); msgs = []; tutEvent('sold'); };
 
-// outfitter
-const WEAPON = Object.fromEntries(WEAPONS.map(w => [w.id, w]));
-const AMMO_BY_ID = Object.fromEntries(AMMO.map(a => [a.id, a]));
-export function modInfo(m: ModuleDef): string {
-  const parts: string[] = [];
-  const rec = m.weaponId ? WEAPON[m.weaponId] : undefined;
-  if (rec) {
-    const ammo = AMMO_BY_ID[m.ammoId ?? rec.defaultAmmo ?? ''];
-    parts.push(`${rec.hardpoint} ${rec.family} · ${fmt(rec.calibreMm)} mm`, `range ${fmt(rec.rangeM / 1000)} km`, `${fmt(rec.rpm)} rpm`);
-    if (ammo) parts.push(`loaded ${ammo.name}`);
-  }
-  if (m.w) {
-    const w = m.w; const dps = w.kind === 'beam' ? w.dmg : w.dmg * w.rate;
-    parts.push(`${dps.toFixed(0)} dmg/s`, `range ${fmt(w.range)}`, `shield ×${w.shield} hull ×${w.hull}`);
-    if (w.mining) parts.push(`mining ×${w.mining}`);
-  }
-  const L: Record<string, (v: number) => string> = {
-    shield: v => `+${fmt(v)} shield`, regen: v => `+${v.toFixed(1)} shield/s`, hull: v => `+${fmt(v)} hull`, resist: v => `-${Math.round(v * 100)}% hull damage`, pd: v => `point defence ${v}`,
-    eregen: v => `+${v.toFixed(0)} energy/s`, ecap: v => `+${fmt(v)} energy`, thrust: v => `+${Math.round(v * 100)}% thrust`, turn: v => `+${Math.round(v * 100)}% turn`, speed: v => `+${Math.round(v * 100)}% speed`,
-    jump: v => `-${Math.round(v * 100)}% jump fuel`, fuel: v => `+${v} fuel`, cruise: v => `+${Math.round(v * 100)}% cruise`, cargo: v => `+${v} t hold`, scan: v => `scanner level ${v}`, scoop: v => `scoop level ${v}`,
-    tractor: v => `tractor range ${v}`, refine: () => 'refine ore aboard', cabins: v => `${v} berths`, heat: v => `heat rating ${v}`, repair: v => `+${v.toFixed(1)} hull/s`, stealth: v => `${Math.round(v * 100)}% scan evasion`,
-    probes: v => `probes level ${v}`, salvage: v => `salvage level ${v}`, drill: v => `drill level ${v}`, grav: () => 'high-gravity landings',
-  };
-  for (const k in m.s) if (L[k]) parts.push(L[k](m.s[k]));
-  parts.push(m.power > 0 ? `+${m.power} power` : m.power < 0 ? `${m.power} power` : 'no power draw', `${m.mass} t`);
-  return parts.join(' · ');
-}
-function fitSummary(): string {
-  const def = SHIP[P.ship], st = stats(), u = slotsUsed(P.mods);
-  return `<div class="card"><b>${def.name}</b> <span class="dim">${def.cls} · size ${def.size}</span><div class="slots">${(['W', 'T', 'D', 'C', 'U'] as Slot[]).map(s => `<span>${SLOT_NAME[s]} ${u[s]}/${def.slots[s]}</span>`).join('')}<span class="${st.powerFree < 0 ? 'warn' : ''}">Power ${st.powerFree >= 0 ? '+' : ''}${st.powerFree}</span></div>
-  <div class="dim">Hull ${st.hullMax} · Shield ${Math.round(st.shieldMax)} · Speed ${Math.round(st.speed)} · Thrust ${Math.round(st.accel)} · Turn ${st.turn.toFixed(1)} · Hold ${st.cargo} t</div></div>`;
-}
-function tOutfit(): string {
-  const s = site, def = SHIP[P.ship]; const black = s.services.includes('black');
-  const chips = (['W', 'T', 'D', 'C', 'U'] as Slot[]).map(x => `<button class="${x === slotTab ? 'on' : ''}" data-a="slot" data-v="${x}">${SLOT_NAME[x]}</button>`).join('');
-  let h = fitSummary() + `<nav class="chips">${chips}</nav><h3>Installed</h3>`;
-  const inst = P.mods.map((id, i) => ({ m: MODULE[id], i })).filter(x => x.m.slot === slotTab);
-  h += inst.length ? inst.map(({ m, i }) => `<div class="card site"><div><b>${m.name}</b><div class="dim">${modInfo(m)}</div></div>${btn(`Sell · ${cr(m.cost * 0.6)}`, 'unfit', i, 'sm')}</div>`).join('') : '<p class="dim">Empty.</p>';
-  h += '<h3>For sale</h3>';
-  const list = MODULES.filter(m => m.slot === slotTab && m.tech <= s.tech + (s.kind === 'station' ? 1 : 0) && (!m.pirateOnly || black))
-    .sort((a, b) => (a.weaponId && b.weaponId ? a.fam.localeCompare(b.fam) || a.size - b.size || a.cost - b.cost : 0));
-  let lastFam = '';
-  for (const m of list) {
-    if (m.weaponId && m.fam !== lastFam) h += `<h3>${m.fam.slice(WEAPON_MODULE_PREFIX.length)}</h3>`;
-    lastFam = m.fam;
-    const blk = P.credits < m.cost ? 'Cannot afford' : installBlock(def, P.mods, m);
-    h += `<div class="card site"><div><b>${m.name}</b> <span class="dim">size ${m.size}</span><div class="dim">${m.desc}</div><div class="dim">${modInfo(m)}</div></div>${btn(cr(m.cost), 'fit', m.id, 'sm pri', blk)}</div>`;
-  }
-  return h + (list.length ? '' : '<p class="dim">Nothing in this category at this tech level.</p>');
-}
+// outfitter: see outfitter.ts
 acts.slot = v => { slotTab = v as Slot; };
 acts.fit = id => { if (!installModule(id)) return; app.world.refit(); msgs = []; };
 acts.unfit = i => {
@@ -325,23 +288,9 @@ acts.unfit = i => {
   app.world.refit(); msgs = [];
 };
 
-// shipyard
-function shipCard(d: ShipDef, foot: string): string {
-  return `<div class="card"><div class="site"><div><b>${d.name}</b> <span class="dim">${d.cls} · size ${d.size}</span> ${d.faction ? facTag(d.faction) : ''}<div class="dim">${d.desc}</div></div>${foot}</div>
-    <div class="slots"><span>Hull ${d.hull}</span><span>Hold ${d.cargo} t</span><span>Fuel ${d.fuel}</span><span>Speed ${d.speed}</span><span>Thrust ${d.accel}</span><span>Turn ${d.turn}</span></div>
-    <div class="slots">${(['W', 'T', 'D', 'C', 'U'] as Slot[]).map(s => `<span>${SLOT_NAME[s]} ×${d.slots[s]}</span>`).join('')}</div></div>`;
-}
-function tShipyard(): string {
-  const s = site; const trade = shipValue(); const pirateYard = s.services.includes('black');
-  const list = SHIPS.filter(d => d.id !== P.ship && d.tech <= s.tech && (!d.faction || (d.faction === s.faction) || (pirateYard && FACTION[d.faction].pirate)));
-  let h = `<p class="dim">Trade-in value of your ${SHIP[P.ship].name} with fittings: ${cr(trade)}. New ships come with a standard fit, included in the price. Hull damage and fuel level carry over.</p>`;
-  for (const d of list.sort((a, b) => a.cost - b.cost)) {
-    const net = shipQuote(d, s.tech).net;
-    const blk = d.faction && !FACTION[d.faction].pirate && rep(d.faction) < 20 ? `Needs Friendly standing` : P.credits < net ? 'Cannot afford' : '';
-    h += shipCard(d, btn(net >= 0 ? cr(net) : `+${cr(-net)}`, 'buyship', d.id, 'sm pri', blk));
-  }
-  return h;
-}
+// shipyard: see shipyard.ts
+function tShipyard(): string { const y = shipyardView(site, yardPreview?.id ?? null); yardPreview = y.preview; return y.html; }
+acts.yprev = id => { yardPreview = SHIP[id] ?? yardPreview; };
 acts.buyship = id => {
   const d = SHIP[id];
   if (!confirm(`Trade in your ${SHIP[P.ship].name} for the ${d.name}?`)) return;
@@ -352,16 +301,16 @@ acts.buyship = id => {
 // missions
 function missionCard(m: ReturnType<typeof offers>[0], foot: string): string {
   const j = jumpsTo(m.destSys);
-  return `<div class="card site"><div><b>${m.title}</b> ${facTag(m.faction)}<div class="dim">${m.desc}</div><div class="dim">${m.destName} · ${j} jump${j === 1 ? '' : 's'} · due day ${m.deadline}</div></div><div class="col r"><b class="pay">${cr(m.reward)}</b>${foot}</div></div>`;
+  return `<div class="card site"><div><b>${m.title}</b> ${facTag(m.faction)}<div class="dim">${m.desc}</div><div class="dim">${m.destName} · ${j} jump${j === 1 ? '' : 's'} · due day ${m.deadline}</div></div><div class="col r"><b class="pay">${cr(missionPay(m))}</b>${foot}</div></div>`;
 }
 const boardOffers = (s: Site) => [...tutorialOffers(s), ...offers(s)];
 function branchCards(s: Site): string {
   const m = P.tut.mentor; if (!m || P.tut.step !== 'branch') return '';
-  return `<h3>${t('tut.branch.title', { name: m.name })}</h3>` + P.tut.intro.map(x => missionCard(x, btn(t('tut.accept'), 'accept', x.id, 'sm pri', acceptBlock(x)))).join('');
+  return `<h3>${t('tut.branch.title', { name: m.name })}</h3>` + P.tut.intro.map(x => missionCard(x, btn(t('tut.accept'), 'accept', x.id, 'sm pri', tutorialBlock(x)))).join('');
 }
 function tMissions(): string {
   const list = boardOffers(site); const intro = new Set(P.tut.intro.map(x => x.id));
-  return (list.length ? list.map(m => (intro.has(m.id) && m === list.find(x => intro.has(x.id)) ? `<h3>${t('tut.introBoard')}</h3>` : '') + missionCard(m, btn('Accept', 'accept', m.id, 'sm pri', acceptBlock(m)))).join('') : '<p class="dim">The board is empty. New postings appear every few days.</p>')
+  return (list.length ? list.map(m => (intro.has(m.id) && m === list.find(x => intro.has(x.id)) ? `<h3>${t('tut.introBoard')}</h3>` : '') + missionCard(m, btn('Accept', 'accept', m.id, 'sm pri', m.id.startsWith('tut|') ? tutorialBlock(m) : acceptBlock(m)))).join('') : '<p class="dim">The board is empty. New postings appear every few days.</p>')
     + (P.missions.length ? '<h3>Your contracts</h3>' + P.missions.map(m => missionCard(m, '')).join('') : '');
 }
 acts.accept = id => {
@@ -449,14 +398,16 @@ acts.evdone = () => { msgs = []; open(evBack); };
 let mtab = 'ship';
 export function menuScreen(t = 'ship') { mtab = t; open(menuRender); }
 function menuRender(): string {
-  const names = Object.fromEntries(['ship', 'cargo', 'missions', 'factions', 'log', 'game'].map(k => [k, t('menu.tab.' + k)]));
+  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'missions', 'factions', 'log', 'game'].map(k => [k, t('menu.tab.' + k)]));
   const tabs = `<nav class="tabs">${Object.keys(names).map(t => `<button class="${t === mtab ? 'on' : ''}" data-a="mtab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
   let h = '';
   const st = stats();
   if (mtab === 'ship') {
-    h = fitSummary() + `<div class="card"><div class="row"><span>Hull</span>${bar(P.hull / st.hullMax, '#e08040')}</div><div class="row"><span>Fuel</span>${bar(P.fuel / st.fuelMax, '#60b0ff')}</div>
+    h = rankCard() + fitSummary(slotTab, null) + `<div class="card"><div class="row"><span>Hull</span>${bar(P.hull / st.hullMax, '#e08040')}</div><div class="row"><span>Fuel</span>${bar(P.fuel / st.fuelMax, '#60b0ff')}</div>
       <div class="row"><span>Combat rating</span><b>${RANKS[Math.min(RANKS.length - 1, Math.floor(Math.log2(P.kills + 1)))]} (${P.kills} kills)</b></div><div class="row"><span>Unsold survey data</span><b>${cr(P.data)}</b></div></div>${strandedFuel() ? `<div class="card site"><div><b>Out of fuel</b><div class="dim">Too little fuel for a jump. A tanker will bring enough for a few jumps for a fee, taking two days.</div></div>${btn('Distress call', 'rescue', '', 'sm pri')}</div>` : ''}<h3>Fitted modules</h3>`
       + P.mods.map(id => `<div class="card"><b>${MODULE[id].name}</b> <span class="dim">${SLOT_NAME[MODULE[id].slot]}</span><div class="dim">${modInfo(MODULE[id])}</div></div>`).join('');
+  } else if (mtab === 'skills') {
+    h = rankCard() + skillsView();
   } else if (mtab === 'cargo') {
     const ids = Object.keys(P.cargo);
     h = (ids.length ? ids.map(id => `<div class="card site"><div><b>${COMMODITY[id].name}</b><div class="dim">${P.cargo[id]} t · base value ${cr(COMMODITY[id].base * P.cargo[id])}</div></div>${btn('Jettison', 'jett', id, 'sm')}</div>`).join('') : '<p class="dim">The hold is empty.</p>')
@@ -465,7 +416,7 @@ function menuRender(): string {
   } else if (mtab === 'missions') {
     h = P.missions.length ? P.missions.map(m => missionCard(m, btn('Plot route', 'plot', m.destSys, 'sm pri', m.destSys === P.sys ? 'In this system' : '') + btn('Abandon', 'abandon', m.id, 'sm'))).join('') : '<p class="dim">No active contracts. Mission boards are at cities and stations.</p>';
   } else if (mtab === 'factions') {
-    h = FACTIONS.map(f => `<div class="card"><div class="row"><span>${facTag(f.id)} <b>${f.name}</b></span><b>${repLabel(rep(f.id))} (${Math.round(rep(f.id))})</b></div><div class="dim">${f.desc}</div></div>`).join('');
+    h = standingView();
   } else if (mtab === 'log') {
     h = P.log.length ? P.log.map(l => `<p class="dim">${l}</p>`).join('') : '<p class="dim">Nothing logged yet.</p>';
   } else {
@@ -485,7 +436,6 @@ acts.rescue = () => { msgs = [callRescue().msg]; };
 acts.mtab = t => { mtab = t; msgs = []; refresh(true); };
 acts.jett = id => { delete P.cargo[id]; bus.emit('cargoChanged', {}); };
 acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) abandon(m); };
-acts.plot = v => { P.routeTo = +v; msgs = [`Route plotted to ${galaxy()[+v].name}.`]; };
 let saveText = '';
 acts.savenow = () => { save(); msgs = [t('menu.saved')]; };
 acts.savemanual = () => { saveManual().then(ok => { msgs = [ok ? t('menu.savedManual') : t('menu.saveManualFailed')]; refresh(true); }); };
@@ -523,54 +473,86 @@ acts.course = i => { const w = app.world; w.nav = w.det.bodies[+i]; w.autopilot 
 // ------------------------------------------------------------------ galaxy map
 
 let gsel = -1; const gv = { x: 0, y: 0, k: 0.55, init: false };
+/** Map overlays (design 6.3): fuel range, best trade run from here, faction territory. */
+const gopt = { range: true, trade: false, terr: false };
 export function galaxyScreen() { gsel = P.routeTo ?? P.sys; if (!gv.init) { gv.x = galaxy()[P.sys].x; gv.y = galaxy()[P.sys].y; gv.init = true; } openMap(galaxyRender, galaxyDraw); }
+const fx = (n: number) => n.toFixed(1);
 function galaxyRender(): string {
   const g = galaxy(); const s = g[gsel]; const seen = P.visited.includes(s.id);
   const known = seen || s.links.some(l => P.visited.includes(l));
-  const r = s.id === P.sys ? [] : route(P.sys, s.id);
-  const fuel = r.length * app.world.jumpCost();
-  const info = `<div class="ginfo"><div><b>${s.name}</b> ${facTag(s.faction)} ${s.capital ? '<span class="tag">Capital</span>' : ''}
-    <div class="dim">${known ? `${s.star.cls} · tech ${s.tech} · threat ${s.danger > 0.6 ? 'high' : s.danger > 0.3 ? 'moderate' : 'low'}${seen ? ' · visited' : ''}` : 'Unexplored'}</div>
-    <div class="dim">${s.id === P.sys ? 'You are here' : `${r.length} jump${r.length === 1 ? '' : 's'} · ${fuel.toFixed(1)} fuel (you have ${P.fuel.toFixed(1)})`}</div></div>
-    <div class="col r">${btn(P.routeTo === s.id ? 'Route set' : 'Plot route', 'plot', s.id, 'sm pri', s.id === P.sys || P.routeTo === s.id ? ' ' : '')}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>`;
-  return `<div class="panel"><header><div><h1>Galaxy map</h1><div class="sub">Drag to pan. Tap a system to select it.</div></div><div class="cred">Day ${P.day}</div></header><div class="mapwrap"><canvas id="gmap"></canvas></div>${info}<footer>${btn('Close', 'close', '', 'big')}</footer></div>`;
+  const cost = app.world.jumpCost(), plan = planRoute(P.sys, s.id, cost, P.fuel), here = s.id === P.sys;
+  const chain = plan.legs.length ? `<div class="gchain"><b>${t('map.chain')}</b>${plan.legs.map(l => `<div class="leg${l.left < -1e-9 ? ' out' : ''}">${t('map.leg', { from: esc(g[l.from].name), to: esc(g[l.to].name), fuel: fx(l.fuel), left: fx(Math.max(0, l.left)) })}</div>`).join('')}</div>` : '';
+  const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.jumps} jump${plan.jumps === 1 ? '' : 's'} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
+  const short = plan.short > 0 ? `<div class="warn">${t('map.short', { n: fx(plan.short) })}</div>` : '';
+  const bm = gopt.trade ? bestMargin(P.sys, P.day, 3, new Set(reachable(P.sys, cost, P.fuel).keys())) : null;
+  const trade = gopt.trade ? `<div class="dim">${bm ? t('map.bestTrade', { good: esc(COMMODITY[bm.commodity].name), dest: esc(g[bm.toSys].name), gain: Math.round(bm.gain) }) : t('map.noTrade')}</div>` : '';
+  const tog = (k: keyof typeof gopt, label: string) => `<button class="tg${gopt[k] ? ' on' : ''}" data-a="gopt" data-v="${k}" aria-pressed="${gopt[k]}">${label}</button>`;
+  const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(s.name)}</b> ${facTag(s.faction)} ${s.capital ? '<span class="tag">Capital</span>' : ''}</div>
+    <div class="dim">${known ? `${s.star.cls} · tech ${s.tech} · threat ${s.danger > 0.6 ? 'high' : s.danger > 0.3 ? 'moderate' : 'low'}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
+    <div class="dim">${fuelLine}</div>${short}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
+    <div class="col r">${btn(P.routeTo === s.id ? t('map.routeSet') : t('map.plot'), 'plot', s.id, 'sm pri', here || P.routeTo === s.id ? ' ' : '')}${btn(t('map.autopilot'), 'autoroute', s.id, 'sm pri', plan.jumps ? (P.fuel < cost ? t('route.noFuel') : '') : ' ')}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>
+    <div class="gopts">${tog('range', t('map.range'))}${tog('trade', t('map.trade'))}${tog('terr', t('map.territory'))}</div>`;
+  return `<div class="panel"><header><div><h1>${t('map.title')}</h1><div class="sub">${t('map.hint')}</div></div><div class="cred">Day ${P.day}<small>Fuel ${fx(P.fuel)}/${fx(stats().fuelMax)}</small></div></header><div class="mapwrap"><canvas id="gmap"></canvas></div>${info}<footer>${btn('Close', 'close', '', 'big')}</footer></div>`;
 }
 acts.gz = v => { gv.k = clamp(gv.k * +v, 0.25, 3); };
+acts.gopt = k => { if (k in gopt) gopt[k as keyof typeof gopt] = !gopt[k as keyof typeof gopt]; };
+acts.plot = v => { cancelRoute(); P.routeTo = +v; msgs = [`Route plotted to ${galaxy()[+v].name}.`]; };
+acts.autoroute = v => {
+  cancelRoute(); P.routeTo = +v;
+  const why = engageRoute(); if (why) { app.toast(why); return; }
+  save(); close(); app.toast(t('route.engaged'));
+};
 function galaxyDraw() {
   const c = document.getElementById('gmap') as HTMLCanvasElement; if (!c) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1); const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
   const x = c.getContext('2d')!; x.scale(dpr, dpr);
   const g = galaxy(); const tx = (s: { x: number }) => (s.x - gv.x) * gv.k + W / 2, ty = (s: { y: number }) => (s.y - gv.y) * gv.k + H / 2;
+  const cost = app.world.jumpCost(), reach = reachable(P.sys, cost, P.fuel);
+  const bm = gopt.trade ? bestMargin(P.sys, P.day, 3, new Set(reach.keys())) : null;
   const draw = () => {
     x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H);
-    const rt = P.routeTo !== null && P.routeTo !== P.sys ? [P.sys, ...route(P.sys, P.routeTo)] : [];
+    if (gopt.terr) for (const s of g) if (FACTION[s.faction]) { const px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.globalAlpha = 0.13; x.fillStyle = hex(FACTION[s.faction].color); x.beginPath(); x.arc(px, py, 30 * gv.k + 12, 0, 7); x.fill(); }
+    x.globalAlpha = 1;
+    if (gopt.range) for (const id of reach.keys()) { const s = g[id], px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.fillStyle = 'rgba(64,224,255,0.13)'; x.beginPath(); x.arc(px, py, 26 * gv.k + 10, 0, 7); x.fill(); }
+    const plan = P.routeTo !== null && P.routeTo !== P.sys ? planRoute(P.sys, P.routeTo, cost, P.fuel) : null;
     x.lineWidth = 1;
     for (const s of g) for (const l of s.links) if (l > s.id) { x.strokeStyle = 'rgba(120,150,200,0.22)'; x.beginPath(); x.moveTo(tx(s), ty(s)); x.lineTo(tx(g[l]), ty(g[l])); x.stroke(); }
-    x.strokeStyle = '#40e0ff'; x.lineWidth = 2.5; x.beginPath(); rt.forEach((id, i) => i ? x.lineTo(tx(g[id]), ty(g[id])) : x.moveTo(tx(g[id]), ty(g[id]))); x.stroke();
+    if (plan) { x.lineWidth = 2.5; for (const l of plan.legs) { x.strokeStyle = l.left >= -1e-9 ? '#40e0ff' : '#ff7a5a'; x.beginPath(); x.moveTo(tx(g[l.from]), ty(g[l.from])); x.lineTo(tx(g[l.to]), ty(g[l.to])); x.stroke(); } }
+    if (bm) { x.strokeStyle = '#6fe08a'; x.lineWidth = 2; x.setLineDash([6, 5]); x.beginPath(); x.moveTo(tx(g[P.sys]), ty(g[P.sys])); x.lineTo(tx(g[bm.toSys]), ty(g[bm.toSys])); x.stroke(); x.setLineDash([]); }
     const dests = new Set(P.missions.map(m => m.destSys));
     x.font = '11px system-ui'; x.textAlign = 'center';
     for (const s of g) {
       const px = tx(s), py = ty(s); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
       const col = FACTION[s.faction] ? hex(FACTION[s.faction].color) : '#566070';
-      x.fillStyle = col; x.globalAlpha = P.visited.includes(s.id) ? 1 : 0.55; x.beginPath(); x.arc(px, py, s.capital ? 6 : 4, 0, 7); x.fill(); x.globalAlpha = 1;
+      x.fillStyle = col; x.globalAlpha = (P.visited.includes(s.id) ? 1 : 0.55) * (gopt.range && !reach.has(s.id) ? 0.6 : 1); x.beginPath(); x.arc(px, py, s.capital ? 6 : 4, 0, 7); x.fill(); x.globalAlpha = 1;
       if (dests.has(s.id)) { x.strokeStyle = '#ffd24a'; x.lineWidth = 2; x.strokeRect(px - 8, py - 8, 16, 16); }
       if (s.id === P.sys) { x.strokeStyle = '#fff'; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 10, 0, 7); x.stroke(); }
       if (s.id === gsel) { x.strokeStyle = '#40e0ff'; x.lineWidth = 1.5; x.beginPath(); x.arc(px, py, 14, 0, 7); x.stroke(); }
-      if (gv.k > 0.45 || s.capital || s.id === gsel || s.id === P.sys) { x.fillStyle = s.id === gsel ? '#fff' : 'rgba(200,215,240,0.75)'; x.fillText(s.name, px, py - 12); }
+      if (gv.k > 0.45 || s.capital || s.id === gsel || s.id === P.sys || bm?.toSys === s.id) { x.fillStyle = s.id === gsel ? '#fff' : 'rgba(200,215,240,0.75)'; x.fillText(s.name, px, py - 12); }
     }
   };
   draw();
-  let down: { x: number; y: number; ox: number; oy: number; moved: boolean } | null = null;
-  c.onpointerdown = e => { down = { x: e.clientX, y: e.clientY, ox: gv.x, oy: gv.y, moved: false }; c.setPointerCapture(e.pointerId); };
-  c.onpointermove = e => { if (!down) return; const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.abs(dx) + Math.abs(dy) > 8) down.moved = true; gv.x = down.ox - dx / gv.k; gv.y = down.oy - dy / gv.k; draw(); };
-  c.onpointerup = e => {
-    if (down && !down.moved) {
+  const ptrs = new Map<number, { x: number; y: number }>();
+  let down: { x: number; y: number; ox: number; oy: number; moved: boolean } | null = null, pinch = 0, pinchK = 1;
+  const span = () => { const [a, b] = [...ptrs.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  c.onpointerdown = e => {
+    ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY }); c.setPointerCapture(e.pointerId);
+    if (ptrs.size === 2) { pinch = span(); pinchK = gv.k; down = null; } else down = { x: e.clientX, y: e.clientY, ox: gv.x, oy: gv.y, moved: false };
+  };
+  c.onpointermove = e => {
+    if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (ptrs.size === 2 && pinch > 0) { gv.k = clamp(pinchK * span() / pinch, 0.25, 3); draw(); return; }
+    if (!down) return; const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.abs(dx) + Math.abs(dy) > 8) down.moved = true; gv.x = down.ox - dx / gv.k; gv.y = down.oy - dy / gv.k; draw();
+  };
+  const end = (e: PointerEvent) => {
+    const was = ptrs.size; ptrs.delete(e.pointerId); if (was === 2) { pinch = 0; down = null; return; }
+    if (down && !down.moved && e.type === 'pointerup') {
       const r = c.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; let best = -1, bd = 30 * 30;
       for (const s of g) { const d = (tx(s) - mx) ** 2 + (ty(s) - my) ** 2; if (d < bd) { bd = d; best = s.id; } }
       if (best >= 0) { gsel = best; down = null; refresh(); return; }
     }
     down = null;
   };
+  c.onpointerup = end; c.onpointercancel = end;
   c.onwheel = e => { e.preventDefault(); gv.k = clamp(gv.k * (e.deltaY < 0 ? 1.15 : 0.87), 0.25, 3); draw(); };
 }
-void (0 as unknown as Sys);

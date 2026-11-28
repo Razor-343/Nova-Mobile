@@ -6,9 +6,9 @@ import { bus } from '../../core/events';
 import { t } from '../../core/i18n';
 import { angDiff, esc } from '../../core/util';
 import { FACTION, SHIP, autoFit } from '../../content/tables';
-import { P, Mission, computeStats, cargoUsed, newTut, cargoFree } from '../../sim/game/state';
+import { P, Mission, computeStats, cargoUsed, newTut, cargoFree, stats, paxUsed } from '../../sim/game/state';
 import { findSite, galaxy, Site } from '../../sim/game/galaxy';
-import { accept, acceptBlock } from '../../sim/game/missions';
+import { accept } from '../../sim/game/missions';
 import { applyEvent, inColdOpen, isDone, normalise, stepKey, tipFor, tipKey, markSeen, TutEvent, TipId } from './machine';
 import { firstContract, introContracts, isTutMission, planMentor } from './mentor';
 import { portraitSvg } from './portrait';
@@ -178,9 +178,18 @@ export function tutorialOffers(site: Site): Mission[] {
   return out;
 }
 
+/** Why a tutorial contract cannot be taken yet, or ''. The introductory jobs are never held back by pilot rank. */
+export function tutorialBlock(m: Mission): string {
+  if (P.missions.length >= 8) return 'Mission log full';
+  if (m.cargo && m.type !== 'mining' && m.cargo.qty > cargoFree()) return 'Not enough cargo space';
+  if (m.pax && m.pax > stats().cabins - paxUsed()) return 'Not enough cabins';
+  if (m.type === 'survey' && !stats().scan) return 'Needs a survey scanner';
+  return '';
+}
+
 /** Accepting an intro contract: marks the pick (finishing the branch step) and lends the Pickaxe for the mining job. Returns an error text or ''. */
 export function acceptTutorial(m: Mission): string {
-  const blk = acceptBlock(m); if (blk) return blk;
+  const blk = tutorialBlock(m); if (blk) return blk;
   if (m.id.startsWith('tut|mine')) { const why = lendPickaxe(m); if (why) return why; }
   accept(m);
   const tt = tut();

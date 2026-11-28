@@ -12,6 +12,7 @@ import { initHud, updateHud } from './ui/hud';
 import { finish } from './sim/game/missions';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
+import { tickRoute } from './ui/routeAuto';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -49,7 +50,7 @@ app.startGame = async (name: string | null, skipTutorial = false) => {
   let last = performance.now();
   const loop = (now: number) => {
     const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
-    if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); }
+    if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

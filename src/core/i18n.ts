@@ -128,6 +128,33 @@ addLocale('en', {
   'tip.customs': 'Customs scans your hold when you land, and contraband is seized and fined.',
   'tip.asteroids': 'Lock a rock, mine it with a mining laser and sweep up the ore with a tractor beam.',
   'tip.ruins': 'Ruins reward patient crews: each expedition goes a level deeper.',
+  // market (design 6.3)
+  'mkt.buy': 'Buy', 'mkt.sell': 'Sell', 'mkt.sellAll': 'Sell all', 'mkt.noBuyer': 'No buyer here', 'mkt.low': 'low', 'mkt.high': 'high', 'mkt.illegal': 'illegal', 'mkt.hold': 'hold {n} t',
+  'mkt.hint': 'Tap Buy or Sell for one tonne; press and hold for the most you can.',
+  'mkt.lastStop': 'Arrows compare with {site}, your last stop.',
+  'mkt.vsLast': 'vs {site}', 'mkt.vsAvg': 'vs galaxy average', 'mkt.avgLocked': 'The Trade III perk shows the galaxy average price.',
+  'mkt.paid': 'You bought at {price} cr', 'mkt.sellsFor': 'sells here for {price} cr', 'mkt.perTonne': 'per t', 'mkt.profit': 'Profit or loss per tonne against what you paid',
+  'mkt.empty': 'Nothing is traded here.', 'mkt.econNote': '"low" marks what this economy exports cheaply and "high" what it pays extra for.',
+  // outfitter (design 6.3)
+  'out.power': 'Power {used} of {total} used, {free} spare', 'out.hint': 'Tap a slot on the diagram to list what fits it. Green and red chips show what a change does to your ship.',
+  'out.installed': 'Installed', 'out.forSale': 'For sale', 'out.sell': 'Sell', 'out.empty': 'Empty.', 'out.none': 'Nothing in this category at this tech level.',
+  // shipyard (design 6.3)
+  'yard.intro': 'Your {ship} and its fittings trade in for {value}. New ships come with a standard fit; hull damage and fuel level carry over.',
+  'yard.preview': 'Preview', 'yard.previewing': 'Shown', 'yard.price': 'Ship and standard fit', 'yard.tradeIn': 'Trade-in: your {ship} and fittings',
+  'yard.youPay': 'You pay', 'yard.youReceive': 'You receive', 'yard.yours': 'Yours', 'yard.note': 'Stats are for the standard fit, with your cargo not counted.',
+  'yard.turntableLabel': 'A {name} turning on a turntable', 'yard.no3d': '3D preview is not available on this device.', 'yard.none': 'No ships for sale here.',
+  // rank, perks, reputation (design 9)
+  'rank.title': 'Pilot rank {n} of {max}', 'rank.xp': '{xp} / {next} XP', 'rank.max': 'Maximum rank', 'rank.titles': 'Titles',
+  'rep.discount': 'Prices {pct}% lower', 'rep.markup': 'Prices {pct}% higher', 'rep.listPrice': 'List prices', 'rep.modules': 'Faction modules', 'rep.hulls': 'Faction hulls up to class {n}',
+  'rep.missions': 'Faction contracts', 'rep.elite': 'Elite contracts', 'rep.title': 'Title: {title}', 'rep.next': 'At {tier} ({at})',
+  'menu.tab.skills': 'Skills',
+  // galaxy map and route autopilot (design 6.3)
+  'route.none': 'No route plotted.', 'route.noFuel': 'Not enough fuel for the next jump.', 'route.done': 'Route complete.', 'route.off': 'Autopilot off.',
+  'route.hostile': 'Hostile contact: the jump drive cannot spool.', 'route.jumpPoint': 'Jump point: {system}', 'route.engaged': 'Autopilot engaged.',
+  'map.title': 'Galaxy map', 'map.hint': 'Drag to pan, pinch or scroll to zoom, tap a system to plan a route.', 'map.here': 'You are here', 'map.unexplored': 'Unexplored',
+  'map.plot': 'Plot route', 'map.routeSet': 'Route set', 'map.autopilot': 'Autopilot', 'map.fuel': 'Fuel {need} needed, you have {have}', 'map.short': 'Short by {n} fuel: refuel before you go.',
+  'map.chain': 'Jump chain', 'map.leg': '{from} to {to}: fuel {fuel}, {left} left', 'map.range': 'Range', 'map.trade': 'Trade', 'map.territory': 'Territory',
+  'map.bestTrade': 'Best trade from here: {good} to {dest}, about {gain} cr per tonne', 'map.noTrade': 'No profitable run in range.', 'map.rangeNote': 'Lit systems are in fuel range.',
   // quality
   'quality.label': 'Graphics quality', 'quality.low': 'Low', 'quality.medium': 'Medium', 'quality.high': 'High',
 });
