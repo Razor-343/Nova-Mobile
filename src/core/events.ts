@@ -3,6 +3,7 @@
 import type { WeaponDef } from '../content/schema';
 
 export type GameEvents = {
+  /** player trigger pulled without enough energy; rate-limited at the source */ weaponDenied: { shipId: string };
   weaponFired: { shipId: string; weapon: WeaponDef; x: number; z: number };
   hit: { targetId: string; dmg: number; shield: boolean; x: number; z: number };
   shipDestroyed: { shipId: string; size: number; faction: string; byPlayer: boolean; /** warship of the largest class */ capital?: boolean; x?: number; z?: number };

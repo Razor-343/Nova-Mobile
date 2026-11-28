@@ -90,6 +90,7 @@ export function attachDirector(bus: Pick<EventBus<GameEvents>, 'on'>, deps: Dire
       engine.play(explosionId(e.size, e.capital, far), { x, z });
       if (!far) engine.play(explosionId(e.size, e.capital, false).replace(/$/, '_debris'), { x, z, delay: 0.35 });
     }),
+    bus.on('weaponDenied', () => engine.play('wpn_empty_click')),
     bus.on('beamStart', e => {
       const id = player(e.shipId) ? {} : { x: e.x, z: e.z };
       engine.play('wpn_beam_start', id);

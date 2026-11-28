@@ -38,3 +38,27 @@ describe('arena emits audio events', () => {
     expect(run(true)).toBe(run(false));
   });
 });
+
+describe('review fixes: real producers', () => {
+  it('weaponDenied fires from a dry trigger and is rate-limited', () => {
+    const a = fresh(); watch('weaponDenied'); a.player.energy = 0; a.input.fire = true;
+    for (let i = 0; i < 60; i++) { a.player.energy = 0; a.step(SIM_DT); }
+    const n = log.length; expect(n).toBeGreaterThan(0);
+    // 1 s of holding the trigger per mount: ~0.35 s spacing, never one per tick
+    expect(n).toBeLessThanOrEqual(Math.max(1, a.player.weapons.length) * 4);
+  });
+  it('a ship destroyed mid-beam emits beamStop before shipDestroyed', () => {
+    const a = fresh(); const t = a.makeShip(SHIP['skiff'], [], 'redwake', 'Dummy', null);
+    const wp = t.weapons[0] ?? { m: null as any, w: null as any, cd: 0, beamOn: false, beamLen: 0, beamDir: 0 };
+    if (!t.weapons.length) t.weapons.push(wp);
+    wp.beamEmit = true; watch('beamStop', 'shipDestroyed');
+    (a as any).kill(t, null);
+    expect(log.map(l => l[0])).toEqual(['beamStop', 'shipDestroyed']); expect(log[0][1].shipId).toBe(String(t.id));
+  });
+  it('rankUp fires when a player kill crosses a rank threshold', () => {
+    const a = fresh(); P.kills = 2; watch('rankUp');
+    const t = a.makeShip(SHIP['skiff'], [], 'redwake', 'Dummy', null);
+    (a as any).kill(t, a.player);
+    expect(log.length).toBe(1); expect(log[0][1].rank).toBe(2);
+  });
+});

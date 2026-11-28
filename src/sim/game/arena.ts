@@ -2,7 +2,7 @@
 // at a fixed 60 Hz from a seeded RNG. Flight is Newtonian (mass, thrust, recoil, reaction mass, flight assist) through
 // SimWorld; shots live in its pooled projectile system and collide by swept test through the spatial hash.
 // The renderer only mirrors this state (src/render/scene.ts); it never writes back.
-import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, COMMODITIES } from '../../content/tables';
+import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, COMMODITIES, RANKS } from '../../content/tables';
 import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
 import { bus, type FlightState, type NearKind } from '../../core/events';
 import { FixedStep } from '../../core/fixedstep';
@@ -545,10 +545,10 @@ export class Arena {
         else if (Math.abs(angDiff(s.rot, a)) < (s.isPlayer ? 0.22 : 0.3)) dir = a;
       } else if (turret) continue;
       if (w.kind === 'beam') {
-        const cost = w.energy * dt; if (s.energy < cost) continue; s.energy -= cost;
+        const cost = w.energy * dt; if (s.energy < cost) { this.denied(s, wp); continue; } s.energy -= cost;
         this.fireBeam(s, wp, dir, dt);
       } else if (wp.cd <= 0) {
-        if (s.energy < w.energy) continue;
+        if (s.energy < w.energy) { this.denied(s, wp); continue; }
         const missile = w.kind === 'missile';
         if (missile && this.missiles.size >= this.budgets.maxMissiles) continue;
         s.energy -= w.energy; wp.cd = (s.isPlayer ? 1 : 1.9) / w.rate;
@@ -568,6 +568,12 @@ export class Arena {
       if (wp.beamOn) bus.emit('beamStart', { shipId: String(s.id), x: s.x, z: s.z, mining: this.beamMining });
       else if (!s.weapons.some(o => o !== wp && o.w.kind === 'beam' && o.beamEmit)) bus.emit('beamStop', { shipId: String(s.id) });
     }
+  }
+
+  /** Player pulled the trigger without the energy to fire; the mount's cooldown rate-limits the click. */
+  private denied(s: SimShip, wp: WeaponMount): void {
+    if (!s.isPlayer || wp.cd > 0) return;
+    wp.cd = 0.35; bus.emit('weaponDenied', { shipId: String(s.id) });
   }
 
   private fireBeam(s: SimShip, wp: WeaponMount, dir: number, dt: number): void {
@@ -646,13 +652,15 @@ export class Arena {
 
   private kill(s: SimShip, by: SimShip | null): void {
     s.dead = true;
+    if (s.weapons.some(o => o.beamEmit)) { for (const o of s.weapons) o.beamEmit = false; bus.emit('beamStop', { shipId: String(s.id) }); }
     bus.emit('shipDestroyed', { shipId: String(s.id), size: s.def.size, faction: s.faction, byPlayer: !!by?.isPlayer, capital: s.def.size >= 3 && s.def.role === 'war', x: s.x, z: s.z });
     const L = s.radius * 2;
     this.flash(s.x, s.z, 0xffc070, L * 5, 0.9); this.flash(s.x, s.z, 0xffffff, L * 2.5, 0.4);
     for (let i = 0; i < 4; i++) this.flash(s.x + this.rng.range(-L, L), s.z + this.rng.range(-L, L), 0xff8040, L * this.rng.range(1, 2.5), this.rng.range(0.4, 1));
     if (s.isPlayer) { P.hull = 0; this.on.dead(); return; }
     if (by?.isPlayer) {
-      P.kills++;
+      const rankBefore = Math.floor(Math.log2(P.kills + 1)); P.kills++;
+      if (Math.floor(Math.log2(P.kills + 1)) > rankBefore && rankBefore < RANKS.length - 1) bus.emit('rankUp', { rank: Math.floor(Math.log2(P.kills + 1)) });
       const f = FACTION[s.faction];
       if (f.pirate) {
         if (s.bounty) { addCredits(s.bounty); this.on.toast(`${s.name} destroyed. Bounty ${s.bounty.toLocaleString()} cr`); }
