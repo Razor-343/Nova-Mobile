@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test('GPU resources return to baseline after 20 jumps (real WebGL)', async ({ page }) => {
   await page.goto('http://localhost:5191/?debug');
-  await page.getByText('New game').click();
+  await page.getByText('Skip tutorial').click();
   await page.waitForFunction(() => (window as any).__game);
   const sample = () => page.evaluate(() => {
     const w = (window as any).__game; w.world.render(0.016); const c = w.world.gpuCounts();
@@ -42,7 +42,7 @@ test('offline first launch works after one online visit (production build, subpa
   const offline = await ctx.newPage(); offline.on('pageerror', e => errors.push(String(e)));
   await offline.goto('http://localhost:5192/driftline/');
   await expect(offline.getByText('New game')).toBeVisible();
-  await offline.getByText('New game').click();
+  await offline.getByText('Skip tutorial').click();
   await expect(offline.locator('#hud')).toBeVisible();
   await offline.waitForTimeout(1500);
   expect(await offline.locator('#i-sys').textContent()).not.toBe('');
@@ -58,7 +58,7 @@ for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landsc
   test(`HUD status block does not overlap the menu button or the radial menu (${vp.name})`, async ({ page }, info) => {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.goto('http://localhost:5191/');
-    await page.getByText('New game').click();
+    await page.getByText('Skip tutorial').click();
     await page.waitForSelector('#i-sp', { state: 'attached' });
     await page.waitForTimeout(1000);
     const box = async (s: string) => (await page.locator(s).boundingBox())!;
@@ -91,7 +91,7 @@ test('fly, dock, save, reload and continue restores the same game', async ({ pag
   await page.goto('http://localhost:5191/?debug');
   await page.evaluate(() => localStorage.clear());
   await page.reload();
-  await page.getByText('New game').click();
+  await page.getByText('Skip tutorial').click();
   await page.waitForFunction(() => (window as any).__game);
   const state = () => page.evaluate(() => { const g = (window as any).__game; const p = g.world.player; return { speed: Math.hypot(p.vx, p.vz), x: p.x, z: p.z, dv: g.world.deltaV(), tick: g.world.arena.sim.tick, assist: g.world.assist }; });
   // Fly: hold forward thrust; the fixed-step sim advances, the ship accelerates and spends reaction mass.
@@ -128,7 +128,7 @@ for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landsc
     await page.goto('http://localhost:5191/?debug');
     await page.evaluate(() => localStorage.clear());
     await page.reload();
-    await page.getByText('New game').click();
+    await page.getByText('Skip tutorial').click();
     await page.waitForFunction(() => (window as any).__game);
     // Force the panels open (no combat in a fresh game) and show the longest text the banner can carry.
     await page.evaluate(() => { document.getElementById('cmb')!.dataset.force = '1'; });

@@ -19,20 +19,23 @@ export function nearby(from: number, max: number): { id: number; jumps: number }
 
 const safeMarket = (s: Site) => s.services.includes('market') && !s.services.includes('black') && !!FACTION[s.faction] && !FACTION[s.faction].pirate;
 const SAFE_FACTIONS = ['concord', 'independent'];
+/** Free-flying stations are docked with the DOCK button, which is the lesson; planetside outposts are reached by orbit and landing. */
+const onStation = (s: Site) => findSite(s.id)?.body.kind === 'station';
+const good = (s: Site) => safeMarket(s) && s.services.includes('missions') && s.services.includes('fuel') && s.services.includes('repair');
 
 /** The neighbouring Concord or Independent system with the lowest danger and a proper station (market, missions, repairs). */
 export function mentorSystem(home: number): number {
   const g = galaxy();
-  const ok = (id: number) => SAFE_FACTIONS.includes(g[id].faction) && allSites(id).some(s => safeMarket(s) && s.services.includes('missions') && s.services.includes('fuel'));
-  const cand = g[home].links.filter(ok);
-  const pool = cand.length ? cand : nearby(home, 3).map(n => n.id).filter(ok);
+  const ok = (id: number) => SAFE_FACTIONS.includes(g[id].faction) && allSites(id).some(s => good(s) && onStation(s));
+  const loose = (id: number) => SAFE_FACTIONS.includes(g[id].faction) && allSites(id).some(s => safeMarket(s) && s.services.includes('missions') && s.services.includes('fuel'));
+  const pool = [g[home].links.filter(ok), nearby(home, 3).map(n => n.id).filter(ok), g[home].links.filter(loose)].find(p => p.length) ?? [];
   return (pool.length ? pool : g[home].links).slice().sort((a, b) => g[a].danger - g[b].danger || a - b)[0];
 }
 
 /** The mentor's station: a market that also posts contracts and sells fuel. */
 export function mentorSite(sys: number): Site {
   const sites = allSites(sys);
-  return sites.find(s => safeMarket(s) && s.services.includes('missions') && s.services.includes('fuel') && s.services.includes('repair'))
+  return sites.find(s => good(s) && onStation(s)) ?? sites.find(good)
     ?? sites.find(s => safeMarket(s) && s.services.includes('missions')) ?? sites.find(safeMarket) ?? sites[0];
 }
 
@@ -49,7 +52,7 @@ const mk = (m: Partial<Mission> & Pick<Mission, 'id' | 'type' | 'faction'>, day:
 function destination(from: number, min: number, max: number, skip: Set<number>): { sys: number; site: Site } | null {
   for (const n of nearby(from, max)) {
     if (n.jumps < min || skip.has(n.id) || !SAFE_FACTIONS.includes(galaxy()[n.id].faction)) continue;
-    const s = allSites(n.id).find(x => safeMarket(x) && x.services.includes('fuel')); if (s) return { sys: n.id, site: s };
+    const sites = allSites(n.id).filter(x => safeMarket(x) && x.services.includes('fuel')); const s = sites.find(onStation) ?? sites[0]; if (s) return { sys: n.id, site: s };
   }
   return null;
 }

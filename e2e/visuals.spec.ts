@@ -14,7 +14,7 @@ async function boot(page: Page, quality: 'low' | 'medium' | 'high', size = { wid
   await page.goto(URL);
   await page.evaluate(q => { localStorage.clear(); localStorage.setItem('driftline.settings.quality', q); }, quality);
   await page.reload();
-  await page.getByText('New game').click();
+  await page.getByText('Skip tutorial').click();
   await page.waitForFunction(() => (window as any).__game, null, { timeout: 60000 });
   await page.waitForTimeout(800);
   return errors;

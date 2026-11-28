@@ -111,7 +111,7 @@ function coldOpenTick(dt: number): void {
   const p = player(), tt = tut();
   p.hull = Math.max(p.hull, p.st.hullMax * 0.4); // the opener is a lesson, not a test
   if (tt.step === 'steer' && Math.abs(angDiff(rot0, p.rot)) > 0.5) event('steered');
-  else if (tt.step === 'thrust' && Math.hypot(p.vx, p.vz) > 30) event('thrusted');
+  else if (tt.step === 'thrust' && Math.hypot(p.vx, p.vz) > 18) event('thrusted');
   else if (tt.step === 'escape') {
     escapeT += dt;
     const alive = (raiders as { dead: boolean }[]).some(r => !r.dead);
@@ -121,9 +121,14 @@ function coldOpenTick(dt: number): void {
   }
 }
 
-/** The forced escape: the station's guns clear the raiders so the jump drive can spool. */
+/** The forced escape: the station's guns clear the raiders and the ship is carried out to the jump point, clear of the star, so the drive can spool. */
 function driveOff(): void {
   for (const r of raiders as { dead: boolean }[]) if (!r.dead) arena().damage(r as never, 1e9, null, null);
+  const hop = arena().nextHop(), g = galaxy(), p = player();
+  if (hop >= 0) { // the jump runs the ship at the next system, so it must start outside the star and facing away from it
+    const a = Math.atan2(g[hop].y - g[P.sys].y, g[hop].x - g[P.sys].x), d = arena().jumpLimit() + 400;
+    p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; p.vx = p.vz = 0; p.rot = a;
+  }
   app.toast(t('tut.driven')); app.toast(t('tut.jumpNow'));
 }
 
