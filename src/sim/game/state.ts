@@ -3,6 +3,8 @@ import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COM
 import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
 import { bus } from '../../core/events';
+import type { SkillTrack, RepTier } from '../../content/data/progression';
+import { emptyXp, noteRepChange } from '../progression';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -10,6 +12,10 @@ export interface Mission {
   destSite?: string; destSys: number; destName: string;
   cargo?: { id: string; qty: number }; pax?: number;
   targetName?: string; targetShip?: string; bodyId?: string; done?: boolean;
+  /** Pilot rank needed to accept, on top of the mission type's gate (content/data/progression.ts MISSION_RANK). */
+  minRank?: number;
+  /** Faction contract: only offered, and only accepted, at this standing with `faction` or better. */
+  exclusive?: RepTier;
 }
 
 /** The player's effect on the seeded galaxy (design 3.5). Small by construction: only changes are stored. */
@@ -41,6 +47,10 @@ export interface Player {
   pos: { x: number; z: number } | null; routeTo: number | null;
   depleted: Record<string, number>; looted: Record<string, number>; taken: Record<string, number>;
   log: string[]; rescues: number; diff: GalaxyDiff; tut: TutProgress;
+  /** Save v5 (progression): XP per skill track; pilot rank is derived from the sum (sim/progression.ts). */
+  xp: Record<SkillTrack, number>;
+  /** Save v5: average price paid per tonne of cargo held, by commodity, so a sale's profit can earn trade XP. */
+  paid: Record<string, number>;
 }
 
 export interface Stats {
@@ -95,13 +105,14 @@ export function newPlayer(name: string, startSys: number): Player {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
     day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
+    xp: emptyXp(), paid: {},
   };
   void autoFit;
   return P;
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {
@@ -145,10 +156,13 @@ export function hasIllegal(): number {
 export function rep(f: string): number { return P.rep[f] ?? 0; }
 export function adjustRep(f: string, d: number) {
   if (!FACTION[f]) return;
-  P.rep[f] = clamp((P.rep[f] ?? 0) + d, -100, 100);
-  bus.emit('repChanged', { faction: f, delta: d });
+  const before = P.rep[f] ?? 0;
+  P.rep[f] = clamp(before + d, -100, 100);
+  bus.emit('repChanged', { faction: f, delta: d }); noteRepChange(f, before, P.rep[f]);
   // Hurting a faction pleases its enemies a little, and the reverse.
-  for (const e of FACTION[f].enemies) if (FACTION[e] && !FACTION[e].pirate) { P.rep[e] = clamp((P.rep[e] ?? 0) - d * 0.25, -100, 100); bus.emit('repChanged', { faction: e, delta: -d * 0.25 }); }
+  for (const e of FACTION[f].enemies) if (FACTION[e] && !FACTION[e].pirate) {
+    const b = P.rep[e] ?? 0; P.rep[e] = clamp(b - d * 0.25, -100, 100); bus.emit('repChanged', { faction: e, delta: -d * 0.25 }); noteRepChange(e, b, P.rep[e]);
+  }
 }
 export function repLabel(v: number): string {
   return v <= -60 ? 'Kill on sight' : v <= -30 ? 'Hostile' : v < -5 ? 'Distrusted' : v < 15 ? 'Neutral' : v < 40 ? 'Friendly' : v < 75 ? 'Trusted' : 'Honoured';

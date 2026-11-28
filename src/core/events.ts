@@ -1,6 +1,7 @@
 // Typed event bus. The simulation emits; presentation (audio, VFX, haptics, achievements) subscribes.
 // No DOM or three.js here, so src/sim may import it.
 import type { WeaponDef } from '../content/schema';
+import type { SkillTrack, RepTier } from '../content/data/progression';
 
 export type GameEvents = {
   /** player trigger pulled without enough energy; rate-limited at the source */ weaponDenied: { shipId: string };
@@ -38,8 +39,14 @@ export type GameEvents = {
   pickupCollected: { commodity: string; qty: number; x: number; z: number };
   /** The jump drive finished charging and the ship is leaving (between jumpStart and jumpArrived). */
   jumpEngaged: Record<string, never>;
-  /** Player rank increased. (Emitter lands with the rank/progression work; audio is ready for it.) */
+  /** Pilot rank increased (sim/progression.ts addXp). One event per rank gained, in order. */
   rankUp: { rank: number };
+  /** XP awarded in a skill track. total = XP over every track; rank = pilot rank after the award. */
+  xpGained: { track: SkillTrack; amount: number; total: number; rank: number };
+  /** A skill-track perk was earned (tier 1..5). */
+  perkUnlocked: { perkId: string; track: SkillTrack; tier: number; name: string };
+  /** The player's reputation tier with a faction changed. */
+  repTierChanged: { faction: string; from: RepTier; to: RepTier };
   /** Expedition resolved. (Emitter lands with the expedition system; audio is ready for it.) */
   expeditionOutcome: { outcome: 'success' | 'injury' | 'discovery' | 'loss' };
   /** Scanner ping / probe launch / gas-giant skim started. Emitted by the action that causes them. */

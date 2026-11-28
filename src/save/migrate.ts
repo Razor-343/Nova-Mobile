@@ -3,6 +3,7 @@ import { FACTIONS, FACTION, MODULE, SHIP, COMMODITY } from '../content/tables';
 import { clamp } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
 import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress } from '../sim/game/state';
+import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp } from '../sim/progression';
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown, d: number, lo = -Infinity, hi = Infinity) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : d);
@@ -30,6 +31,8 @@ function cleanMission(m: unknown): Mission | null {
   if (t === 'passenger' && !(Number.isFinite(m.pax) && m.pax > 0)) return null;
   if (t === 'bounty' && (!SHIP[m.targetShip] || typeof m.targetName !== 'string')) return null;
   if (t === 'survey' && typeof m.bodyId !== 'string') return null;
+  if (out.minRank !== undefined && !(Number.isInteger(out.minRank) && out.minRank >= 1)) delete out.minRank;
+  if (out.exclusive !== undefined && !REP_TIERS.includes(out.exclusive)) delete out.exclusive;
   return out;
 }
 
@@ -41,7 +44,16 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 1 -> 2 */ o => ({ ...o, v: 2, rescues: 0 }),
   /* 2 -> 3 */ o => ({ ...o, v: 3, diff: { owner: {}, strength: {}, destroyed: [], outposts: [] } }),
   /* 3 -> 4 */ o => ({ ...o, v: 4, tut: newTut(true) }), // saves that predate the tutorial never get it
+  /* 4 -> 5 */ o => ({ ...o, v: 5, ...progressionDefaults(o) }),
 ];
+
+/**
+ * Progression fields (ISL-24a) for a save that predates them: XP estimated from its record so a veteran keeps a fitting rank.
+ * Self-contained so it can be renumbered when stacked on another branch's migration; fields already present are kept.
+ */
+export function progressionDefaults(o: Record<string, any>): { xp: unknown; paid: unknown } {
+  return { xp: isObj(o.xp) ? o.xp : estimateXp(o), paid: isObj(o.paid) ? o.paid : {} };
+}
 
 /** Runs `raw` through every migration newer than its version. Returns null when the version is unknown or a migration throws. */
 export function migrateRaw(raw: unknown): Record<string, any> | null {
@@ -79,6 +91,12 @@ function cleanDiff(d: unknown): GalaxyDiff {
   return out;
 }
 
+function cleanXp(v: unknown): Player['xp'] {
+  const out = emptyXp(); if (!isObj(v)) return out;
+  for (const t of SKILL_TRACKS) out[t] = num(v[t], 0, 0, 1e9);
+  return out;
+}
+
 /**
  * Validates and, where possible, repairs a parsed save. Returns null when it cannot be trusted.
  * A destroyed ship (hull <= 0) is repaired to 25% hull rather than loaded dead.
@@ -108,7 +126,9 @@ export function migrateSave(raw: unknown): Player | null {
     depleted: numRecord(o.depleted), looted: numRecord(o.looted), taken: numRecord(o.taken),
     log: (Array.isArray(o.log) ? o.log : []).filter((l: unknown) => typeof l === 'string').slice(0, 40),
     rescues: Math.floor(num(o.rescues, 0, 0)), diff: cleanDiff(o.diff), tut: cleanTut(o.tut),
+    xp: cleanXp(o.xp), paid: numRecord(o.paid, k => !!cargo[k]),
   };
+  for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);
   if (!p.visited.includes(p.sys)) p.visited.push(p.sys);
   return p;
 }
