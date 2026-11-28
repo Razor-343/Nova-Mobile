@@ -9,6 +9,8 @@ import { effectivePixelRatio, getQuality, onQualityChange, profileOf } from '../
 import { P } from '../sim/game/state';
 import { RNG, TAU, clamp, angDiff } from '../core/util';
 import { Arena, SimShip, SimRoid, SimPickup, WeaponMount, WEAPON_FAMILIES, ROID_ID_BASE, shipLength, isShip, CRUISE_MULT } from '../sim/game/arena';
+import { CombatOverlay } from './combatOverlay';
+import type { CombatView } from '../sim/combat/view';
 import { disposeObject, removeAndDispose, keep, resourceCounts } from './dispose';
 import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometry, glowSprite, ROID_COLORS } from './meshes';
 import { ProjectileRenderer } from './projectileRenderer';
@@ -34,6 +36,8 @@ export class World {
   private beamMesh = new Map<WeaponMount, THREE.Mesh>();
   private fxSprites: FxSprite[] = [];
   private projectiles: ProjectileRenderer | null = null;
+  private combatOverlay: CombatOverlay | null = null;
+  private ringPos: [number, number] = [0, 0];
   private frame = 0;
   private sun!: THREE.DirectionalLight;
   private stars!: THREE.Points;
@@ -95,6 +99,7 @@ export class World {
     disposeObject(this.scene); // geometry, materials and textures; shared bolt resources are kept
     this.scene.clear();
     this.projectiles?.dispose(); this.projectiles = null;
+    this.combatOverlay?.dispose(); this.combatOverlay = null;
     this.shipMesh.clear(); this.roidMesh.clear(); this.pickupMesh.clear(); this.beamMesh.clear(); this.fxSprites = []; this.bodyMesh = [];
     this.arena.budgets = profileOf(getQuality());
     this.arena.load(sysId, from);
@@ -134,6 +139,8 @@ export class World {
       length: (w.kind === 'missile' ? 10 : 7 + w.dmg * 0.25) / 8, thickness: (w.kind === 'missile' ? 3 : 1.8) / 4,
     })));
     this.scene.add(this.projectiles.group);
+    this.combatOverlay = new CombatOverlay(this.arena.debris.pool, id => { const s = this.arena.ships.find(x => x.id === id); if (!s) return null; const r = this.interp(s); this.ringPos[0] = r[0]; this.ringPos[1] = r[1]; return this.ringPos; });
+    this.scene.add(this.combatOverlay.group);
     if (!this.camInit) { this.camInit = true; this.camH = shipLength(SHIP[P.ship]) * (window.innerWidth < window.innerHeight ? 18 : 10); }
     this.camHNow = this.camH;
     this.syncScene(0);
@@ -216,6 +223,7 @@ export class World {
     for (const x of this.fxSprites) { x.life -= dt; const t = 1 - x.life / x.max; const sc = x.grow * (0.3 + t * 0.7); x.s.scale.set(sc, sc, 1); (x.s.material as THREE.SpriteMaterial).opacity = 1 - t; }
     if (this.fxSprites.some(x => x.life <= 0)) this.fxSprites = this.fxSprites.filter(x => { if (x.life <= 0) removeAndDispose(x.s); return x.life > 0; });
     this.projectiles?.update(arena.fixed.alpha);
+    this.combatOverlay?.update(arena.fixed.alpha, performance.now());
   }
 
 
@@ -289,6 +297,10 @@ export class World {
     }
     this.renderer.render(this.scene, this.camera);
   }
+  /** Hand the HUD's latest combat view to the overlay (rings, trajectories). */
+  setCombatView(v: CombatView, nowMs: number) { this.combatOverlay?.setView(v, nowMs); }
+  /** Seconds since the last combat view, for extrapolating tracks between 10 Hz updates. */
+  combatElapsed(nowMs: number) { return this.combatOverlay?.elapsed(nowMs) ?? 0; }
   /** Debug counter of live GPU resources (see resources.ts). */
   gpuCounts() { return resourceCounts(this.renderer); }
   bodyY(b: Body) { return BODY_SINK(b); }

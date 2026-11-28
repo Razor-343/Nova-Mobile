@@ -99,3 +99,37 @@ test('fly, dock, save, reload and continue restores the same game', async ({ pag
   expect((await state()).tick).toBeGreaterThan(0);
   expect(errors).toEqual([]);
 });
+
+// Combat HUD (ISL-34): the fire-control panel, expanded status panel and warning banner must not overlap other HUD
+// controls in either orientation, and a preset tap must reach the arena. Runs on the dev server (window.__game).
+for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landscape', width: 844, height: 390 }]) {
+  test(`combat HUD panels do not overlap other HUD controls (${vp.name})`, async ({ page }, info) => {
+    const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.goto('http://localhost:5191/?debug');
+    await page.evaluate(() => localStorage.clear());
+    await page.reload();
+    await page.getByText('New game').click();
+    await page.waitForFunction(() => (window as any).__game);
+    // Force the panels open (no combat in a fresh game) and show the longest text the banner can carry.
+    await page.evaluate(() => { document.getElementById('cmb')!.dataset.force = '1'; });
+    await page.locator('#cmb-toggle').waitFor({ state: 'visible' });
+    await page.locator('#cmb-toggle').click();
+    await page.evaluate(() => { const w = document.getElementById('cmb-warn')!; w.style.display = 'block'; w.textContent = 'LOCK WARNING · impact 12s'; });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: info.outputPath(`combat-hud-${vp.name}.png`) });
+    const rect = async (s: string) => page.locator(s).evaluateAll(els => els.filter(e => { const r = (e as HTMLElement).getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.display !== 'none'; }).map(e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }));
+    const mine = [...await rect('#cmb-presets button'), ...await rect('#cmb-toggle'), ...await rect('#cmb-body'), ...await rect('#cmb-warn')];
+    expect(mine.length).toBeGreaterThanOrEqual(5);
+    const others = [...await rect('#info'), ...await rect('#stat .bars'), ...await rect('#topbtns button'), ...await rect('#radar'), ...await rect('#tgt'), ...await rect('#navbox'), ...await rect('#btns button')];
+    const hit = (a: { x: number; y: number; w: number; h: number }, b: typeof a) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    for (const a of mine) for (const b of others) expect(hit(a, b), `${JSON.stringify(a)} overlaps ${JSON.stringify(b)}`).toBe(false);
+    for (const a of mine) { expect(a.x).toBeGreaterThanOrEqual(0); expect(a.x + a.w).toBeLessThanOrEqual(vp.width); expect(a.y).toBeGreaterThanOrEqual(0); expect(a.y + a.h).toBeLessThanOrEqual(vp.height); }
+    // one tap on a preset reaches the arena
+    await page.locator('#cmb-presets button[data-preset="alpha"]').click();
+    expect(await page.evaluate(() => (window as any).__game.world.arena.preset)).toBe('alpha');
+    await page.locator('#cmb-presets button[data-preset="defensive"]').click();
+    expect(await page.evaluate(() => (window as any).__game.world.arena.preset)).toBe('defensive');
+    expect(errors).toEqual([]);
+  });
+}

@@ -7,6 +7,8 @@ import { P } from '../sim/game/state';
 import { approach, galaxyScreen, systemScreen, menuScreen, isOpen } from './panels';
 import { clamp, fmt, hex } from '../core/util';
 import { t as i18n } from '../core/i18n';
+import { txt, css } from './dom';
+import { initCombatHud, updateCombatHud } from './combatHud';
 
 let w: World;
 const $ = (id: string) => document.getElementById(id)!;
@@ -51,7 +53,7 @@ export function initHud(world: World) {
   $('radar').addEventListener('click', systemScreen);
   $('k-ctx').addEventListener('click', contextAction);
   hold($('k-fire'), v => w.input.fire = v); hold($('k-msl'), v => w.input.fire2 = v);
-  initTouch(); initKeys();
+  initTouch(); initKeys(); initCombatHud(w);
 }
 
 function hold(el: HTMLElement, set: (v: boolean) => void) {
@@ -133,15 +135,6 @@ function initKeys() {
   window.addEventListener('keyup', e => { const k = map[e.code]; if (k) (w.input as any)[k] = false; });
 }
 
-// The HUD markup is built once in initHud. Per frame we only write values that changed, and never innerHTML.
-const last = new WeakMap<Element, Record<string, string>>();
-function put(el: Element, key: string, v: string, write: () => void) {
-  let m = last.get(el); if (!m) last.set(el, m = {});
-  if (m[key] !== v) { m[key] = v; write(); }
-}
-const txt = (el: Element, v: string) => put(el, 'text', v, () => { el.textContent = v; });
-const css = (el: HTMLElement, prop: 'color' | 'background' | 'width' | 'display' | 'transform' | 'borderColor', v: string) => put(el, prop, v, () => { el.style[prop] = v; });
-
 let frame = 0;
 export function updateHud() {
   const p = w.player, st = p.st; frame++;
@@ -179,7 +172,7 @@ export function updateHud() {
     else css($('navbox'), 'display', 'none');
     if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed}`; })());
   }
-  drawRadar(); drawMarkers();
+  drawRadar(); drawMarkers(); updateCombatHud();
 }
 const debugOn = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 
