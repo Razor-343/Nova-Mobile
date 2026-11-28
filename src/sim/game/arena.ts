@@ -37,8 +37,8 @@ import { HE_MJ_PER_KG, Munition, munitionFromAmmo, realSpeed } from '../combat/p
 import { MASS_SCALE } from '../../content/scale';
 import { FIRE_PRESETS, FirePreset, PRESET_INFO, predictPath, CombatView, MountView, OrdnanceView, RingView, ShipStatusView, TRAJECTORY_SECONDS } from '../combat/view';
 import {
-  BEAM_MJ_PER_POWER, CombatMount, HULL_MJ, MAX_SHOT_RATE, MAX_SHOT_RATE_LOW, MountDef, ShipCombat, ShipCombatOptions, Shot, WEAPON_FAMILIES as FAMILIES,
-  AMMO_SWAP_S, ammoFor, applyMunition, buildShipCombat, mountsForModules,
+  CombatMount, HULL_MJ, MAX_SHOT_RATE, MAX_SHOT_RATE_LOW, MountDef, ShipCombat, ShipCombatOptions, Shot, WEAPON_FAMILIES as FAMILIES,
+  AMMO_SWAP_S, LASER_PD_RETARGET, MIN_BURN_MJ, ammoFor, applyMunition, beamEnergyPerS, beamMJps, buildShipCombat, burnThroughMJ, mountsForModules,
 } from './arenaCombat';
 import { decide, chooseAmmo, engagementOf, fits, worthEngaging, IncomingThreat, TacticalSelf, TacticalTarget } from '../ai/tactics';
 import { detect, IR, RADAR, SensorEvent } from '../ai/sensors';
@@ -106,6 +106,8 @@ export interface ArenaMissile {
   m: Missile; owner: SimShip | null; shot: Shot | null; ghost: number; torpedo: boolean;
   /** Contacts its seeker may home on this step (built in guidance, reused by the fuze). */
   contacts: Contact[]; shipContacts: number;
+  /** Beam energy (MJ) point-defence lasers have put into it, and what burns it through (burnThroughMJ). */
+  burn: number; burnMJ: number;
 }
 
 export const isShip = (t: unknown): t is SimShip => t instanceof SimShip;
@@ -131,6 +133,8 @@ const MAX_SENSOR_EVENTS = 512;
 export interface ArenaCombatStats {
   launches: number; torpedoLaunches: number; missileHits: number; intercepts: number; missilesExpired: number; decoyed: number;
   pdShots: number; pdAntiShipShots: number; pdAntiShipHits: number; debrisHits: number; shipsDestroyed: number;
+  /** Seconds of laser time spent on missiles, and missiles those lasers burned through (also counted in intercepts). */
+  laserPdSeconds: number; laserIntercepts: number;
   shotsByFamily: Record<string, number>;
   /** Ships left crippled (no drive or no weapons) while still alive, and when it first happened. */
   crippled: number; firstCrippled: number;
@@ -139,7 +143,7 @@ export interface ArenaCombatStats {
 }
 const newCombatStats = (): ArenaCombatStats => ({
   launches: 0, torpedoLaunches: 0, missileHits: 0, intercepts: 0, missilesExpired: 0, decoyed: 0,
-  pdShots: 0, pdAntiShipShots: 0, pdAntiShipHits: 0, debrisHits: 0, shipsDestroyed: 0, shotsByFamily: {}, crippled: 0, firstCrippled: -1, firstShot: {},
+  pdShots: 0, pdAntiShipShots: 0, pdAntiShipHits: 0, debrisHits: 0, shipsDestroyed: 0, laserPdSeconds: 0, laserIntercepts: 0, shotsByFamily: {}, crippled: 0, firstCrippled: -1, firstShot: {},
 });
 
 /** The bridged mount of each projectile family, for rounds spawned without a recorded mount. */
@@ -258,7 +262,7 @@ export class Arena {
     for (let i = 0; i < this.budgets.maxMissiles; i++) {
       const m = new Missile(DEFAULT_MISSILE, MISSILE_ID_BASE + i, MISSILE_TEAM, -1, 0, 0, 0, 0);
       m.kill();
-      const am: ArenaMissile = { m, owner: null, shot: null, ghost: -1, torpedo: false, contacts: [], shipContacts: 0 };
+      const am: ArenaMissile = { m, owner: null, shot: null, ghost: -1, torpedo: false, contacts: [], shipContacts: 0, burn: 0, burnMJ: MIN_BURN_MJ };
       this.missiles.push(am); this.missileById.set(m.body.id, am);
     }
   }
@@ -735,7 +739,7 @@ export class Arena {
     const roidTgt = s.isPlayer && this.target && !isShip(this.target) ? this.target : null;
     const preset = c.preset;
     for (const m of c.mounts) {
-      if (m.role === 'pd') continue;
+      if (m.role === 'pd' || m.pdBusy) continue; // point defence (and lasers on missile duty) run in shipSystems
       let want: boolean;
       if (m.def.trigger === 'secondary') want = secondary && !!tgt && preset !== 'defensive';
       else if (m.def.trigger === 'auto') want = !!tgt && (s.isPlayer ? this.hostile(s, tgt) || primary : true);
@@ -819,6 +823,7 @@ export class Arena {
     const id = am.m.body.id;
     am.m.reset(id, MISSILE_TEAM, tgt.id, s.x + Math.cos(a) * d, s.z + Math.sin(a) * d, s.vx + Math.cos(a) * v0, s.vz + Math.sin(a) * v0, m.missile);
     am.owner = s; am.shot = m.shot(1); am.torpedo = m.family === 'torpedo';
+    am.burn = 0; am.burnMJ = burnThroughMJ(m.def.weapon, m.ammo);
     this.sim.addBody(am.m.body); this.liveMissiles++;
     // Renderer ghost: a non-colliding pooled projectile that mirrors the missile body each step.
     const pool = this.sim.projectiles;
@@ -837,10 +842,9 @@ export class Arena {
 
   /** Continuous beam: hit-scan, energy and heat per second; ablates armour (weak against it) and shoots down missiles. */
   private fireBeam(s: SimShip, m: CombatMount, dir: number, dt: number): void {
-    const rate = this.mountRate(s, m); if (rate <= 0) return;
-    const w = m.def.legacy, cost = (w ? w.energy : m.def.weapon.powerDraw * 0.1) * dt;
-    if (s.energy < cost) return;
-    s.energy -= cost;
+    if (!this.beamReady(s, m, dt)) return;
+    const rate = this.mountRate(s, m), w = m.def.legacy;
+    s.energy -= beamEnergyPerS(m.def) * dt; m.beamTick = this.sim.tick;
     const wp = s.weapons[m.legacyIndex];
     const cx = Math.cos(dir), cz = Math.sin(dir);
     let hitD = m.range, hitShip: SimShip | null = null, hitRoid: SimRoid | null = null;
@@ -854,7 +858,7 @@ export class Arena {
       const along = (o.x - s.x) * cx + (o.z - s.z) * cz; if (along < 0 || along > hitD) continue;
       const perp = Math.abs(-(o.x - s.x) * cz + (o.z - s.z) * cx); if (perp < o.r) { hitD = along; hitRoid = o; hitShip = null; }
     }
-    const mj = (w ? w.dmg * HULL_MJ : m.def.weapon.powerDraw * BEAM_MJ_PER_POWER) * rate * dt;
+    const mj = beamMJps(m.def) * rate * dt;
     m.heat.fired(rate * dt);
     if (hitShip) {
       const u = this.mun; u.effect = 'he'; u.massKg = 0; u.speedMps = 0; u.calibreMm = m.def.weapon.calibreMm; u.penetration = 1; u.fillKg = mj / HE_MJ_PER_KG; u.armourMult = undefined;
@@ -865,6 +869,15 @@ export class Arena {
     if (wp) { wp.beamOn = true; wp.beamLen = hitD; wp.beamDir = dir; }
     if ((hitShip || hitRoid) && this.rng.next() < 0.3) this.flash(s.x + cx * hitD, s.z + cz * hitD, wp?.w.color ?? 0xff5a5a, 14, 0.15);
     m.fired++; this.countShot(s, m);
+  }
+
+  /**
+   * Whether a beam may emit this step: not still swapping ammo (cooldown, including AMMO_SWAP_S), not already on
+   * this step, heat, power and hardpoint allow it, and the ship has the energy. Fire control and point defence both ask.
+   */
+  private beamReady(s: SimShip, m: CombatMount, dt: number): boolean {
+    if (m.cooldown > 0 || m.beamTick === this.sim.tick) return false;
+    return this.mountRate(s, m) > 0 && s.energy >= beamEnergyPerS(m.def) * dt;
   }
 
   /** Choose ammo for every mount against the target class (and point defence against missiles): the same rule for all. */
@@ -917,9 +930,11 @@ export class Arena {
   /** Automatic point defence (A5 beat 3), and PDC anti-ship fire when nothing is inbound (beat 5) or on alpha strike. */
   private pointDefence(s: SimShip, dt: number): void {
     const c = s.combat;
-    if (!c.pd) return;
+    if (!c.pd && !c.pdLasers.length) return;
     const th = this.threatBodies; th.length = 0;
-    for (const a of this.missiles) if (a.m.alive && this.threatens(a, s)) th.push(a.m.body);
+    if (this.liveMissiles) for (const a of this.missiles) if (a.m.alive && this.threatens(a, s)) th.push(a.m.body);
+    if (c.pdLasers.length) this.laserDefence(s, th, dt);
+    if (!c.pd) return;
     for (let i = 0; i < c.pdMounts.length; i++) {
       const m = c.pdMounts[i];
       c.pd.mounts[i].rateFactor = m.rounds >= 1 ? this.mountRate(s, m) : 0;
@@ -942,6 +957,49 @@ export class Arena {
       m.tracker.noise = this.aimNoise(s, t, dist);
       const rate = this.mountRate(s, m);
       if (rate > 0 && this.firePd(s, idx, m, m.tracker.aim(sol.angle, this.crng), true)) { m.cooldown += 1 / (m.shotRate * rate); m.tracker.walk(); }
+    }
+  }
+
+  /**
+   * Point-defence lasers (laserPdCapable: XS to M) burn down missiles and torpedoes threatening the ship: nearest
+   * first, spreading over targets, LASER_PD_RETARGET to settle on each. Same power, heat, hardpoint and swap gating as
+   * any beam; beam energy accumulates on the missile until it reaches its burn-through energy. Off on alpha strike
+   * while the ship has a target. A laser busy on missiles is left alone by fire control the next step.
+   */
+  private laserDefence(s: SimShip, th: Body[], dt: number): void {
+    const c = s.combat, lasers = c.pdLasers;
+    const off = !th.length || c.hull.firepowerKill || (c.preset === 'alpha' && !!(s.isPlayer ? this.target && isShip(this.target) : s.ai?.tgt));
+    for (let i = 0; i < lasers.length; i++) {
+      const m = lasers[i], wp = s.weapons[m.legacyIndex];
+      m.pdBusy = false;
+      if (wp && m.beamTick !== this.sim.tick) wp.beamOn = false; // ships without fire control (no AI) clear here
+      if (off) { m.pdTarget = -1; continue; }
+      // Keep the current missile while it is in reach; otherwise the nearest one no other laser here is burning.
+      let best: Body | null = null, bd = m.range * m.range, shared: Body | null = null, sd = bd;
+      for (const b of th) {
+        const d = (b.x - s.x) ** 2 + (b.y - s.z) ** 2;
+        if (d > m.range * m.range) continue;
+        if (b.id === m.pdTarget) { best = b; bd = -1; break; }
+        let claimed = false;
+        for (let k = 0; k < i; k++) if (lasers[k].pdTarget === b.id) { claimed = true; break; }
+        if (claimed) { if (d < sd) { sd = d; shared = b; } } else if (d < bd) { bd = d; best = b; }
+      }
+      best ??= shared;
+      if (!best) { m.pdTarget = -1; continue; }
+      m.pdBusy = true;
+      if (best.id !== m.pdTarget) { m.pdTarget = best.id; m.pdSettle = LASER_PD_RETARGET; }
+      if (m.pdSettle > 0) { m.pdSettle -= dt; continue; }
+      if (!this.beamReady(s, m, dt)) continue;
+      const am = this.missileById.get(best.id);
+      if (!am || !am.m.alive) continue;
+      const rate = this.mountRate(s, m);
+      s.energy -= beamEnergyPerS(m.def) * dt; m.beamTick = this.sim.tick;
+      m.heat.fired(rate * dt); m.fired++;
+      am.burn += beamMJps(m.def) * rate * (m.ammo.vsClass?.swarm ?? 1) * dt;
+      const dx = best.x - s.x, dz = best.y - s.z;
+      if (wp) { wp.beamOn = true; wp.beamLen = Math.hypot(dx, dz); wp.beamDir = Math.atan2(dz, dx); }
+      this.combatStats.laserPdSeconds += dt;
+      if (am.burn >= am.burnMJ) { this.intercept(am, s); this.combatStats.laserIntercepts++; m.pdTarget = -1; }
     }
   }
 
@@ -1164,16 +1222,7 @@ export class Arena {
   private handleHit(h: HitRecord): void {
     const owner = this.entities.get(h.owner);
     const mis = this.missileById.get(h.targetId);
-    if (mis) {
-      if (!mis.m.alive) return;
-      mis.m.kill(); this.missileGone(mis);
-      this.combatStats.intercepts++;
-      if (owner instanceof SimShip) owner.combat.stats.intercepts++;
-      const b = mis.m.body;
-      this.debris.burst(b.x, b.y, b.vx, b.vy, b.mass * 0.5, 4, 30, 1, this.crng, -1);
-      this.flash(b.x, b.y, 0xffe0a0, mis.torpedo ? 40 : 26, 0.25);
-      return;
-    }
+    if (mis) { if (mis.m.alive) this.intercept(mis, owner instanceof SimShip ? owner : null); return; }
     const target = this.entities.get(h.targetId);
     if (!target) return;
     const shot = this.roundOf.get(h.serial);
@@ -1192,6 +1241,16 @@ export class Arena {
       this.hitRoid(target, w.dmg * (w.mining ?? 0.15), owner);
       this.flash(h.x, h.y, 0xc0b0a0, 14, 0.2);
     }
+  }
+
+  /** A missile shot down (PD round or laser): it dies and breaks up. */
+  private intercept(mis: ArenaMissile, by: SimShip | null): void {
+    mis.m.kill(); this.missileGone(mis);
+    this.combatStats.intercepts++;
+    if (by) by.combat.stats.intercepts++;
+    const b = mis.m.body;
+    this.debris.burst(b.x, b.y, b.vx, b.vy, b.mass * 0.5, 4, 30, 1, this.crng, -1);
+    this.flash(b.x, b.y, 0xffe0a0, mis.torpedo ? 40 : 26, 0.25);
   }
 
   /** Ammo and calibre for a projectile with no recorded mount (spawned directly): the family's bridged default. */

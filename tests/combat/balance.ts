@@ -8,7 +8,7 @@ import { ENGAGEMENT_CLASSES } from '../../src/content/schema';
 import { SHIP } from '../../src/content/tables';
 import { Rng } from '../../src/core/rng';
 import { computeStats } from '../../src/sim/game/state';
-import { BEAM_MJ_PER_POWER, VACUUM_RANGE, buildShipCombat, missileSpecFor } from '../../src/sim/game/arenaCombat';
+import { BEAM_MJ_PER_POWER, LASER_PD_RETARGET, VACUUM_RANGE, ammoRecord, buildShipCombat, burnThroughMJ, laserPdCapable, missileSpecFor, weaponRecord } from '../../src/sim/game/arenaCombat';
 import { fits } from '../../src/sim/ai/tactics';
 import { HitReport } from '../../src/sim/combat/components';
 import { HE_MJ_PER_KG, Munition, munitionFromAmmo } from '../../src/sim/combat/penetration';
@@ -83,6 +83,20 @@ export interface MatrixRow { ammo: string; weapon: string; family: string; score
 let sizes: Record<EngagementClass, number> | null = null;
 const classSize = (cls: EngagementClass): number => (sizes ??= Object.fromEntries(ENGAGEMENT_CLASSES.map(c => [c, targetSize(c)])) as Record<EngagementClass, number>)[cls];
 
+/** The missile a swarm is made of, for laser burn-through: the 127 mm rack's default round. */
+const SWARM_MISSILE = 'msl127';
+
+/**
+ * Missiles a laser burns down per second, as the arena resolves it (Arena.laserDefence): only point-defence lasers
+ * (XS to M) engage missiles; each kill takes the settle time plus burn-through energy over beam power.
+ */
+export function laserSwarmRate(w: WeaponRecord, a: AmmoRecord): number {
+  if (!laserPdCapable(w)) return 0;
+  const msl = weaponRecord(SWARM_MISSILE), burn = burnThroughMJ(msl, ammoRecord(msl.defaultAmmo!));
+  const mjps = w.powerDraw * BEAM_MJ_PER_POWER * (a.vsClass?.swarm ?? 1);
+  return 1 / (LASER_PD_RETARGET + burn / mjps);
+}
+
 /** Score row of ammo `a` fired from weapon `w`: fraction of the target destroyed per second. Out-of-reach classes score 0. */
 export function scoreRow(w: WeaponRecord, a: AmmoRecord, rng: Rng): MatrixRow {
   const guns = w.family === 'pdc' || w.family === 'autocannon' || w.family === 'coilgun';
@@ -90,6 +104,8 @@ export function scoreRow(w: WeaponRecord, a: AmmoRecord, rng: Rng): MatrixRow {
   const score = {} as Record<EngagementClass, number>;
   for (const cls of ENGAGEMENT_CLASSES) {
     const c = CLASS_SPECS[cls];
+    // Lasers against missiles: the arena's point-defence path, not a hit roll (missiles fly into laser reach).
+    if (w.family === 'laser' && cls === 'swarm') { score[cls] = laserSwarmRate(w, a); continue; }
     if (reach < c.range * 0.8) { score[cls] = 0; continue; }
     const rate = w.family === 'laser' ? 1 : w.rpm / 60;
     score[cls] = hitProbability(w, a, c) * rate * damagePerHit(w, a, cls, rng) / classSize(cls);
