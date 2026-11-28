@@ -67,6 +67,8 @@ export class ProjectilePool {
   readonly serial: Float64Array;
   readonly hits: HitBuffer;
   private nextSerial = 1;
+  /** Optional rule: may a projectile owned by `owner` collide with this body? Default: everything but the owner. */
+  canCollide: ((owner: number, target: Body) => boolean) | null = null;
   // per-projectile query state
   private cx0 = 0; private cy0 = 0; private cdx = 0; private cdy = 0; private cOwner = 0; private cRad = 0;
   private bestT = -1; private bestId = -1;
@@ -106,7 +108,7 @@ export class ProjectilePool {
 
   private consider(id: number): void {
     const b = this.bodies[id];
-    if (!b || !b.alive || b.id === this.cOwner) return;
+    if (!b || !b.alive || b.id === this.cOwner || (this.canCollide && !this.canCollide(this.cOwner, b))) return;
     // Relative motion: projectile minus body, against a circle at the body's start-of-step position... expressed
     // with the body at the origin: P_rel(t) = (p0 - b0) + t*((p1 - p0) - (b1 - b0)).
     const rx = this.cx0 - b.px, ry = this.cy0 - b.py;

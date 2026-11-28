@@ -1,5 +1,6 @@
 // Procedural 3D models and textures. No art assets: every ship, station and world is built from parameters.
 import * as THREE from 'three';
+import { shipLength } from '../sim/game/arena';
 import { ShipDef } from '../content/tables';
 import { Body } from '../sim/game/galaxy';
 import { keep } from './dispose';
@@ -45,9 +46,6 @@ function wing(span: number, chord: number, sweep: number, thick: number): THREE.
   g.computeVertexNormals(); return g;
 }
 
-export function shipLength(def: ShipDef): number {
-  return [16, 40, 92][def.size - 1] * clamp(Math.pow(def.mass / [40, 190, 600][def.size - 1], 0.3), 0.75, 1.5);
-}
 
 export function shipMesh(def: ShipDef, accent: number): THREE.Group {
   const r = new RNG(hashStr(def.id));
@@ -265,3 +263,5 @@ export function starfield(seed: number): THREE.Points {
   pts.renderOrder = -10; pts.frustumCulled = false;
   return pts;
 }
+
+export { shipLength };

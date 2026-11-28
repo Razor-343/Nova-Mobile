@@ -30,7 +30,9 @@ export class SimWorld {
   time = 0;
   hitCount = 0;
   private readonly tmp = new Float64Array(2);
-  private readonly onHit = (h: HitRecord): void => this.applyHit(h);
+  /** Called for every projectile hit after momentum transfer. The record is reused: copy what you need. */
+  onHit: ((h: HitRecord) => void) | null = null;
+  private readonly applyAndNotify = (h: HitRecord): void => { this.applyHit(h); this.onHit?.(h); };
 
   constructor(opts: SimWorldOptions = {}) {
     this.rng = new Rng(opts.seed ?? 1);
@@ -41,11 +43,11 @@ export class SimWorld {
   /** Add a body; returns its index. Body ids are caller-chosen and must be unique. */
   addBody(b: Body): number { this.bodies.push(b); return this.bodies.length - 1; }
 
-  /** Fire a weapon from body `idx` along its heading. Returns false if out of ammo or the projectile pool is full. */
-  fire(idx: number, w: WeaponSpec): boolean {
+  /** Fire a weapon from body `idx` along `heading` (default: its facing). Returns false if out of ammo or the projectile pool is full. */
+  fire(idx: number, w: WeaponSpec, heading?: number): boolean {
     const b = this.bodies[idx];
     if (!b || !b.alive || this.projectiles.count >= this.projectiles.capacity || w.projectileMass > b.ammoMass) return false;
-    const a = b.angle + (w.spread > 0 ? (this.rng.next() * 2 - 1) * w.spread : 0);
+    const a = (heading ?? b.angle) + (w.spread > 0 ? (this.rng.next() * 2 - 1) * w.spread : 0);
     const ux = Math.cos(a) * w.muzzleSpeed, uy = Math.sin(a) * w.muzzleSpeed;
     applyRecoil(b, w.projectileMass, ux, uy, this.tmp);
     const d = b.radius + w.radius + 0.01;
@@ -64,7 +66,7 @@ export class SimWorld {
       hash.insert(i, b.x, b.y, broadPhaseRadius(b));
     }
     this.projectiles.step(dt, bodies, hash);
-    this.hitCount += this.projectiles.hits.drain(this.onHit);
+    this.hitCount += this.projectiles.hits.drain(this.applyAndNotify);
     this.tick++; this.time += dt;
   }
 

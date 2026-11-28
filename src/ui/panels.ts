@@ -166,7 +166,7 @@ acts.land = (id: string) => { const s = body.sites.find(x => x.id === id)!; land
 
 function land(s: Site) {
   site = s; tab = 'overview'; msgs = [];
-  const p = app.world.player; p.vx = p.vz = 0;
+  const p = app.world.player; p.vx = p.vz = 0; app.world.refuel();
   if (s.fee) payLandingFee(s.fee);
   P.day += 1;
   bus.emit('docked', { stationId: s.id });

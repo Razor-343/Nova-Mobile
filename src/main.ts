@@ -45,8 +45,8 @@ app.startGame = async (name: string | null) => {
   }
   let last = performance.now();
   const loop = (now: number) => {
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (!world.paused) { world.update(dt); world.render(dt); updateHud(); }
+    const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
+    if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

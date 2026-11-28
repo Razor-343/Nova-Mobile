@@ -23,6 +23,7 @@ export function initHud(world: World) {
         <div class="hb"><label>HU</label><span><i id="b-hu" style="background:#ff9a4a"></i></span></div>
         <div class="hb"><label>EN</label><span><i id="b-en" style="background:#b6f04a"></i></span></div>
         <div class="hb"><label>FU</label><span><i id="b-fu" style="background:#c09aff"></i></span></div>
+        <div class="hb" title="Delta-v: velocity change left in the reaction-mass tank"><label>ΔV</label><span><i id="b-dv" style="background:#7de0c0"></i></span></div>
       </div>
       <div id="info"><b id="i-sys"></b> · Day <span id="i-day"></span><br><span id="i-cr"></span> cr<br><span id="i-sp"></span> u/s <i class="cz" id="i-cz"></i></div>
     </div>
@@ -36,7 +37,7 @@ export function initHud(world: World) {
     <div id="btns">
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
       <div class="rowb"><button data-h="zoomin">+</button><button data-h="zoomout">−</button><button data-h="auto" id="k-auto">${i18n('hud.auto')}</button><button data-h="cruise" id="k-cruise">${i18n('hud.cruise')}</button></div>
-      <div class="rowb"><button data-h="target" class="mid">${i18n('hud.target')}</button><button id="k-msl" class="mid">${i18n('hud.missile')}</button><button id="k-fire" class="fire">${i18n('hud.fire')}</button></div>
+      <div class="rowb"><button data-h="assist" id="k-assist" class="on">${i18n('hud.assist')}</button><button data-h="target" class="mid">${i18n('hud.target')}</button><button id="k-msl" class="mid">${i18n('hud.missile')}</button><button id="k-fire" class="fire">${i18n('hud.fire')}</button></div>
     </div>`;
   radar = ($('radar') as HTMLCanvasElement).getContext('2d')!;
   for (let i = 0; i < 14; i++) { const d = document.createElement('div'); d.className = 'lbl'; $('labels').appendChild(d); labels.push(d); }
@@ -44,7 +45,7 @@ export function initHud(world: World) {
   const tap: Record<string, () => void> = {
     galaxy: galaxyScreen, system: systemScreen, menu: () => menuScreen('ship'),
     zoomin: () => { w.camH = clamp(w.camH * 0.7, 70, 9000); }, zoomout: () => { w.camH = clamp(w.camH * 1.4, 70, 9000); },
-    auto: toggleAuto, cruise: toggleCruise, target: () => w.cycleTarget(),
+    auto: toggleAuto, cruise: toggleCruise, assist: toggleAssist, target: () => w.cycleTarget(),
   };
   $('hud').addEventListener('click', e => { const el = (e.target as HTMLElement).closest('[data-h]') as HTMLElement; if (el) tap[el.dataset.h!](); });
   $('radar').addEventListener('click', systemScreen);
@@ -63,6 +64,7 @@ function toggleAuto() {
   if (!w.nav) { app.toast(i18n('hud.noDestination')); return; }
   w.autopilot = !w.autopilot; if (!w.autopilot) w.cruise = false;
 }
+function toggleAssist() { w.assist = !w.assist; app.toast(i18n(w.assist ? 'hud.assistOn' : 'hud.assistOff')); }
 function toggleCruise() {
   if (w.cruise) { w.cruise = false; return; }
   if (w.hostileNear(2200)) { app.toast(i18n('hud.cruiseBlocked')); return; }
@@ -121,6 +123,7 @@ function initKeys() {
     if (e.repeat) return;
     if (e.code === 'Tab') { w.cycleTarget(); e.preventDefault(); }
     else if (e.code === 'KeyC') toggleCruise();
+    else if (e.code === 'KeyZ') toggleAssist();
     else if (e.code === 'KeyG') toggleAuto();
     else if (e.code === 'KeyE' || e.code === 'Enter') contextAction();
     else if (e.code === 'KeyM') galaxyScreen();
@@ -143,13 +146,13 @@ let frame = 0;
 export function updateHud() {
   const p = w.player, st = p.st; frame++;
   const setW = (id: string, v: number) => css($(id), 'width', clamp(v * 100, 0, 100) + '%');
-  setW('b-sh', st.shieldMax ? p.shield / st.shieldMax : 0); setW('b-hu', p.hull / st.hullMax); setW('b-en', p.energy / st.ecap); setW('b-fu', P.fuel / st.fuelMax);
+  setW('b-sh', st.shieldMax ? p.shield / st.shieldMax : 0); setW('b-hu', p.hull / st.hullMax); setW('b-en', p.energy / st.ecap); setW('b-fu', P.fuel / st.fuelMax); setW('b-dv', w.deltaV() / w.deltaVFull());
   const sys = w.det.sys;
   if (frame % 6 === 0) {
     const sp = Math.hypot(p.vx, p.vz);
     txt($('i-sys'), sys.name); txt($('i-day'), String(P.day)); txt($('i-cr'), fmt(P.credits)); txt($('i-sp'), fmt(sp));
     txt($('i-cz'), w.jumping > 0 ? 'JUMP' : p.cruiseF > 0.1 ? 'CRUISE' : '');
-    $('k-auto').classList.toggle('on', w.autopilot); $('k-cruise').classList.toggle('on', w.cruise);
+    $('k-assist').classList.toggle('on', w.assist); $('b-dv').parentElement!.parentElement!.title = `Delta-v ${fmt(w.deltaV())} u/s`; $('k-auto').classList.toggle('on', w.autopilot); $('k-cruise').classList.toggle('on', w.cruise);
     // context button
     const c = w.context, cb = $('k-ctx');
     if (c.label) { css(cb, 'display', 'block'); txt($('k-ctx-l'), c.label); txt($('k-ctx-s'), c.kind === 'body' ? c.body!.name : c.hint || ''); cb.classList.toggle('off', !c.kind); } else css(cb, 'display', 'none');

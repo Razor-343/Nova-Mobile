@@ -36,7 +36,7 @@ addLocale('en', {
   'death.new': 'New game',
   // HUD
   'hud.map': 'MAP', 'hud.system': 'SYSTEM', 'hud.ship': 'SHIP',
-  'hud.auto': 'AUTO', 'hud.cruise': 'CRUISE', 'hud.target': 'TGT', 'hud.missile': 'MSL', 'hud.fire': 'FIRE',
+  'hud.auto': 'AUTO', 'hud.cruise': 'CRUISE', 'hud.target': 'TGT', 'hud.missile': 'MSL', 'hud.fire': 'FIRE', 'hud.assist': 'ASSIST', 'hud.assistOn': 'Flight assist on', 'hud.assistOff': 'Flight assist off: pure Newtonian drift',
   'hud.noDestination': 'No destination. Tap a world or use SYSTEM.',
   'hud.cruiseBlocked': 'Cruise drive disrupted: hostile contact nearby',
   'hud.cannotJump': 'Cannot jump: {reason}',
