@@ -23,17 +23,17 @@ export function initHud(world: World) {
         <div class="hb"><label>EN</label><span><i id="b-en" style="background:#b6f04a"></i></span></div>
         <div class="hb"><label>FU</label><span><i id="b-fu" style="background:#c09aff"></i></span></div>
       </div>
-      <div id="info"></div>
+      <div id="info"><b id="i-sys"></b> · Day <span id="i-day"></span><br><span id="i-cr"></span> cr<br><span id="i-sp"></span> u/s <i class="cz" id="i-cz"></i></div>
     </div>
     <div id="topbtns"><button data-h="galaxy">MAP</button><button data-h="system">SYSTEM</button><button data-h="menu">SHIP</button></div>
     <canvas id="radar" width="240" height="240"></canvas>
-    <div id="tgt"></div>
-    <div id="navbox"></div>
+    <div id="tgt"><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
+    <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
     <div id="labels"></div>
-    <div id="arrow-nav" class="arrow"></div><div id="arrow-tgt" class="arrow t"></div><div id="bracket"></div>
-    <div id="stick"><i></i></div>
+    <div id="arrow-nav" class="arrow"><i>▲</i><span></span></div><div id="arrow-tgt" class="arrow t"><i>▲</i><span></span></div><div id="bracket"></div>
+    <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
-      <button id="k-ctx" class="ctx"></button>
+      <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
       <div class="rowb"><button data-h="zoomin">+</button><button data-h="zoomout">−</button><button data-h="auto" id="k-auto">AUTO</button><button data-h="cruise" id="k-cruise">CRUISE</button></div>
       <div class="rowb"><button data-h="target" class="mid">TGT</button><button id="k-msl" class="mid">MSL</button><button id="k-fire" class="fire">FIRE</button></div>
     </div>`;
@@ -129,36 +129,55 @@ function initKeys() {
   window.addEventListener('keyup', e => { const k = map[e.code]; if (k) (w.input as any)[k] = false; });
 }
 
+// The HUD markup is built once in initHud. Per frame we only write values that changed, and never innerHTML.
+const last = new WeakMap<Element, Record<string, string>>();
+function put(el: Element, key: string, v: string, write: () => void) {
+  let m = last.get(el); if (!m) last.set(el, m = {});
+  if (m[key] !== v) { m[key] = v; write(); }
+}
+const txt = (el: Element, v: string) => put(el, 'text', v, () => { el.textContent = v; });
+const css = (el: HTMLElement, prop: 'color' | 'background' | 'width' | 'display' | 'transform' | 'borderColor', v: string) => put(el, prop, v, () => { el.style[prop] = v; });
+
 let frame = 0;
 export function updateHud() {
   const p = w.player, st = p.st; frame++;
-  const setW = (id: string, v: number) => { $(id).style.width = clamp(v * 100, 0, 100) + '%'; };
+  const setW = (id: string, v: number) => css($(id), 'width', clamp(v * 100, 0, 100) + '%');
   setW('b-sh', st.shieldMax ? p.shield / st.shieldMax : 0); setW('b-hu', p.hull / st.hullMax); setW('b-en', p.energy / st.ecap); setW('b-fu', P.fuel / st.fuelMax);
   const sys = w.det.sys;
   if (frame % 6 === 0) {
     const sp = Math.hypot(p.vx, p.vz);
-    $('info').innerHTML = `<b>${sys.name}</b> · Day ${P.day}<br>${fmt(P.credits)} cr<br>${fmt(sp)} u/s${p.cruiseF > 0.1 ? ' <i class="cz">CRUISE</i>' : ''}${w.jumping > 0 ? ' <i class="cz">JUMP</i>' : ''}`;
+    txt($('i-sys'), sys.name); txt($('i-day'), String(P.day)); txt($('i-cr'), fmt(P.credits)); txt($('i-sp'), fmt(sp));
+    txt($('i-cz'), w.jumping > 0 ? 'JUMP' : p.cruiseF > 0.1 ? 'CRUISE' : '');
     $('k-auto').classList.toggle('on', w.autopilot); $('k-cruise').classList.toggle('on', w.cruise);
     // context button
     const c = w.context, cb = $('k-ctx');
-    if (c.label) { cb.style.display = 'block'; cb.innerHTML = `${c.label}<small>${c.kind === 'body' ? c.body!.name : c.hint || ''}</small>`; cb.classList.toggle('off', !c.kind); } else cb.style.display = 'none';
+    if (c.label) { css(cb, 'display', 'block'); txt($('k-ctx-l'), c.label); txt($('k-ctx-s'), c.kind === 'body' ? c.body!.name : c.hint || ''); cb.classList.toggle('off', !c.kind); } else css(cb, 'display', 'none');
     // target panel
     const t = w.target;
     if (t) {
-      const d = Math.hypot(t.x - p.x, t.z - p.z);
-      if (isShip(t)) {
+      const d = Math.hypot(t.x - p.x, t.z - p.z), hl = $('t-hl'), ship = isShip(t);
+      if (ship) {
         const host = w.hostile(p, t);
-        $('tgt').innerHTML = `<b style="color:${host ? '#ff6a5a' : hex(FACTION[t.faction].color)}">${t.name}</b><small>${t.def.cls} · ${host ? 'HOSTILE' : FACTION[t.faction].short} · ${fmt(d)} u</small>
-          <span class="tb"><i style="width:${t.st.shieldMax ? t.shield / t.st.shieldMax * 100 : 0}%;background:#4fb8ff"></i></span><span class="tb"><i style="width:${Math.max(0, t.hull / t.st.hullMax * 100)}%;background:#ff9a4a"></i></span>`;
-      } else $('tgt').innerHTML = `<b>Asteroid</b><small>${(t as Roid).type} · ${fmt(d)} u</small><span class="tb"><i style="width:${(t as Roid).hp / ((t as Roid).r * 9) * 100}%;background:#c0b0a0"></i></span>`;
-      $('tgt').style.display = 'block';
-    } else $('tgt').style.display = 'none';
-    const n = w.nav;
-    if (n) { $('navbox').style.display = 'block'; $('navbox').innerHTML = `<b>${n.name}</b><small>${fmt(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))} u${w.autopilot ? ' · AUTOPILOT' : ''}</small>`; } else $('navbox').style.display = 'none';
-    const hop = w.nextHop(); if (!n && hop >= 0) { $('navbox').style.display = 'block'; $('navbox').innerHTML = `<b>Route: ${galaxy()[P.routeTo!].name}</b><small>next jump ${galaxy()[hop].name}</small>`; }
+        css($('t-name'), 'color', host ? '#ff6a5a' : hex(FACTION[t.faction].color)); txt($('t-name'), t.name);
+        txt($('t-sub'), `${t.def.cls} · ${host ? 'HOSTILE' : FACTION[t.faction].short} · ${fmt(d)} u`);
+        css($('t-sh'), 'width', (t.st.shieldMax ? t.shield / t.st.shieldMax * 100 : 0) + '%');
+        css(hl, 'width', Math.max(0, t.hull / t.st.hullMax * 100) + '%'); css(hl, 'background', '#ff9a4a');
+      } else {
+        const r = t as Roid; css($('t-name'), 'color', ''); txt($('t-name'), 'Asteroid'); txt($('t-sub'), `${r.type} · ${fmt(d)} u`);
+        css(hl, 'width', r.hp / (r.r * 9) * 100 + '%'); css(hl, 'background', '#c0b0a0');
+      }
+      css($('t-shb'), 'display', ship ? 'block' : 'none');
+      css($('tgt'), 'display', 'block');
+    } else css($('tgt'), 'display', 'none');
+    const n = w.nav, hop = w.nextHop();
+    if (n) { css($('navbox'), 'display', 'block'); txt($('n-name'), n.name); txt($('n-sub'), `${fmt(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))} u${w.autopilot ? ' · AUTOPILOT' : ''}`); }
+    else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
+    else css($('navbox'), 'display', 'none');
+    if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed}`; })());
   }
   drawRadar(); drawMarkers();
 }
+const debugOn = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 
 function drawRadar() {
   const x = radar, S = 240, p = w.player;
@@ -202,17 +221,17 @@ function drawMarkers() {
   }
   on.sort((a, b) => a.d - b.d);
   labels.forEach((el, i) => {
-    const o = on[i]; if (!o) { el.style.display = 'none'; return; }
-    el.style.display = 'block'; el.style.transform = `translate(${o.s.x}px,${o.s.y}px) translate(-50%,8px)`;
-    el.textContent = o.b.name; el.classList.toggle('nav', o.b === w.nav);
+    const o = on[i]; if (!o) { css(el, 'display', 'none'); return; }
+    css(el, 'display', 'block'); css(el, 'transform', `translate(${o.s.x}px,${o.s.y}px) translate(-50%,8px)`);
+    txt(el, o.b.name); el.classList.toggle('nav', o.b === w.nav);
   });
   const edge = (el: HTMLElement, tx: number, tz: number, show: boolean, text: string) => {
     const s = show ? w.project(tx, 0, tz) : null;
     const off = show && (!s || s.x < 30 || s.y < 60 || s.x > W - 30 || s.y > H - 60);
-    if (!off) { el.style.display = 'none'; return; }
+    if (!off) { css(el, 'display', 'none'); return; }
     const a = Math.atan2(tz - p.z, tx - p.x); const R = Math.min(W, H) * 0.36;
-    el.style.display = 'block'; el.style.transform = `translate(${W / 2 + Math.cos(a) * R}px,${H / 2 + Math.sin(a) * R}px) translate(-50%,-50%)`;
-    el.innerHTML = `<i style="transform:rotate(${a + Math.PI / 2}rad)">▲</i><span>${text}</span>`;
+    css(el, 'display', 'block'); css(el, 'transform', `translate(${W / 2 + Math.cos(a) * R}px,${H / 2 + Math.sin(a) * R}px) translate(-50%,-50%)`);
+    css(el.firstElementChild as HTMLElement, 'transform', `rotate(${a + Math.PI / 2}rad)`); txt(el.lastElementChild!, text);
   };
   const n = w.nav; edge($('arrow-nav'), n ? n.x : 0, n ? n.z : 0, !!n, n ? `${n.name} ${fmt(Math.hypot(n.x - p.x, n.z - p.z))}` : '');
   const t = w.target as Ship | Roid | null; edge($('arrow-tgt'), t ? t.x : 0, t ? t.z : 0, !!t, t ? fmt(Math.hypot(t.x - p.x, t.z - p.z)) : '');
@@ -220,7 +239,7 @@ function drawMarkers() {
   const ts = t ? w.project(t.x, 0, t.z) : null;
   if (t && ts) {
     const size = clamp((isShip(t) ? t.radius : (t as Roid).r) * 2.6 * (H / w.camHNow) * 0.9, 26, 220);
-    br.style.display = 'block'; br.style.width = br.style.height = size + 'px'; br.style.transform = `translate(${ts.x - size / 2}px,${ts.y - size / 2}px)`;
-    br.style.borderColor = isShip(t) && w.hostile(p, t) ? '#ff5040' : '#40e0ff';
-  } else br.style.display = 'none';
+    css(br, 'display', 'block'); css(br, 'width', size + 'px'); css(br, 'transform', `translate(${ts.x - size / 2}px,${ts.y - size / 2}px)`);
+    br.style.height = size + 'px'; css(br, 'borderColor', isShip(t) && w.hostile(p, t) ? '#ff5040' : '#40e0ff');
+  } else css(br, 'display', 'none');
 }

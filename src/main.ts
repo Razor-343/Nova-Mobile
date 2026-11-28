@@ -48,7 +48,7 @@ app.startGame = (name: string | null) => {
   requestAnimationFrame(loop);
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  (window as any).__game = { world, P: () => P, galaxy, systemDetail }; // handle for debugging and automated tests
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail }; // debug handle, dev server only
 };
 
 initPanels();

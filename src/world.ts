@@ -5,6 +5,7 @@ import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, C
 import { Body, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
 import { P, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from './state';
 import { RNG, TAU, clamp, angDiff, hashStr } from './util';
+import { disposeObject, removeAndDispose, keep, resourceCounts } from './resources';
 import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometry, glowSprite, shipLength, ROID_COLORS } from './meshes';
 
 export interface Ship {
@@ -43,13 +44,14 @@ export class World {
   private stars!: THREE.Points;
   private dust!: THREE.Points; private dustSeed = new Float32Array(0);
   private nextId = 1; private spawnT = 4; private ambushT = 30; private rng = new RNG(Date.now() & 0xffffff);
-  private boltGeo = new THREE.BoxGeometry(1, 1, 1);
+  private boltGeo = keep(new THREE.BoxGeometry(1, 1, 1));
   private mats = new Map<number, THREE.MeshBasicMaterial>();
   private fullToast = 0; private heatToast = 0;
   private lean = [0, 0, 0, 0]; private camInit = false;
 
-  constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+  /** `renderer` is injectable so tests can run without WebGL. */
+  constructor(canvas: HTMLCanvasElement, renderer?: THREE.WebGLRenderer) {
+    this.renderer = renderer ?? new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.resize();
@@ -63,7 +65,7 @@ export class World {
   // ------------------------------------------------------------ system loading
 
   load(sysId: number, from = -1) {
-    this.scene.traverse(o => { const m = o as THREE.Mesh; if (m.geometry && m.geometry !== this.boltGeo) m.geometry.dispose(); });
+    disposeObject(this.scene); // geometry, materials and textures; shared bolt resources are kept
     this.scene.clear();
     this.ships = []; this.shots = []; this.roids = []; this.pickups = []; this.fx = []; this.bodyMesh = [];
     this.target = null; this.nav = null; this.autopilot = false; this.cruise = false; this.jumping = 0;
@@ -138,8 +140,8 @@ export class World {
 
   /** Rebuild the player's ship after buying a hull or changing modules. */
   refit() {
-    const p = this.player; const old = p.mesh; this.scene.remove(old);
-    for (const w of p.weapons) if (w.beam) this.scene.remove(w.beam);
+    const p = this.player; removeAndDispose(p.mesh);
+    for (const w of p.weapons) if (w.beam) removeAndDispose(w.beam);
     const keep = { x: p.x, z: p.z, rot: p.rot };
     this.ships = this.ships.filter(s => s !== p);
     this.player = this.makeShip(SHIP[P.ship], P.mods, 'player', P.name, 0x40e0ff, null);
@@ -248,7 +250,7 @@ export class World {
     this.updateRoids(dt);
     this.updatePickups(dt);
     this.updateFx(dt);
-    this.ships = this.ships.filter(s => { if (s.dead) { this.scene.remove(s.mesh); for (const w of s.weapons) if (w.beam) this.scene.remove(w.beam); } return !s.dead; });
+    this.ships = this.ships.filter(s => { if (s.dead) { removeAndDispose(s.mesh); for (const w of s.weapons) if (w.beam) removeAndDispose(w.beam); } return !s.dead; });
     if (this.target && (this.target as any).dead) this.target = null;
     this.spawnTick(dt);
     this.updateContext();
@@ -434,7 +436,7 @@ export class World {
 
   private mat(color: number) {
     let m = this.mats.get(color);
-    if (!m) { m = new THREE.MeshBasicMaterial({ color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }); this.mats.set(color, m); }
+    if (!m) { m = keep(new THREE.MeshBasicMaterial({ color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); this.mats.set(color, m); }
     return m;
   }
 
@@ -527,7 +529,7 @@ export class World {
         if ((o.x - sh.x) ** 2 + (o.z - sh.z) ** 2 < o.r * o.r) { this.hitRoid(o, sh.w.dmg * (sh.w.mining ?? 0.15), sh.owner); sh.life = 0; this.flash(sh.x, sh.z, 0xc0b0a0, 14, 0.2); break; }
       }
     }
-    this.shots = this.shots.filter(s => { if (s.life <= 0) this.scene.remove(s.mesh); return s.life > 0; });
+    this.shots = this.shots.filter(s => { if (s.life <= 0) removeAndDispose(s.mesh); return s.life > 0; });
   }
 
   damage(s: Ship, amt: number, w: WeaponDef | null, by: Ship | null) {
@@ -587,7 +589,7 @@ export class World {
     };
     while (o.acc >= 55) { o.acc -= 55; if (by.isPlayer || this.rng.chance(0.3)) drop(); }
     if (o.hp <= 0) {
-      o.dead = true; this.scene.remove(o.mesh); this.flash(o.x, o.z, 0xb0a090, o.r * 4, 0.6);
+      o.dead = true; removeAndDispose(o.mesh); this.flash(o.x, o.z, 0xb0a090, o.r * 4, 0.6);
       for (let i = 0; i < 1 + Math.floor(o.r / 12); i++) drop();
       if (by.isPlayer) P.depleted[o.field.id] = (P.depleted[o.field.id] || 0) + 1;
     }
@@ -615,7 +617,7 @@ export class World {
         else if (P.clock - this.fullToast > 5) { this.fullToast = P.clock; this.on.toast('Cargo hold full'); }
       }
     }
-    this.pickups = this.pickups.filter(k => { if (k.life <= 0) this.scene.remove(k.mesh); return k.life > 0; });
+    this.pickups = this.pickups.filter(k => { if (k.life <= 0) removeAndDispose(k.mesh); return k.life > 0; });
   }
 
   flash(x: number, z: number, color: number, size: number, life = 0.5) {
@@ -624,7 +626,7 @@ export class World {
   }
   private updateFx(dt: number) {
     for (const f of this.fx) { f.life -= dt; const t = 1 - f.life / f.max; const sc = f.grow * (0.3 + t * 0.7); f.s.scale.set(sc, sc, 1); (f.s.material as THREE.SpriteMaterial).opacity = 1 - t; }
-    this.fx = this.fx.filter(f => { if (f.life <= 0) { this.scene.remove(f.s); f.s.material.dispose(); } return f.life > 0; });
+    this.fx = this.fx.filter(f => { if (f.life <= 0) removeAndDispose(f.s); return f.life > 0; });
   }
 
   // ------------------------------------------------------------ context actions and jumps
@@ -763,6 +765,8 @@ export class World {
     }
     this.renderer.render(this.scene, this.camera);
   }
+  /** Debug counter of live GPU resources (see resources.ts). */
+  gpuCounts() { return resourceCounts(this.renderer); }
   bodyY(b: Body) { return BODY_SINK(b); }
 }
 

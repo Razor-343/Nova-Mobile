@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { ShipDef } from './data';
 import { Body } from './galaxy';
+import { keep } from './resources';
 import { RNG, makeNoise, hashStr, lerp, clamp, TAU } from './util';
 
 const texCache = new Map<string, THREE.Texture>();
@@ -12,7 +13,7 @@ export function glowTexture(): THREE.Texture {
   const g = c.getContext('2d')!; const grd = g.createRadialGradient(64, 64, 0, 64, 64, 64);
   grd.addColorStop(0, 'rgba(255,255,255,1)'); grd.addColorStop(0.25, 'rgba(255,255,255,0.55)'); grd.addColorStop(0.6, 'rgba(255,255,255,0.12)'); grd.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grd; g.fillRect(0, 0, 128, 128);
-  const t = new THREE.CanvasTexture(c); texCache.set('glow', t); return t;
+  const t = keep(new THREE.CanvasTexture(c)); texCache.set('glow', t); return t;
 }
 
 export function glowSprite(color: number, size: number, opacity = 1): THREE.Sprite {
@@ -213,6 +214,7 @@ export function planetTexture(b: Body): THREE.Texture {
   }
   ctx.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping;
+  t.addEventListener('dispose', () => texCache.delete(key));
   texCache.set(key, t); return t;
 }
 
@@ -221,7 +223,7 @@ export function planetMesh(b: Body): THREE.Group {
   const lava = b.sub === 'lava';
   const mat = new THREE.MeshStandardMaterial({ map: planetTexture(b), roughness: 0.95, metalness: 0, emissive: lava ? 0xff5010 : 0x000000, emissiveIntensity: lava ? 0.35 : 0, emissiveMap: lava ? planetTexture(b) : null });
   const sphere = new THREE.Mesh(new THREE.SphereGeometry(b.radius, 40, 26), mat);
-  sphere.rotation.x = -1.15; g.add(sphere); // tip the pole away from the camera so the texture seam is hidden g.userData.spin = sphere;
+  sphere.rotation.x = -1.15; g.add(sphere); g.userData.spin = sphere; // tip the pole away from the camera so the texture seam is hidden
   const atmo: Record<string, number> = { terran: 0x6aa8ff, ocean: 0x6ab8ff, jungle: 0x8fd8a0, toxic: 0xd8e070, gas: 0xf0c890, icegiant: 0x9fe0f0, desert: 0xe0b080, lava: 0xff6030 };
   if (atmo[b.sub]) {
     const a = new THREE.Mesh(new THREE.SphereGeometry(b.radius * 1.06, 32, 20), new THREE.MeshBasicMaterial({ color: atmo[b.sub], transparent: true, opacity: 0.16, side: THREE.BackSide, blending: THREE.AdditiveBlending, depthWrite: false }));
