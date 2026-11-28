@@ -107,7 +107,9 @@ export const HULL_RANK_BY_CLASS: Record<number, number> = { 1: 1, 2: 3, 3: 6, 4:
 /** Per-hull overrides of the class gate, by hull id. */
 export const HULL_RANK_OVERRIDE: Record<string, number> = { stiletto: 2, halberd: 3 };
 /** Minimum rank to accept each mission type. Faction contracts carry their own `minRank`. */
-export const MISSION_RANK: Record<string, number> = { delivery: 1, passenger: 1, mining: 1, survey: 1, bounty: 2, smuggle: 3 };
+export const MISSION_RANK: Record<string, number> = { delivery: 1, passenger: 1, mining: 1, survey: 1, bounty: 1, smuggle: 3 };
+/** Minimum rank to take a bounty on a hull of each size class (on top of MISSION_RANK.bounty). */
+export const BOUNTY_RANK_BY_CLASS: Record<number, number> = { 1: 1, 2: 2, 3: 4, 4: 6, 5: 8, 6: 10 };
 
 // ---------------------------------------------------------------- reputation tiers
 

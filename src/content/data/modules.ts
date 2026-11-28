@@ -207,6 +207,21 @@ const LEGACY_REFS: Record<string, [string, string]> = {
 };
 for (const m of MODULES) { const r = LEGACY_REFS[m.fam]; if (r && !m.ref) m.ref = { analogue: r[0], researchDoc: `docs/research/modules-${r[1]}.md` }; }
 
+// Faction modules (design 9.2): sold only to pilots a faction trusts (sim/progression.ts moduleAccess). Each is its own family,
+// so autoFit never hands them to NPCs or stock loadouts.
+const FACTION_MODULES: [string, string, Slot, number, number, number, string, Record<string, number>, string, ModuleDef['kind']?][] = [
+  ['concord', 'Concord Aegis Lattice', 'D', 26000, 8, -14, 'A patrol-grade barrier with fast recovery, issued to trusted couriers.', { shield: 240, regen: 9 }, 'SR2S superconducting active shield study (CERN/EU FP7, 2013-15)'],
+  ['hegemony', 'Hegemony Warplate', 'D', 24000, 16, 0, 'Layered armour from Hegemony yards. Heavy, and it shows nothing to a gun.', { hull: 320, resist: 0.08 }, 'Chobham-type ceramic and steel laminate armour', 'armour'],
+  ['combine', 'Combine Bonded Hold', 'U', 18000, 5, 0, 'A sealed, bonded cargo frame that holds more than its size suggests.', { cargo: 70 }, 'ISO intermodal container and TIR customs-sealed transport'],
+  ['freehold', 'Freehold Long-Burn Cell', 'C', 16000, 6, 0, 'Frontier fuel cells that stretch a tank across the empty systems.', { fuel: 6, jump: 0.06 }, 'Centaur upper-stage balloon tanks (stainless steel, pressure-stabilised)'],
+  ['covenant', 'Covenant Reliquary Scanner', 'U', 22000, 3, -4, 'A scholar-monk survey suite that reads ruins and rock in fine detail.', { scan: 3, probes: 1 }, 'Mars Reconnaissance Orbiter SHARAD subsurface radar and CRISM spectrometer'],
+  ['drift', 'Driftborn Belt Rig', 'U', 20000, 8, -4, 'A clan mining rig: a drill head and a tractor tuned for loose ore.', { drill: 2, tractor: 80 }, 'OSIRIS-REx TAGSAM sampling head (Bennu, 2020)'],
+];
+for (const [faction, name, slot, cost, mass, power, desc, s, analogue, kind] of FACTION_MODULES) MODULES.push({
+  id: `fac_${faction}`, name, slot, size: 2, cost, mass, power, tech: 3, desc, fam: `fac_${faction}`, s, faction, core: true,
+  ...(kind ? { kind } : {}), ref: { analogue, researchDoc: 'docs/research/modules-faction.md' },
+});
+
 MODULES.push(...weaponModules());
 
 export const MODULE: Record<string, ModuleDef> = Object.fromEntries(MODULES.map(m => [m.id, m]));

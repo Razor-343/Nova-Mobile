@@ -2,10 +2,10 @@
 // the numbers live in content/data/progression.ts. UI subscribes to rankUp / perkUnlocked / repTierChanged / xpGained.
 import {
   SkillTrack, SKILL_TRACKS, MAX_RANK, RANK_XP, PERK_XP, PERKS, PerkDef, PerkFx, BASE_FX, BASE_WINGMEN,
-  HULL_RANK_BY_CLASS, HULL_RANK_OVERRIDE, MISSION_RANK, RepTier, REP_TIERS, REP_HOSTILE_MAX, REP_TIER_MIN, REP_UNLOCKS, RepUnlocks,
+  HULL_RANK_BY_CLASS, HULL_RANK_OVERRIDE, MISSION_RANK, BOUNTY_RANK_BY_CLASS, RepTier, REP_TIERS, REP_HOSTILE_MAX, REP_TIER_MIN, REP_UNLOCKS, RepUnlocks,
   FACTION_TITLES, REP_TIER_NAME, TRACK_NAME,
 } from '../content/data/progression';
-import { FACTION } from '../content/tables';
+import { FACTION, SHIP } from '../content/tables';
 import type { ShipDef, ModuleDef } from '../content/tables';
 import { bus, GameEvents } from '../core/events';
 import type { Player, Mission } from './game/state';
@@ -85,7 +85,11 @@ export function hullRank(d: ShipDef): number {
   const base = d.variantOf ?? d.id;
   return HULL_RANK_OVERRIDE[d.id] ?? HULL_RANK_OVERRIDE[base] ?? HULL_RANK_BY_CLASS[d.sizeClass] ?? 1;
 }
-export function missionRank(m: Pick<Mission, 'type' | 'minRank'>): number { return Math.max(MISSION_RANK[m.type] ?? 1, m.minRank ?? 1); }
+/** Rank a mission needs: its type's gate, a bounty target's size class, and any contract-specific minimum. */
+export function missionRank(m: Pick<Mission, 'type' | 'minRank' | 'targetShip'>): number {
+  const target = m.type === 'bounty' && m.targetShip ? SHIP[m.targetShip] : undefined;
+  return Math.max(MISSION_RANK[m.type] ?? 1, m.minRank ?? 1, target ? BOUNTY_RANK_BY_CLASS[target.sizeClass] ?? 1 : 1);
+}
 const rankMsg = (need: number) => `Requires pilot rank ${need}`;
 
 // ---------------------------------------------------------------- reputation tiers
@@ -136,7 +140,7 @@ export function moduleAccess(p: Pick<Player, 'rep'>, m: ModuleDef): string {
   return '';
 }
 /** Returns '' if the player's rank and standing allow mission `m`. */
-export function missionAccess(p: Pick<Player, 'xp' | 'rep'>, m: Pick<Mission, 'type' | 'minRank' | 'faction' | 'exclusive'>): string {
+export function missionAccess(p: Pick<Player, 'xp' | 'rep'>, m: Pick<Mission, 'type' | 'minRank' | 'targetShip' | 'faction' | 'exclusive'>): string {
   const need = missionRank(m); if (rankOf(p) < need) return rankMsg(need);
   if (m.exclusive && tierIndex(factionTier(p, m.faction)) < tierIndex(m.exclusive)) return `Requires ${REP_TIER_NAME[m.exclusive]} standing with ${FACTION[m.faction]?.short ?? m.faction}`;
   return '';
@@ -148,15 +152,17 @@ export function missionAccess(p: Pick<Player, 'xp' | 'rep'>, m: Pick<Mission, 't
  * Estimated XP for a save made before progression existed, from what it records: kills, systems visited, bodies surveyed,
  * asteroid fields worked, rescues and wealth. Keeps veterans from restarting at rank 1 without inventing perks they never earned.
  */
+/** Most XP an old save is credited per track: rank 13 at most, so nobody is promoted past what the record shows. */
+const ESTIMATE_CAP = 2500;
 export function estimateXp(o: { kills?: unknown; visited?: unknown; scanned?: unknown; depleted?: unknown; credits?: unknown }): Record<SkillTrack, number> {
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
   const count = (v: unknown) => (Array.isArray(v) ? v.length : v && typeof v === 'object' ? Object.keys(v).length : 0);
   const sum = (v: unknown) => { let s = 0; if (v && typeof v === 'object' && !Array.isArray(v)) for (const k in v as object) s += n((v as any)[k]); return s; };
   const xp = emptyXp();
-  xp.combat = Math.min(6000, n(o.kills) * 30);
-  xp.exploration = Math.min(6000, Math.max(0, count(o.visited) - 1) * 15 + count(o.scanned) * 25);
-  xp.mining = Math.min(6000, sum(o.depleted) * 12);
-  xp.trade = Math.min(6000, Math.max(0, n(o.credits) - 6000) / 200);
+  xp.combat = Math.min(ESTIMATE_CAP, n(o.kills) * 30);
+  xp.exploration = Math.min(ESTIMATE_CAP, Math.max(0, count(o.visited) - 1) * 15 + count(o.scanned) * 25);
+  xp.mining = Math.min(ESTIMATE_CAP, sum(o.depleted) * 12);
+  xp.trade = Math.min(ESTIMATE_CAP, Math.max(0, n(o.credits) - 6000) / 200);
   for (const t of SKILL_TRACKS) xp[t] = Math.floor(xp[t]);
   return xp;
 }
