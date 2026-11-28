@@ -12,6 +12,7 @@
     "validate:content": "vitest run tests/content",
     "test:determinism": "vitest run tests/sim/determinism",
     "test:swept": "vitest run tests/sim/collision",
+    "balance": "vitest run tests/world/balance.sim.test.ts",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test"
   },

@@ -4,20 +4,43 @@ import { cr } from '../../core/util';
 import { bus } from '../../core/events';
 import { FACTION } from '../../content/tables';
 import { P, addCredits, addCargo, removeCargo, cargoFree, stats, computeStats, installBlock, unfitBlock, adjustRep, hasIllegal } from './state';
-import { price, stock, Site } from './galaxy';
+import { undisturbedPrice, stock, Site } from './galaxy';
+import { depthFactor, depthValue, recordTrade } from './market';
+import { startCustomsScan, resolveCustomsScan } from './law';
+import { AMMO_COST } from '../../content/data/world';
+
+/**
+ * Prices a trade of up to `qty` t tonne by tonne, walking market depth (10.2): each tonne bought raises the next
+ * tonne's price, each tonne sold lowers it. Buying stops at `budget`. Returns the tonnes and the total.
+ */
+export function tradeQuote(site: Site, id: string, qty: number, side: 'buy' | 'sell', budget = Infinity): { n: number; total: number } {
+  let v = depthValue(site, id, P.day), total = 0, n = 0;
+  const cut = side === 'sell' && stock(site).includes(id) ? 0.93 : 1;
+  const u = undisturbedPrice(site, id, P.day);
+  // A bought tonne is priced before it leaves the market, a sold tonne after it arrives, so buying a lot and selling
+  // it straight back walks the same prices and can never come out ahead.
+  for (; n < qty; n++) {
+    if (side === 'sell') v += 1;
+    const unit = Math.max(1, Math.round(u * depthFactor(site, id, v)));
+    const pr = side === 'sell' ? Math.round(unit * cut) : unit;
+    if (side === 'buy' && total + pr > budget) break;
+    total += pr; if (side === 'buy') v -= 1;
+  }
+  return { n, total };
+}
 
 /** Buys up to `qty` t. Returns the message to show, or '' on success. */
 export function buyCommodity(site: Site, id: string, qty: number): string {
-  const pr = price(site, id, P.day); const n = Math.min(qty, cargoFree(), Math.floor(P.credits / pr));
-  if (n <= 0) return cargoFree() <= 0 ? 'Your hold is full.' : 'You cannot afford that.';
-  addCargo(id, n); addCredits(-n * pr);
+  const q = tradeQuote(site, id, Math.max(0, Math.min(Math.floor(qty), cargoFree())), 'buy', P.credits);
+  if (q.n <= 0) return cargoFree() <= 0 ? 'Your hold is full.' : 'You cannot afford that.';
+  addCargo(id, q.n); addCredits(-q.total); recordTrade(site, id, q.n, 'buy');
   return '';
 }
 
 export function sellCommodity(site: Site, id: string, qty: number): void {
-  const n = Math.min(qty, P.cargo[id] || 0); if (n <= 0) return;
-  const pr = Math.round(price(site, id, P.day) * (stock(site).includes(id) ? 0.93 : 1));
-  removeCargo(id, n); addCredits(n * pr);
+  const n = Math.min(Math.floor(qty), P.cargo[id] || 0); if (n <= 0) return;
+  const q = tradeQuote(site, id, n, 'sell');
+  removeCargo(id, n); addCredits(q.total); recordTrade(site, id, n, 'sell');
 }
 
 /** Hull repair at 5 cr per point per hull size, as far as credits allow. */
@@ -63,24 +86,35 @@ export function sellModule(idx: number): string {
 export function payLandingFee(fee: number): number { const f = Math.min(P.credits, fee); addCredits(-f); return f; }
 
 /**
- * Customs on landing at a lawful market. `roll` is a uniform [0,1) number. Returns a message or '' when nothing applies.
+ * Customs on landing at a lawful market, for callers that do not show the scan choice (law.ts startCustomsScan is
+ * the minigame): a flagged ship complies. `roll` is a uniform [0,1) number. Returns a message or '' when nothing applies.
  */
 export function customsCheck(site: Site, roll: number): string {
-  const f = FACTION[site.faction]; const ill = hasIllegal();
-  if (!(ill && f && !f.pirate && !site.services.includes('black') && site.services.includes('market'))) return '';
-  if (roll < 0.55 * (1 - stats().stealth)) {
-    const fine = Math.min(P.credits, 400 * ill);
-    for (const k of Object.keys(P.cargo)) if (COMMODITY[k].illegal) delete P.cargo[k];
-    bus.emit('cargoChanged', {});
-    const failed = P.missions.filter(m => m.type === 'smuggle'); P.missions = P.missions.filter(m => m.type !== 'smuggle');
-    for (const m of failed) bus.emit('missionUpdated', { id: m.id, state: 'failed' });
-    addCredits(-fine); adjustRep(site.faction, -8);
-    return `Customs inspection: contraband seized and a fine of ${cr(fine)} levied.${failed.length ? ' Your smuggling contract is forfeit.' : ''}`;
-  }
-  return 'Customs waved you through without a second look.';
+  if (!hasIllegal()) return '';
+  const scan = startCustomsScan(site, roll);
+  return scan.options.length ? resolveCustomsScan('comply', roll).text : scan.text;
 }
 
-/** A magazine the rearm functions can read: the arena's CombatMount fits this shape. */
+/** A magazine the rearm functions can read: the arena's CombatMount fits this shape (lasers carry maxRounds = Infinity). */
 export interface RearmMount { rounds: number; readonly maxRounds: number; readonly ammo: { readonly price: number } }
-/** Credits to refill `mounts` to full (ISL-39 stub). */
-export function rearmCost(mounts: readonly RearmMount[]): number { void mounts; return 0; }
+/** Credits to refill `mounts` to full: every missing round at its ammo record's price (10.2: ammunition is a sink). */
+export function rearmCost(mounts: readonly RearmMount[]): number {
+  let n = 0; for (const m of mounts) if (Number.isFinite(m.maxRounds)) n += Math.max(0, m.maxRounds - m.rounds) * m.ammo.price * AMMO_COST.mult;
+  return Math.round(n);
+}
+/**
+ * Refills `mounts` (in order) as far as credits allow, charging per round. Rounds are free only when their price is 0.
+ * Returns what was paid and the message to show.
+ */
+export function rearm(mounts: RearmMount[]): { paid: number; msg: string } {
+  let paid = 0, short = false;
+  for (const m of mounts) {
+    if (!Number.isFinite(m.maxRounds)) continue; // lasers: no magazine
+    const miss = Math.max(0, m.maxRounds - m.rounds); if (!miss) continue;
+    const per = m.ammo.price * AMMO_COST.mult;
+    const k = per > 0 ? Math.min(miss, Math.floor((P.credits - paid) / per)) : miss;
+    m.rounds += k; paid += k * per; if (k < miss) short = true;
+  }
+  paid = Math.round(paid); addCredits(-Math.min(paid, P.credits));
+  return { paid, msg: paid ? `Magazines refilled for ${cr(paid)}.${short ? ' Some stay short: you cannot cover the rest.' : ''}` : short ? 'You cannot afford any ammunition.' : 'Magazines are full.' };
+}

@@ -1,0 +1,392 @@
+// Headless balance simulation (design 10.3). Three scripted agents (trader, miner, fighter) play the real sim code for
+// BALANCE.hours of play time: market prices with depth and events, the shipyard, fuel, repairs, landing fees, missions,
+// insurance and the world tick all run unchanged. Only the parts that need a pilot are abstracted, from the BALANCE
+// table in src/content/data/world.ts: how long docking, mining and fights take, how much ore a laser cuts, and what a
+// fight costs in ammunition and hull (calibrated against live Arena engagements in tests/world/balance.sim.test.ts).
+//
+// Run: `npm run balance` (prints the table) or `npm test` (tests/world/balance.sim.test.ts gates it in CI).
+// Deterministic: the galaxy seed, the agent seeds and the day decide everything; no wall clock, no Math.random.
+import { SHIP, MODULE, autoFit } from '../src/content/tables';
+import type { ShipDef } from '../src/content/tables';
+import { BALANCE, AMMO_COST } from '../src/content/data/world';
+import { RNG, clamp } from '../src/core/util';
+import { P, newPlayer, stats, shipValue, shipQuote, buyShip, jumpCostOf, cargoFree, computeStats, installBlock } from '../src/sim/game/state';
+import { galaxy, allSites, price, stock, systemDetail, route, undisturbedPrice, findSite, Site } from '../src/sim/game/galaxy';
+import { buyCommodity, sellCommodity, tradeQuote, repairHull, refuelShip, payLandingFee, installModule, sellModule } from '../src/sim/game/economy';
+import { syncWorld } from '../src/sim/game/worldTick';
+import { insureShip, insurancePremium } from '../src/sim/game/insurance';
+import { offers, accept, arriveAt, acceptBlock } from '../src/sim/game/missions';
+import { pickHull, pirateMaxSize } from '../src/sim/game/ai';
+import { depthScale, depthFactor, depthValue } from '../src/sim/game/market';
+import { SIZE_CLASS_NAME } from '../src/content/schema';
+
+export type Strategy = 'trader' | 'miner' | 'fighter';
+export const STRATEGIES: Strategy[] = ['trader', 'miner', 'fighter'];
+
+/** Bounty the arena puts on a pirate it spawns (arena.ts spawn(); tests/world/balance.sim.test.ts checks they agree). */
+export const pirateBounty = (def: ShipDef) => Math.round(def.cost * 0.04 + 300);
+/** Jump time in days between linked systems (arena.ts updateJump). */
+export const jumpDays = (a: number, b: number) => { const g = galaxy(); return 1 + Math.round(Math.hypot(g[b].x - g[a].x, g[b].y - g[a].y) / 90); };
+
+export interface Sample { h: number; day: number; credits: number; wealth: number; ship: string; tier: string }
+export interface Run {
+  strategy: Strategy; samples: Sample[];
+  ledger: Record<string, number>;       // credits by source: faucets positive, sinks negative
+  kills: number; ammo: number; bounty: number; ships: string[];
+}
+
+/** Days of jumping along the shortest route. */
+const travelDays = (from: number, to: number) => route(from, to).reduce((n, s, i, a) => n + jumpDays(i ? a[i - 1] : from, s), 0);
+/** Systems within `n` jumps of `sys` (including it). */
+function within(sys: number, n: number): number[] {
+  const g = galaxy(); const seen = new Set([sys]); let f = [sys];
+  for (let j = 0; j < n; j++) { const nx: number[] = []; for (const s of f) for (const l of g[s].links) if (!seen.has(l)) { seen.add(l); nx.push(l); } f = nx; }
+  return [...seen];
+}
+const markets = (sys: number) => allSites(sys).filter(s => s.services.includes('market') && !s.services.includes('black'));
+const legalStock = (s: Site) => stock(s).filter(c => c !== 'relics');
+const ORES = ['ferrous', 'rareearth', 'ice', 'crystal'];
+
+class Agent {
+  clock = 0; site: Site; rng: RNG; v0: number; nextSample = 0;
+  run: Run;
+  constructor(readonly strategy: Strategy, seed: number) {
+    const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
+    newPlayer(`Sim ${strategy}`, home.id);
+    this.rng = new RNG(`balance|${strategy}|${seed}`);
+    this.site = markets(home.id).find(s => s.kind === 'station') ?? markets(home.id)[0];
+    this.v0 = shipValue();
+    this.run = { strategy, samples: [], ledger: {}, kills: 0, ammo: 0, bounty: 0, ships: [P.ship] };
+    if (strategy === 'miner') this.fitMiningLaser();
+    this.sample();
+  }
+  /** Miners refit every weapon slot with the best mining laser the hull can mount and power (outfitter prices, real install rules). */
+  fitMiningLaser() {
+    const def = SHIP[P.ship];
+    for (let i = P.mods.length - 1; i >= 0; i--) if (MODULE[P.mods[i]]?.slot === 'W' && MODULE[P.mods[i]].fam !== 'mlaser') this.book('outfit', () => sellModule(i));
+    for (let n = 0; n < def.slots.W; n++) {
+      const id = ['mlaser3', 'mlaser2', 'mlaser1'].find(x => MODULE[x] && P.credits >= MODULE[x].cost && !installBlock(def, P.mods, MODULE[x]));
+      if (!id) break; this.book('outfit', () => installModule(id));
+    }
+  }
+  get hours() { return this.clock / BALANCE.daysPerHour; }
+  wealth() { return P.credits + shipValue() - this.v0; }
+  sample() {
+    while (this.hours >= this.nextSample) {
+      const d = SHIP[P.ship];
+      this.run.samples.push({ h: this.nextSample, day: P.day, credits: Math.round(P.credits), wealth: Math.round(this.wealth()), ship: d.name, tier: SIZE_CLASS_NAME[d.sizeClass] });
+      this.nextSample += SAMPLE_H;
+    }
+  }
+  book(label: string, fn: () => unknown) { const c = P.credits; fn(); this.run.ledger[label] = (this.run.ledger[label] ?? 0) + (P.credits - c); }
+  advance(days: number) {
+    this.clock += days; const day = 1 + Math.floor(this.clock);
+    if (day !== P.day) { P.day = day; syncWorld(); }
+    this.sample();
+  }
+  jump(to: number) {
+    const days = jumpDays(P.sys, to);
+    P.fuel -= jumpCostOf(stats()); P.sys = to; if (!P.visited.includes(to)) P.visited.push(to);
+    this.advance(days);
+  }
+  travel(sysId: number, onJump?: (sys: number) => void) { for (const s of route(P.sys, sysId)) { this.jump(s); onJump?.(s); } }
+  dock(site: Site) {
+    if (site.sysId !== P.sys) this.travel(site.sysId);
+    this.book('fees', () => payLandingFee(site.fee));
+    this.advance(BALANCE.dockDays);
+    this.book('repair', () => repairHull()); this.book('fuel', () => refuelShip());
+    this.book('missions', () => arriveAt(site));
+    this.site = site;
+  }
+
+  /** Buys the next hull on the ladder when it can, travelling up to three jumps to a yard that sells it. */
+  upgrade() {
+    const ladder = BALANCE.ladders[this.strategy]; const i = ladder.indexOf(P.ship);
+    const next = ladder[i + 1]; if (!next) return;
+    const d = SHIP[next]; const q = shipQuote(d, 5);
+    if (P.credits < q.net * (1 + BALANCE.upgradeReserve) + insurancePremium() * 4) return;
+    const yardOk = (s: Site) => s.services.includes('shipyard') && s.tech >= d.tech && !s.services.includes('black');
+    let yard = allSites(P.sys).find(yardOk);
+    if (!yard) {
+      const g = galaxy(); const seen = new Set([P.sys]); let frontier = [P.sys];
+      for (let j = 0; j < 3 && !yard; j++) {
+        const nxt: number[] = [];
+        for (const s of frontier) for (const l of g[s].links) if (!seen.has(l)) { seen.add(l); nxt.push(l); }
+        for (const s of nxt) { yard = allSites(s).find(yardOk); if (yard) break; }
+        frontier = nxt;
+      }
+    }
+    if (!yard) return;
+    for (const k of Object.keys(P.cargo)) this.book('trade', () => sellCommodity(this.site, k, P.cargo[k]));
+    this.dock(yard);
+    const r = { ok: false };
+    this.book('ships', () => Object.assign(r, buyShip(next, yard!.tech)));
+    if (r.ok) { this.run.ships.push(next); this.book('insurance', () => insureShip(yard!)); if (this.strategy === 'miner') this.fitMiningLaser(); }
+  }
+
+  // ---------------------------------------------------------------- trader
+
+  /** Freight contracts from the live board at the current site: deliveries within two jumps that fit the hold. */
+  takeContracts() {
+    if (!this.site.services.includes('missions')) return;
+    const board = offers(this.site).filter(m => m.type === 'delivery' && m.destSite && route(P.sys, m.destSys).length <= 2 && !acceptBlock(m))
+      .sort((a, b) => b.reward / b.cargo!.qty - a.reward / a.cargo!.qty);
+    for (const m of board) { if (P.missions.length >= 6 || acceptBlock(m) || m.cargo!.qty > cargoFree() * 0.5) continue; accept(m); }
+  }
+  /** Reward of carried contracts that complete on docking at `d`. */
+  contractsAt(d: Site) { return P.missions.reduce((n, m) => n + (m.destSite === d.id && m.deadline >= P.day ? m.reward : 0), 0); }
+
+  trade() {
+    this.takeContracts();
+    const cap = cargoFree(); const origins = markets(P.sys);
+    const dests = within(P.sys, 2).flatMap(markets);
+    const cands: { o: Site; d: Site; c: string; m: number }[] = [];
+    const sells = dests.map(d => { const st = new Set(stock(d)); const m = new Map<string, number>(); return { d, st, m, days: 1 + travelDays(P.sys, d.sysId) }; });
+    const sellAt = (x: typeof sells[number], c: string) => { let v = x.m.get(c); if (v === undefined) x.m.set(c, v = price(x.d, c, P.day) * (x.st.has(c) ? 0.93 : 1)); return v; };
+    for (const o of origins) for (const c of legalStock(o)) {
+      const pb = price(o, c, P.day); const w = Math.min(cap, depthScale(o, c));
+      for (const x of sells) {
+        if (x.d === o) continue;
+        const ps = sellAt(x, c);
+        if (ps > pb) cands.push({ o, d: x.d, c, m: (ps - pb) * w / x.days });
+      }
+    }
+    cands.sort((a, b) => b.m - a.m);
+    let best: { o: Site; d: Site; plan: { c: string; q: number }[]; profit: number; rate: number } | null = null;
+    for (const k of cands.slice(0, 10)) {
+      const pick = this.bestQty(k.o, k.d, k.c, cap, P.credits); if (!pick) continue;
+      const plan = [{ c: k.c, q: pick.q }]; let left = cap - pick.q, cash = P.credits - pick.buy, profit = pick.profit;
+      for (const x of cands) {
+        if (left < 5 || cash < 100) break;
+        if (x.o !== k.o || x.d !== k.d || plan.some(p => p.c === x.c)) continue;
+        const more = this.bestQty(x.o, x.d, x.c, left, cash); if (!more) continue;
+        plan.push({ c: x.c, q: more.q }); left -= more.q; cash -= more.buy; profit += more.profit;
+      }
+      const days = (k.o === this.site ? 0 : BALANCE.dockDays) + BALANCE.dockDays + travelDays(P.sys, k.d.sysId);
+      profit += this.contractsAt(k.d);
+      const rate = profit / days;
+      if (!best || rate > best.rate) best = { o: k.o, d: k.d, plan, profit, rate };
+    }
+    // A carried contract can be worth the trip on its own.
+    for (const m of P.missions) {
+      const d = m.destSite ? findSite(m.destSite)?.site : null; if (!d || m.deadline < P.day) continue;
+      const days = BALANCE.dockDays + travelDays(P.sys, d.sysId);
+      const rate = this.contractsAt(d) / days;
+      if (!best || rate > best.rate) best = { o: this.site, d, plan: [], profit: this.contractsAt(d), rate };
+    }
+    if (!best || best.profit <= 0) { this.wander(); return; }
+    if (best.o !== this.site) this.dock(best.o);
+    for (const p of best.plan) this.book('trade', () => buyCommodity(best!.o, p.c, p.q));
+    this.dock(best.d);
+    for (const p of best.plan) this.book('trade', () => sellCommodity(best!.d, p.c, P.cargo[p.c] ?? 0));
+  }
+  /**
+   * Most profitable quantity of `c` from o to d within the hold and budget: buys tonne by tonne while the next tonne
+   * still sells at d for more than it costs at o, walking depth on both markets (the same unit prices tradeQuote uses).
+   */
+  bestQty(o: Site, d: Site, c: string, cap: number, cash: number): { q: number; buy: number; profit: number } | null {
+    const ub = undisturbedPrice(o, c, P.day), us = undisturbedPrice(d, c, P.day), cut = stock(d).includes(c) ? 0.93 : 1;
+    let vb = depthValue(o, c, P.day), vs = depthValue(d, c, P.day), q = 0, buy = 0, profit = 0;
+    while (q < cap) {
+      const pb = Math.max(1, Math.round(ub * depthFactor(o, c, vb))), ps = Math.round(Math.max(1, Math.round(us * depthFactor(d, c, vs + 1))) * cut);
+      if (ps <= pb || buy + pb > cash) break;
+      q++; buy += pb; profit += ps - pb; vb -= 1; vs += 1;
+    }
+    return q ? { q, buy, profit } : null;
+  }
+  wander() {
+    const to = this.rng.pick(galaxy()[P.sys].links.filter(l => markets(l).length)) ?? P.sys;
+    const m = markets(to); if (m.length) this.dock(this.rng.pick(m)); else this.jump(to);
+  }
+
+  // ---------------------------------------------------------------- miner
+
+  miningPower(): number {
+    let n = 0;
+    for (const id of P.mods) { const w = MODULE[id]?.w; if (w) n += w.dmg * (w.kind === 'beam' ? 1 : w.rate) * (w.mining ?? 0.15); }
+    return Math.max(BALANCE.mining.minPower, n + stats().drill * BALANCE.mining.perDrill);
+  }
+  mine() {
+    const g = galaxy();
+    const options = [P.sys, ...g[P.sys].links].filter(s => systemDetail(s).bodies.some(b => b.kind === 'field'));
+    if (!options.length) { this.wander(); return; }
+    const value = (res: Record<string, number>) => ORES.reduce((n, o) => n + (res[o] ?? 0) * priceHint(o), 0);
+    const sysId = options.includes(P.sys) ? P.sys : options[0];
+    const fields = systemDetail(sysId).bodies.filter(b => b.kind === 'field').sort((a, b) => value(b.res) - value(a.res));
+    const f = fields[0];
+    if (sysId !== P.sys) this.travel(sysId);
+    const tpd = this.miningPower() * BALANCE.mining.tPerPowerDay;
+    const days = clamp(cargoFree() / tpd, 0.25, BALANCE.mining.maxTripDays);
+    const tonnes = Math.floor(tpd * days);
+    const tot = ORES.reduce((n, o) => n + (f.res[o] ?? 0), 0) || 1;
+    let left = Math.min(tonnes, cargoFree());
+    for (const o of ORES) { const n = Math.min(left, Math.round(tonnes * (f.res[o] ?? 0) / tot)); if (n > 0) { P.cargo[o] = (P.cargo[o] ?? 0) + n; left -= n; } }
+    this.advance(days);
+    // Sell ore market by market (up to three stops), each time where it fetches most per day of travel, and only while
+    // the market still pays at least half the ore's undisturbed price (depth: a thin market is not worth flooding).
+    for (let stop = 0; stop < 3 && ORES.some(o => P.cargo[o]); stop++) {
+      let best: { s: Site; rate: number; q: Record<string, number> } | null = null;
+      for (const s of within(P.sys, 1).flatMap(markets)) {
+        const q: Record<string, number> = {}; let total = 0;
+        for (const o of ORES) {
+          const have = P.cargo[o] ?? 0; if (!have) continue;
+          const u = undisturbedPrice(s, o, P.day), cut = stock(s).includes(o) ? 0.93 : 1; let v = depthValue(s, o, P.day), n = 0;
+          while (n < have) { const pr = Math.round(Math.max(1, Math.round(u * depthFactor(s, o, v + 1))) * cut); if (pr < priceHint(o) * 0.5) break; total += pr; n++; v++; }
+          if (n) q[o] = n;
+        }
+        const rate = total / (BALANCE.dockDays + travelDays(P.sys, s.sysId));
+        if (total > 0 && (!best || rate > best.rate)) best = { s, rate, q };
+      }
+      if (!best) break;
+      this.dock(best.s);
+      for (const o in best.q) this.book('ore', () => sellCommodity(best!.s, o, best!.q[o]));
+    }
+    for (const o of ORES) if (P.cargo[o] && cargoFree() < 5) this.book('ore', () => sellCommodity(this.site, o, P.cargo[o]));
+  }
+
+  // ---------------------------------------------------------------- fighter
+
+  /** One fight with a ship of `def` (`hullMult` for mission targets). Ammo, hull damage and time from BALANCE.fighter. */
+  fight(def: ShipDef, hullMult: number, pirate: boolean) {
+    const st = computeStats(def, autoFit(def, Math.max(1, def.tech), this.rng.int(1, 1e9)));
+    const pts = st.hullMax * hullMult + st.shieldMax;
+    const own = stats(); const ratio = clamp(pts / (own.hullMax + own.shieldMax), 0.3, 2);
+    const ammo = Math.round(pts * BALANCE.fighter.ammoCrPerPoint * AMMO_COST.mult);
+    this.book('ammo', () => { const a = Math.min(P.credits, ammo); P.credits -= a; this.run.ammo += a; });
+    P.hull = Math.max(1, P.hull - pts * BALANCE.fighter.damagePerPoint * ratio);
+    this.advance(BALANCE.fighter.killDays * (0.5 + 0.5 * def.size));
+    this.run.kills++;
+    if (pirate) { const b = pirateBounty(def); this.book('bounty', () => { P.credits += b; }); this.run.bounty += b; }
+  }
+  pirateEncounter(sys: number) {
+    const sv = shipValue();
+    if (!this.rng.chance(galaxy()[sys].danger * 0.5)) return;
+    this.fight(pickHull('redwake', 'pirate', pirateMaxSize(sv), sv, this.rng), 1, true);
+  }
+  /** Expected bounty per day from sweeping the most dangerous system in reach. */
+  huntRate(): number {
+    const g = galaxy(); const sv = shipValue();
+    const danger = Math.max(...within(P.sys, BALANCE.fighter.huntRange).map(s => g[s].danger * BALANCE.fighter.huntDays / (BALANCE.fighter.huntDays + travelDays(P.sys, s) / BALANCE.fighter.huntStay)));
+    const typical = pickHull('redwake', 'pirate', pirateMaxSize(sv), sv, new RNG(`hint|${P.day}`));
+    return BALANCE.fighter.huntKillsPerDanger * danger / 3 * pirateBounty(typical);
+  }
+  hunt() {
+    const sv = shipValue(); const cap = sv * BALANCE.fighter.maxTargetValue;
+    const lawful = markets(P.sys).filter(s => s.services.includes('missions'));
+    const board = lawful.flatMap(s => offers(s).map(m => ({ s, m }))).filter(x => x.m.type === 'bounty' && x.m.targetShip && SHIP[x.m.targetShip].cost <= cap);
+    const pick = board.sort((a, b) => b.m.reward / (1 + route(P.sys, b.m.destSys).length) - a.m.reward / (1 + route(P.sys, a.m.destSys).length))[0];
+    const huntRate = this.huntRate();
+    const jd = pick ? travelDays(P.sys, pick.m.destSys) * 2 + BALANCE.dockDays * 2 + BALANCE.fighter.killDays : 1;
+    if (pick && P.missions.length < 8 && pick.m.reward / jd > huntRate) {
+      if (pick.s !== this.site) this.dock(pick.s);
+      accept(pick.m);
+      const m = P.missions[P.missions.length - 1];
+      this.travel(m.destSys, s => this.pirateEncounter(s));
+      this.fight(SHIP[m.targetShip!], 1.3, false); m.done = true;
+      const ports = markets(P.sys);
+      const back = ports.length ? ports[0] : markets(galaxy()[P.sys].links.find(l => markets(l).length) ?? m.destSys)[0];
+      const c = P.credits; if (back) this.dock(back);
+      this.run.bounty += Math.max(0, P.credits - c); // the contract pays on docking (missions ledger), counted as bounty income
+      return;
+    }
+    // No contract: sweep the most dangerous system in reach. A hunter moves to the frontier once and works it, so the
+    // trip is amortised over `huntStay` sweeps; it needs a market within a jump to rearm and repair.
+    const g = galaxy(); const score = (s: number) => g[s].danger / (BALANCE.fighter.huntDays + travelDays(P.sys, s) / BALANCE.fighter.huntStay);
+    const to = within(P.sys, BALANCE.fighter.huntRange).filter(s => within(s, 1).some(x => markets(x).length)).sort((a, b) => score(b) - score(a) || a - b)[0] ?? P.sys;
+    if (to !== P.sys) this.travel(to);
+    const n = Math.round(BALANCE.fighter.huntKillsPerDanger * g[to].danger * BALANCE.fighter.huntDays / 3);
+    this.advance(Math.max(0, BALANCE.fighter.huntDays - n * BALANCE.fighter.killDays));
+    for (let i = 0; i < n; i++) this.fight(pickHull('redwake', 'pirate', pirateMaxSize(sv), sv, this.rng), 1, true);
+    const port = within(to, 1).flatMap(markets)[0]; if (port) this.dock(port); else this.wander();
+  }
+
+  step() {
+    if (this.strategy === 'trader') this.trade(); else if (this.strategy === 'miner') this.mine(); else this.hunt();
+    this.upgrade();
+  }
+}
+
+/** Ore price guide for choosing a field (the base price; selling walks real prices). */
+const priceHint = (ore: string) => ({ ferrous: 55, rareearth: 160, ice: 35, crystal: 320 } as Record<string, number>)[ore] ?? 0;
+
+/** Sampling step in hours. */
+const SAMPLE_H = 0.25;
+/** Plays one strategy for `hours` of play time (plus half an hour, so the last checkpoint has a full window). */
+export function runStrategy(strategy: Strategy, hours = BALANCE.hours, seed = 1): Run {
+  const a = new Agent(strategy, seed);
+  let guard = 0;
+  while (a.hours < hours + BALANCE.span && guard++ < 20000) a.step();
+  a.sample();
+  return a.run;
+}
+
+/** Sample at (or just after) `h` hours. */
+export const sampleAt = (r: Run, h: number) => r.samples.find(s => s.h >= h - 1e-9) ?? r.samples[r.samples.length - 1];
+/**
+ * Wealth the gate reads at `h` hours: the mean over samples within +-BALANCE.span hours, so a checkpoint measures the
+ * curve rather than whether a ship purchase (and its trade-in loss) landed a minute before or after it.
+ */
+export function wealthAt(r: Run, h: number): number {
+  const w = r.samples.filter(s => Math.abs(s.h - h) <= BALANCE.span + 1e-9);
+  return w.length ? Math.round(w.reduce((n, s) => n + s.wealth, 0) / w.length) : sampleAt(r, h).wealth;
+}
+
+export interface Gate { ok: boolean; failures: string[]; lines: string[] }
+/**
+ * The CI gate (10.1, 10.3). Rules, all from BALANCE:
+ * - checkpoint: target = band midpoint, or the lower edge for the open-ended 30 h band; wealth (mean over +-window
+ *   hours, see wealthAt) within +-tolerance of it.
+ * - ammo: the fighter's ammunition spend is within ammoShareOfBounty of its bounty income (kills and contracts).
+ * - income: in every checkpoint segment, no strategy's wealth gain per hour exceeds maxIncomeRatio x another's.
+ * Wealth = credits + resale value of ship and fit - resale value of the starting skiff (so 0 h is exactly 6k).
+ */
+export function gate(runs: Run[]): Gate {
+  const failures: string[] = []; const lines: string[] = [];
+  const cps = BALANCE.checkpoints;
+  for (const c of cps) {
+    const target = Number.isFinite(c.hi) ? (c.lo + c.hi) / 2 : c.lo;
+    const lo = target * (1 - BALANCE.tolerance), hi = target * (1 + BALANCE.tolerance);
+    for (const r of runs) {
+      const w = wealthAt(r, c.h); const ok = w >= lo && w <= hi;
+      lines.push(`${c.h} h ${r.strategy}: ${fmtK(w)} (target ${fmtK(target)}, ${fmtK(lo)}..${fmtK(hi)}) ${ok ? 'ok' : 'FAIL'}`);
+      if (!ok) failures.push(`${r.strategy} at ${c.h} h: ${fmtK(w)} outside ${fmtK(lo)}..${fmtK(hi)}`);
+    }
+  }
+  const f = runs.find(r => r.strategy === 'fighter');
+  if (f) {
+    const share = f.bounty ? f.ammo / f.bounty : Infinity; const [lo, hi] = BALANCE.ammoShareOfBounty;
+    const ok = share >= lo && share <= hi;
+    lines.push(`fighter ammo: ${fmtK(f.ammo)} over ${f.kills} kills = ${(share * 100).toFixed(1)}% of ${fmtK(f.bounty)} bounty income (${lo * 100}..${hi * 100}%) ${ok ? 'ok' : 'FAIL'}`);
+    if (!ok) failures.push(`fighter ammo share ${(share * 100).toFixed(1)}% outside ${lo * 100}..${hi * 100}%`);
+  }
+  let prev = 0;
+  for (const c of cps) {
+    const rates = runs.map(r => ({ s: r.strategy, v: (wealthAt(r, c.h) - wealthAt(r, prev)) / (c.h - prev) }));
+    const mx = Math.max(...rates.map(x => x.v)), mn = Math.min(...rates.map(x => x.v));
+    const ok = mn > 0 && mx / mn <= BALANCE.maxIncomeRatio;
+    lines.push(`income ${prev}-${c.h} h: ${rates.map(x => `${x.s} ${fmtK(x.v)}/h`).join(', ')} ratio ${(mx / mn).toFixed(2)} ${ok ? 'ok' : 'FAIL'}`);
+    if (!ok) failures.push(`income ratio ${prev}-${c.h} h is ${(mx / mn).toFixed(2)} (max ${BALANCE.maxIncomeRatio})`);
+    prev = c.h;
+  }
+  return { ok: !failures.length, failures, lines };
+}
+
+const fmtK = (n: number) => (Math.abs(n) >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : Math.abs(n) >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : `${Math.round(n)}`);
+
+/** The printed table: credits, wealth and ship per strategy over time, then the ledgers and the gate. */
+export function table(runs: Run[], g: Gate = gate(runs)): string {
+  const hours = [0, 1, 2, 3, 4, 6, 8, 10, 12, 15, 18, 21, 24, 27, 30].filter(h => h <= BALANCE.hours);
+  const pad = (s: string, n: number) => s.padEnd(n);
+  const out = [`Balance sim: ${BALANCE.hours} h at ${BALANCE.daysPerHour} days per hour`, pad('hour', 6) + runs.map(r => pad(r.strategy + ' credits / wealth / ship', 46)).join('')];
+  for (const h of hours) out.push(pad(String(h), 6) + runs.map(r => { const s = sampleAt(r, h); return pad(`${fmtK(s.credits)} / ${fmtK(s.wealth)} / ${s.ship} (${s.tier})`, 46); }).join(''));
+  for (const r of runs) out.push(`${r.strategy} ledger: ${Object.entries(r.ledger).map(([k, v]) => `${k} ${fmtK(v)}`).join(', ')}; ships ${r.ships.join(' > ')}${r.kills ? `; ${r.kills} kills` : ''}`);
+  out.push(...g.lines, g.ok ? 'GATE: pass' : `GATE: FAIL\n  ${g.failures.join('\n  ')}`);
+  return out.join('\n');
+}
+
+/** All three strategies, the gate and the table. */
+export function runBalance(hours = BALANCE.hours): { runs: Run[]; gate: Gate; table: string } {
+  const runs = STRATEGIES.map(s => runStrategy(s, hours));
+  const g = gate(runs);
+  return { runs, gate: g, table: table(runs, g) };
+}
