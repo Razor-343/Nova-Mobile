@@ -138,6 +138,22 @@ describe('8. save validation and migration', () => {
     expect(p.cargo).toEqual({ ice: 3 }); expect(p.missions).toEqual([]); expect(p.log).toEqual(['ok']);
     for (const f of FACTIONS) expect(typeof p.rep[f.id]).toBe('number');
   });
+  it('discards type-incomplete missions so docking cannot throw', () => {
+    const base = { id: 'x', faction: 'concord', reward: 10, deadline: 99, destSys: 0, title: 'T', desc: '', destName: 'X' };
+    const bad = [
+      { ...base, type: 'mining', destSite: 's' }, { ...base, type: 'delivery', destSite: 's' }, { ...base, type: 'smuggle', destSite: 's' },
+      { ...base, type: 'mining', cargo: { id: 'ice', qty: 2 } }, { ...base, type: 'passenger', destSite: 's' },
+      { ...base, type: 'bounty', targetShip: 'nope' }, { ...base, type: 'survey' },
+    ];
+    const p = migrateSave({ ...JSON.parse(JSON.stringify(P)), missions: bad })!;
+    expect(p.missions).toEqual([]);
+  });
+  it('a malformed mining mission in a save does not crash arrival', () => {
+    const m: any = { ...mission({ type: 'mining', destSite: 's1' }) }; // no cargo
+    store.set(KEY, JSON.stringify({ ...JSON.parse(JSON.stringify(P)), missions: [m] }));
+    load();
+    expect(() => arriveAt({ id: 's1' } as any)).not.toThrow();
+  });
   it('load() returns null for unparseable JSON', () => { store.set(KEY, '{not json'); expect(load()).toBeNull(); });
   it('clamps hull and fuel to the ship maximum', () => {
     const p = migrateSave({ ...JSON.parse(JSON.stringify(P)), hull: 1e9, fuel: 1e9 })!; const st = stats();

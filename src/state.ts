@@ -111,7 +111,13 @@ function cleanMission(m: unknown): Mission | null {
   }
   const out: Mission = { ...(m as any), title: String(m.title ?? ''), desc: String(m.desc ?? ''), destName: String(m.destName ?? ''), cargo };
   if (!cargo) delete out.cargo;
-  if (m.type === 'bounty' && !SHIP[m.targetShip]) return null;
+  // Type-specific fields that missions.ts / world.ts / panels.ts dereference without checks.
+  const t = m.type;
+  if ((t === 'mining' || t === 'delivery' || t === 'smuggle') && !cargo) return null;
+  if (t !== 'bounty' && t !== 'survey' && typeof m.destSite !== 'string') return null;
+  if (t === 'passenger' && !(Number.isFinite(m.pax) && m.pax > 0)) return null;
+  if (t === 'bounty' && (!SHIP[m.targetShip] || typeof m.targetName !== 'string')) return null;
+  if (t === 'survey' && typeof m.bodyId !== 'string') return null;
   return out;
 }
 
