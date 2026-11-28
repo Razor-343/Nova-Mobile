@@ -2,9 +2,10 @@
 import * as THREE from 'three';
 import { shipLength } from '../sim/game/arena';
 import { ShipDef } from '../content/tables';
-import { Body } from '../sim/game/galaxy';
 import { keep } from './dispose';
-import { RNG, makeNoise, hashStr, lerp, clamp, TAU } from '../core/util';
+import { PartBuilder, Zone, LightKind } from './hull';
+import { hullMaterials } from './materials';
+import { RNG, makeNoise, hashStr, lerp, TAU } from '../core/util';
 
 const texCache = new Map<string, THREE.Texture>();
 
@@ -47,106 +48,129 @@ function wing(span: number, chord: number, sweep: number, thick: number): THREE.
 }
 
 
-export function shipMesh(def: ShipDef, accent: number): THREE.Group {
+
+/** Merged ship geometry for a hull: faction-independent, so ships of one hull share it. Owned by a ShipKit. */
+export interface ShipGeom { body: THREE.BufferGeometry; lights: THREE.BufferGeometry | null; engines: number[][]; len: number; }
+
+export function shipGeometry(def: ShipDef): ShipGeom {
   const r = new RNG(hashStr(def.id));
   const L = shipLength(def);
-  const grp = new THREE.Group();
-  const hullMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(0x8d949e).lerp(new THREE.Color(accent), 0.18), metalness: 0.55, roughness: 0.5, flatShading: true });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x33383f, metalness: 0.6, roughness: 0.6, flatShading: true });
-  const accMat = new THREE.MeshStandardMaterial({ color: accent, metalness: 0.3, roughness: 0.5, emissive: accent, emissiveIntensity: 0.25, flatShading: true });
-  const glassMat = new THREE.MeshStandardMaterial({ color: 0x9fd8ff, emissive: 0x3a7fb0, emissiveIntensity: 0.7, metalness: 0.2, roughness: 0.2 });
-  const add = (g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0) => { const me = new THREE.Mesh(g, m); me.position.set(x, y, z); grp.add(me); return me; };
-  const mirror = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => {
-    add(g, m, x, y, z); const g2 = g.clone(); g2.scale(1, 1, -1);
-    // flipping a mesh reverses its winding, so restore outward faces
-    const idx = g2.index!; for (let i = 0; i < idx.count; i += 3) { const a = idx.getX(i); idx.setX(i, idx.getX(i + 2)); idx.setX(i + 2, a); }
-    g2.computeVertexNormals(); add(g2, m, x, y, -z);
-  };
+  const pb = new PartBuilder();
+  const P = (z: Zone, g: THREE.BufferGeometry, x = 0, y = 0, zz = 0) => pb.part(z, g, x, y, zz);
   const engines: number[][] = [];
   const s = def.shape;
   if (s === 'dart') {
-    add(taperBox(L, L * 0.2, L * 0.13, 0.08, 0.7), hullMat);
-    mirror(wing(L * 0.42, L * 0.5, L * 0.3, L * 0.035), hullMat, -L * 0.12, 0, L * 0.07);
-    add(taperBox(L * 0.5, L * 0.07, L * 0.07, 0.3), accMat, -L * 0.05, L * 0.07, 0);
+    P(Zone.Paint, taperBox(L, L * 0.2, L * 0.13, 0.08, 0.7));
+    pb.pair(Zone.Paint, wing(L * 0.42, L * 0.5, L * 0.3, L * 0.035), -L * 0.12, 0, L * 0.07);
+    P(Zone.Secondary, taperBox(L * 0.5, L * 0.07, L * 0.07, 0.3), -L * 0.05, L * 0.07, 0);
     engines.push([-L * 0.5, 0, L * 0.06], [-L * 0.5, 0, -L * 0.06]);
   } else if (s === 'wedge') {
-    add(taperBox(L, L * 0.46, L * 0.14, 0.12, 0.85), hullMat);
-    add(taperBox(L * 0.45, L * 0.2, L * 0.1, 0.4, 0.8), darkMat, -L * 0.12, L * 0.1, 0);
-    mirror(wing(L * 0.22, L * 0.4, L * 0.16, L * 0.04), accMat, -L * 0.25, 0, L * 0.2);
+    P(Zone.Paint, taperBox(L, L * 0.46, L * 0.14, 0.12, 0.85));
+    P(Zone.Dark, taperBox(L * 0.45, L * 0.2, L * 0.1, 0.4, 0.8), -L * 0.12, L * 0.1, 0);
+    pb.pair(Zone.Secondary, wing(L * 0.22, L * 0.4, L * 0.16, L * 0.04), -L * 0.25, 0, L * 0.2);
     engines.push([-L * 0.5, 0, L * 0.14], [-L * 0.5, 0, -L * 0.14], [-L * 0.5, 0, 0]);
   } else if (s === 'box') {
-    add(taperBox(L, L * 0.32, L * 0.22, 0.6, 0.95), hullMat);
-    add(taperBox(L * 0.2, L * 0.24, L * 0.12, 0.6), accMat, L * 0.3, L * 0.14, 0);
+    P(Zone.Paint, taperBox(L, L * 0.32, L * 0.22, 0.6, 0.95));
+    P(Zone.Secondary, taperBox(L * 0.2, L * 0.24, L * 0.12, 0.6), L * 0.3, L * 0.14, 0);
     const n = def.size + 1;
-    for (let i = 0; i < n; i++) mirror(new THREE.BoxGeometry(L * 0.5 / n, L * 0.2, L * 0.1), darkMat, -L * 0.35 + i * (L * 0.62 / n), 0, L * 0.2);
+    for (let i = 0; i < n; i++) pb.pair(Zone.Dark, new THREE.BoxGeometry(L * 0.5 / n, L * 0.2, L * 0.1), -L * 0.35 + i * (L * 0.62 / n), 0, L * 0.2);
     engines.push([-L * 0.5, 0, L * 0.09], [-L * 0.5, 0, -L * 0.09]);
   } else if (s === 'twin') {
-    mirror(taperBox(L, L * 0.16, L * 0.16, 0.3, 0.8), hullMat, 0, 0, L * 0.2);
-    add(new THREE.BoxGeometry(L * 0.4, L * 0.07, L * 0.36), darkMat, -L * 0.05, 0, 0);
-    add(taperBox(L * 0.36, L * 0.14, L * 0.12, 0.35), accMat, L * 0.1, L * 0.06, 0);
+    pb.pair(Zone.Paint, taperBox(L, L * 0.16, L * 0.16, 0.3, 0.8), 0, 0, L * 0.2);
+    P(Zone.Dark, new THREE.BoxGeometry(L * 0.4, L * 0.07, L * 0.36), -L * 0.05, 0, 0);
+    P(Zone.Secondary, taperBox(L * 0.36, L * 0.14, L * 0.12, 0.35), L * 0.1, L * 0.06, 0);
     engines.push([-L * 0.5, 0, L * 0.2], [-L * 0.5, 0, -L * 0.2]);
   } else if (s === 'saucer') {
-    const disc = new THREE.CylinderGeometry(L * 0.36, L * 0.44, L * 0.1, 14); add(disc, hullMat, L * 0.08, 0, 0);
-    add(new THREE.SphereGeometry(L * 0.16, 12, 8, 0, TAU, 0, Math.PI / 2), glassMat, L * 0.08, L * 0.04, 0);
-    add(taperBox(L * 0.5, L * 0.16, L * 0.09, 1, 0.7), accMat, -L * 0.3, 0, 0);
+    P(Zone.Paint, new THREE.CylinderGeometry(L * 0.36, L * 0.44, L * 0.1, 14), L * 0.08, 0, 0);
+    pb.light(LightKind.Glass, new THREE.SphereGeometry(L * 0.16, 12, 8, 0, TAU, 0, Math.PI / 2), L * 0.08, L * 0.04, 0);
+    P(Zone.Secondary, taperBox(L * 0.5, L * 0.16, L * 0.09, 1, 0.7), -L * 0.3, 0, 0);
     engines.push([-L * 0.55, 0, 0]);
   } else if (s === 'ring') {
-    add(taperBox(L, L * 0.12, L * 0.12, 0.15, 0.7), hullMat);
+    P(Zone.Paint, taperBox(L, L * 0.12, L * 0.12, 0.15, 0.7));
     const tor = new THREE.TorusGeometry(L * 0.26, L * 0.035, 6, 20); tor.rotateY(Math.PI / 2);
-    add(tor, accMat, -L * 0.08, 0, 0);
-    mirror(new THREE.BoxGeometry(L * 0.05, L * 0.03, L * 0.26), darkMat, -L * 0.08, 0, L * 0.13);
+    P(Zone.Secondary, tor, -L * 0.08, 0, 0);
+    pb.pair(Zone.Dark, new THREE.BoxGeometry(L * 0.05, L * 0.03, L * 0.26), -L * 0.08, 0, L * 0.13);
     engines.push([-L * 0.5, 0, 0]);
   } else { // spine: long keel with blocks, used for capital ships
-    add(taperBox(L, L * 0.13, L * 0.11, 0.35, 0.9), hullMat);
-    add(taperBox(L * 0.3, L * 0.26, L * 0.15, 0.3, 0.9), hullMat, L * 0.3, 0, 0);
-    add(taperBox(L * 0.34, L * 0.34, L * 0.18, 0.8, 0.9), darkMat, -L * 0.3, 0, 0);
-    add(new THREE.BoxGeometry(L * 0.12, L * 0.1, L * 0.1), accMat, -L * 0.05, L * 0.1, 0);
-    mirror(wing(L * 0.18, L * 0.3, L * 0.1, L * 0.03), accMat, L * 0.05, 0, L * 0.06);
+    P(Zone.Paint, taperBox(L, L * 0.13, L * 0.11, 0.35, 0.9));
+    P(Zone.Paint, taperBox(L * 0.3, L * 0.26, L * 0.15, 0.3, 0.9), L * 0.3, 0, 0);
+    P(Zone.Dark, taperBox(L * 0.34, L * 0.34, L * 0.18, 0.8, 0.9), -L * 0.3, 0, 0);
+    P(Zone.Secondary, new THREE.BoxGeometry(L * 0.12, L * 0.1, L * 0.1), -L * 0.05, L * 0.1, 0);
+    pb.pair(Zone.Secondary, wing(L * 0.18, L * 0.3, L * 0.1, L * 0.03), L * 0.05, 0, L * 0.06);
     engines.push([-L * 0.48, 0, L * 0.11], [-L * 0.48, 0, -L * 0.11], [-L * 0.48, L * 0.03, 0]);
   }
-  if (s !== 'saucer') add(taperBox(L * 0.14, L * 0.07, L * 0.05, 0.3, 0.6), glassMat, L * (s === 'box' ? 0.36 : 0.18), L * (s === 'box' ? 0.2 : 0.075), 0);
+  if (s !== 'saucer') pb.light(LightKind.Glass, taperBox(L * 0.14, L * 0.07, L * 0.05, 0.3, 0.6), L * (s === 'box' ? 0.36 : 0.18), L * (s === 'box' ? 0.2 : 0.075), 0);
   // Greebles break up large hulls
-  for (let i = 0; i < def.size * 3; i++) add(new THREE.BoxGeometry(L * r.range(0.03, 0.08), L * 0.03, L * r.range(0.03, 0.08)), darkMat, L * r.range(-0.35, 0.25), L * 0.07, L * r.range(-0.08, 0.08));
-  const glows: THREE.Sprite[] = [];
-  for (const e of engines) { const sp = glowSprite(0x7fc8ff, L * 0.32); sp.position.set(e[0] - L * 0.03, e[1], e[2]); grp.add(sp); glows.push(sp); }
-  grp.userData.glows = glows; grp.userData.len = L;
+  for (let i = 0; i < def.size * 3; i++) P(Zone.Dark, new THREE.BoxGeometry(L * r.range(0.03, 0.08), L * 0.03, L * r.range(0.03, 0.08)), L * r.range(-0.35, 0.25), L * 0.07, L * r.range(-0.08, 0.08));
+  // Lights: nozzle cores, nav lights on the extremities (red to port, green to starboard), a white strobe, and faction-coloured running lights.
+  const bb = pb.bounds(), nl = L * 0.018;
+  for (const e of engines) pb.light(LightKind.Engine, new THREE.BoxGeometry(L * 0.025, L * 0.04, L * 0.04), e[0] - L * 0.005, e[1], e[2]);
+  const wz = Math.max(bb.max.z, L * 0.08);
+  pb.light(LightKind.Port, new THREE.BoxGeometry(nl, nl, nl), bb.min.x * 0.15, 0, wz, r.next());
+  pb.light(LightKind.Starboard, new THREE.BoxGeometry(nl, nl, nl), bb.min.x * 0.15, 0, -wz, r.next());
+  pb.light(LightKind.Strobe, new THREE.BoxGeometry(nl, nl, nl), bb.min.x * 0.8, bb.max.y + nl, 0, r.next());
+  for (let i = 0; i < def.size; i++) {
+    const x = L * (0.25 - i * 0.22), y = bb.max.y * 0.6;
+    pb.light(LightKind.Faction, new THREE.BoxGeometry(L * 0.07, nl * 0.6, nl * 0.6), x, y, wz * 0.35, -1);
+    pb.light(LightKind.Faction, new THREE.BoxGeometry(L * 0.07, nl * 0.6, nl * 0.6), x, y, -wz * 0.35, -1);
+  }
+  if (def.size >= 3) { pb.light(LightKind.Strobe, new THREE.BoxGeometry(nl, nl, nl), L * 0.45, 0, 0, r.next()); pb.light(LightKind.Port, new THREE.BoxGeometry(nl, nl, nl), -L * 0.2, bb.max.y, wz * 0.4, r.next()); }
+  const { body, lights } = pb.build(1 / (L * 0.34));
+  return { body: keep(body), lights: lights ? keep(lights) : null, engines, len: L };
+}
+
+/** Per-system cache of merged ship geometry. dispose() frees it all when the system is left. */
+export class ShipKit {
+  private geo = new Map<string, ShipGeom>();
+  get(def: ShipDef): ShipGeom { let g = this.geo.get(def.id); if (!g) { g = shipGeometry(def); this.geo.set(def.id, g); } return g; }
+  get size() { return this.geo.size; }
+  dispose() { for (const g of this.geo.values()) { g.body.dispose(); g.lights?.dispose(); } this.geo.clear(); }
+}
+
+/** A ship as a group of two meshes (hull, lights). The geometry is shared with the kit and never disposed with the ship. */
+export function shipMesh(def: ShipDef, faction: string, kit: ShipKit, lit = true): THREE.Group {
+  const g = kit.get(def), mats = hullMaterials(faction), grp = new THREE.Group();
+  grp.add(new THREE.Mesh(g.body, mats.body));
+  if (lit && g.lights) grp.add(new THREE.Mesh(g.lights, mats.lights));
+  grp.userData.len = g.len; grp.userData.engines = g.engines;
   grp.rotation.order = 'YXZ';
   return grp;
 }
 
-export function stationMesh(type: string, color: number, radius: number): THREE.Group {
+export function stationMesh(type: string, color: number, radius: number, faction = 'independent'): THREE.Group {
   const g = new THREE.Group();
-  const hull = new THREE.MeshStandardMaterial({ color: 0x8f96a0, metalness: 0.6, roughness: 0.5, flatShading: true });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x3a3f47, metalness: 0.6, roughness: 0.6, flatShading: true });
-  const acc = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.6, flatShading: true });
+  const pb = new PartBuilder();
   const R = radius;
   const spin = new THREE.Group(); g.add(spin);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.22, R * 0.22, R * 0.7, 10), hull); spin.add(hub);
+  const rot = (geo: THREE.BufferGeometry, rx = 0, ry = 0) => { geo.rotateX(rx); geo.rotateY(ry); return geo; };
+  pb.part(Zone.Paint, new THREE.CylinderGeometry(R * 0.22, R * 0.22, R * 0.7, 10));
   if (type === 'tradehub' || type === 'habitat' || type === 'research') {
     const n = type === 'habitat' ? 2 : 1;
-    for (let i = 0; i < n; i++) {
-      const tor = new THREE.Mesh(new THREE.TorusGeometry(R * (0.85 - i * 0.3), R * 0.09, 8, 28), i ? dark : hull); tor.rotation.x = Math.PI / 2; tor.position.y = i * R * 0.2; spin.add(tor);
-    }
-    for (let i = 0; i < 4; i++) { const sp = new THREE.Mesh(new THREE.BoxGeometry(R * 1.7, R * 0.05, R * 0.05), dark); sp.rotation.y = i * Math.PI / 4; spin.add(sp); }
-    const band = new THREE.Mesh(new THREE.TorusGeometry(R * 0.85, R * 0.02, 4, 28), acc); band.rotation.x = Math.PI / 2; band.position.y = R * 0.1; spin.add(band);
-    if (type === 'research') { const dish = new THREE.Mesh(new THREE.SphereGeometry(R * 0.35, 12, 6, 0, TAU, 0, Math.PI / 2.5), acc); dish.position.y = R * 0.5; dish.rotation.x = Math.PI; spin.add(dish); }
+    for (let i = 0; i < n; i++) pb.part(i ? Zone.Dark : Zone.Paint, rot(new THREE.TorusGeometry(R * (0.85 - i * 0.3), R * 0.09, 8, 28), Math.PI / 2), 0, i * R * 0.2, 0);
+    for (let i = 0; i < 4; i++) pb.part(Zone.Dark, rot(new THREE.BoxGeometry(R * 1.7, R * 0.05, R * 0.05), 0, i * Math.PI / 4));
+    pb.light(LightKind.Faction, rot(new THREE.TorusGeometry(R * 0.85, R * 0.02, 4, 28), Math.PI / 2), 0, R * 0.1, 0);
+    if (type === 'research') pb.part(Zone.Secondary, rot(new THREE.SphereGeometry(R * 0.35, 12, 6, 0, TAU, 0, Math.PI / 2.5), Math.PI), 0, R * 0.5, 0);
   } else if (type === 'shipyard' || type === 'military') {
     for (let i = 0; i < 4; i++) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(R * 1.1, R * 0.1, R * 0.14), type === 'military' ? dark : hull);
-      arm.position.set(Math.cos(i * Math.PI / 2) * R * 0.6, 0, Math.sin(i * Math.PI / 2) * R * 0.6); arm.rotation.y = -i * Math.PI / 2; spin.add(arm);
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(R * 0.2, R * 0.3, R * 0.5), acc); cap.position.set(Math.cos(i * Math.PI / 2) * R * 1.1, 0, Math.sin(i * Math.PI / 2) * R * 1.1); cap.rotation.y = -i * Math.PI / 2; spin.add(cap);
+      const a = i * Math.PI / 2;
+      pb.part(type === 'military' ? Zone.Dark : Zone.Paint, rot(new THREE.BoxGeometry(R * 1.1, R * 0.1, R * 0.14), 0, -a), Math.cos(a) * R * 0.6, 0, Math.sin(a) * R * 0.6);
+      pb.part(Zone.Secondary, rot(new THREE.BoxGeometry(R * 0.2, R * 0.3, R * 0.5), 0, -a), Math.cos(a) * R * 1.1, 0, Math.sin(a) * R * 1.1);
+      pb.light(LightKind.Strobe, new THREE.BoxGeometry(R * 0.04, R * 0.04, R * 0.04), Math.cos(a) * R * 1.22, R * 0.18, Math.sin(a) * R * 1.22, i / 4);
     }
-    const top = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.4, R * 0.3, R * 0.2, 8), hull); top.position.y = R * 0.35; spin.add(top);
+    pb.part(Zone.Paint, new THREE.CylinderGeometry(R * 0.4, R * 0.3, R * 0.2, 8), 0, R * 0.35, 0);
   } else if (type === 'pirate') {
-    const rock = asteroidGeometry(R * 0.7, 91); spin.add(new THREE.Mesh(rock, new THREE.MeshStandardMaterial({ color: 0x5b534a, roughness: 0.95, flatShading: true })));
-    for (let i = 0; i < 5; i++) { const b = new THREE.Mesh(new THREE.BoxGeometry(R * 0.5, R * 0.12, R * 0.16), i % 2 ? acc : dark); b.position.set(Math.cos(i * 1.3) * R * 0.75, Math.sin(i * 2.1) * R * 0.15, Math.sin(i * 1.3) * R * 0.75); b.rotation.y = -i * 1.3; spin.add(b); }
+    pb.part(Zone.Dark, asteroidGeometry(R * 0.7, 91));
+    for (let i = 0; i < 5; i++) pb.part(i % 2 ? Zone.Secondary : Zone.Dark, rot(new THREE.BoxGeometry(R * 0.5, R * 0.12, R * 0.16), 0, -i * 1.3), Math.cos(i * 1.3) * R * 0.75, Math.sin(i * 2.1) * R * 0.15, Math.sin(i * 1.3) * R * 0.75);
+    pb.light(LightKind.Port, new THREE.BoxGeometry(R * 0.05, R * 0.05, R * 0.05), R * 0.5, R * 0.4, 0, 0.3);
   } else { // industrial: refinery, fuel depot, mining station
-    for (let i = 0; i < 6; i++) {
-      const tank = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.16, R * 0.16, R * 0.5, 8), i % 3 === 0 ? acc : hull);
-      tank.position.set(Math.cos(i * Math.PI / 3) * R * 0.55, 0, Math.sin(i * Math.PI / 3) * R * 0.55); spin.add(tank);
-    }
-    const truss = new THREE.Mesh(new THREE.TorusGeometry(R * 0.55, R * 0.03, 4, 6), dark); truss.rotation.x = Math.PI / 2; spin.add(truss);
+    for (let i = 0; i < 6; i++) pb.part(i % 3 === 0 ? Zone.Secondary : Zone.Paint, new THREE.CylinderGeometry(R * 0.16, R * 0.16, R * 0.5, 8), Math.cos(i * Math.PI / 3) * R * 0.55, 0, Math.sin(i * Math.PI / 3) * R * 0.55);
+    pb.part(Zone.Dark, rot(new THREE.TorusGeometry(R * 0.55, R * 0.03, 4, 6), Math.PI / 2));
   }
+  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + 0.4; pb.light(LightKind.Faction, new THREE.BoxGeometry(R * 0.06, R * 0.06, R * 0.06), Math.cos(a) * R * 0.3, R * 0.38, Math.sin(a) * R * 0.3, i / 4); }
+  const { body, lights } = pb.build(1 / (R * 0.9));
+  const mats = hullMaterials(faction);
+  spin.add(new THREE.Mesh(body, mats.body));
+  if (lights) spin.add(new THREE.Mesh(lights, mats.lights));
   const beacon = glowSprite(color, R * 0.9, 0.9); beacon.position.y = R * 0.6; g.add(beacon);
   g.userData.spin = spin;
   return g;
@@ -166,80 +190,7 @@ export function asteroidGeometry(radius: number, seed: number): THREE.BufferGeom
 
 export const ROID_COLORS: Record<string, number> = { rock: 0x7b7167, metal: 0x9a8f86, ice: 0xbcd9e6, crystal: 0x8f7fd0 };
 
-export function planetTexture(b: Body): THREE.Texture {
-  const key = 'p' + b.id; const hit = texCache.get(key); if (hit) return hit;
-  const W = 256, H = 128; const c = document.createElement('canvas'); c.width = W; c.height = H;
-  const ctx = c.getContext('2d')!; const img = ctx.createImageData(W, H); const d = img.data;
-  const n = makeNoise(b.seed); const n2 = makeNoise(b.seed + 77);
-  const pal: Record<string, number[][]> = {
-    lava: [[30, 14, 10], [80, 30, 16], [255, 110, 30], [255, 220, 120]],
-    barren: [[70, 64, 58], [120, 112, 102], [160, 152, 140], [200, 194, 184]],
-    desert: [[120, 84, 50], [176, 132, 80], [214, 176, 118], [238, 214, 170]],
-    terran: [[20, 50, 110], [36, 86, 150], [70, 130, 70], [150, 140, 90]],
-    ocean: [[12, 36, 96], [24, 70, 140], [40, 110, 180], [90, 150, 110]],
-    jungle: [[20, 60, 70], [26, 90, 40], [60, 130, 44], [130, 160, 70]],
-    toxic: [[70, 80, 20], [130, 140, 40], [180, 176, 70], [220, 200, 120]],
-    ice: [[120, 160, 190], [170, 200, 220], [215, 232, 242], [250, 252, 255]],
-    gas: [[120, 80, 50], [190, 140, 90], [226, 190, 140], [240, 224, 190]],
-    icegiant: [[40, 90, 130], [80, 150, 180], [130, 200, 215], [190, 230, 236]],
-  };
-  const r = new RNG(b.seed);
-  let p = pal[b.sub] || pal.barren;
-  if (b.sub === 'gas' && r.chance(0.5)) p = r.pick([[[60, 40, 90], [120, 80, 150], [180, 130, 190], [230, 200, 230]], [[90, 50, 30], [170, 80, 40], [220, 150, 80], [250, 220, 170]], [[40, 70, 60], [90, 140, 110], [160, 200, 160], [220, 236, 210]]]);
-  const giant = b.sub === 'gas' || b.sub === 'icegiant';
-  const sea = b.sub === 'terran' ? 0.5 : b.sub === 'ocean' ? 0.64 : b.sub === 'jungle' ? 0.36 : 0;
-  for (let y = 0; y < H; y++) {
-    const lat = Math.abs(y / H - 0.5) * 2;
-    for (let x = 0; x < W; x++) {
-      const u = x / W * 8, v = y / H * 4;
-      let t: number;
-      if (giant) t = n(u * 0.25 + n2(u, v, 3) * 0.6, v * 3.2, 4, 2) * 0.75 + n2(u, v, 2) * 0.25;
-      else t = n(u, v, 5);
-      let col: number[];
-      if (sea && t < sea) { const k = t / sea; col = [lerp(p[0][0], p[1][0], k), lerp(p[0][1], p[1][1], k), lerp(p[0][2], p[1][2], k)]; }
-      else {
-        const k = sea ? (t - sea) / (1 - sea) : t; const a = sea ? p[2] : k < 0.5 ? p[0] : k < 0.72 ? p[1] : p[2];
-        const bb = sea ? p[3] : k < 0.5 ? p[1] : k < 0.72 ? p[2] : p[3];
-        const kk = sea ? clamp(k * 1.6, 0, 1) : k < 0.5 ? k * 2 : k < 0.72 ? (k - 0.5) / 0.22 : (k - 0.72) / 0.28;
-        col = [lerp(a[0], bb[0], kk), lerp(a[1], bb[1], kk), lerp(a[2], bb[2], kk)];
-      }
-      if (b.sub === 'lava' && t > 0.56 && t < 0.6) col = [255, 150, 40];
-      // polar caps and cloud cover on living worlds
-      if (sea && lat > 0.84 - n2(u, v, 2) * 0.12) col = [236, 242, 248];
-      if (sea) { const cl = n2(u * 1.5 + 9, v * 1.5, 4); if (cl > 0.6) { const k = clamp((cl - 0.6) * 4, 0, 0.85); col = [lerp(col[0], 250, k), lerp(col[1], 250, k), lerp(col[2], 250, k)]; } }
-      const i = (y * W + x) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; d[i + 3] = 255;
-    }
-  }
-  ctx.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping;
-  t.addEventListener('dispose', () => texCache.delete(key));
-  texCache.set(key, t); return t;
-}
-
-export function planetMesh(b: Body): THREE.Group {
-  const g = new THREE.Group();
-  const lava = b.sub === 'lava';
-  const mat = new THREE.MeshStandardMaterial({ map: planetTexture(b), roughness: 0.95, metalness: 0, emissive: lava ? 0xff5010 : 0x000000, emissiveIntensity: lava ? 0.35 : 0, emissiveMap: lava ? planetTexture(b) : null });
-  const sphere = new THREE.Mesh(new THREE.SphereGeometry(b.radius, 40, 26), mat);
-  sphere.rotation.x = -1.15; g.add(sphere); g.userData.spin = sphere; // tip the pole away from the camera so the texture seam is hidden
-  const atmo: Record<string, number> = { terran: 0x6aa8ff, ocean: 0x6ab8ff, jungle: 0x8fd8a0, toxic: 0xd8e070, gas: 0xf0c890, icegiant: 0x9fe0f0, desert: 0xe0b080, lava: 0xff6030 };
-  if (atmo[b.sub]) {
-    const a = new THREE.Mesh(new THREE.SphereGeometry(b.radius * 1.06, 32, 20), new THREE.MeshBasicMaterial({ color: atmo[b.sub], transparent: true, opacity: 0.16, side: THREE.BackSide, blending: THREE.AdditiveBlending, depthWrite: false }));
-    g.add(a);
-  }
-  if (b.ring) {
-    const c = document.createElement('canvas'); c.width = 128; c.height = 4; const x = c.getContext('2d')!;
-    const r = new RNG(b.seed + 3);
-    for (let i = 0; i < 128; i++) { const al = r.chance(0.12) ? 0 : r.range(0.15, 0.7); x.fillStyle = `rgba(${200 + r.int(-30, 30)},${185 + r.int(-30, 30)},${160 + r.int(-30, 30)},${al})`; x.fillRect(i, 0, 1, 4); }
-    const t = new THREE.CanvasTexture(c);
-    const rg = new THREE.RingGeometry(b.radius * 1.35, b.radius * 2.3, 64, 1);
-    const uv = rg.attributes.uv; const pos = rg.attributes.position;
-    for (let i = 0; i < uv.count; i++) { const rad = Math.hypot(pos.getX(i), pos.getY(i)); uv.setXY(i, (rad - b.radius * 1.35) / (b.radius * 0.95), 0.5); }
-    const ring = new THREE.Mesh(rg, new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2 + 0.18; g.add(ring);
-  }
-  return g;
-}
+export { planetMesh } from './planet';
 
 export function starMesh(radius: number, color: number): THREE.Group {
   const g = new THREE.Group();
