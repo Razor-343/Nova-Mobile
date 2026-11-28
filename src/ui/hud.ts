@@ -6,6 +6,7 @@ import { Body, galaxy } from '../sim/game/galaxy';
 import { P } from '../sim/game/state';
 import { approach, galaxyScreen, systemScreen, menuScreen, isOpen } from './panels';
 import { clamp, fmt, hex } from '../core/util';
+import { t as i18n } from '../core/i18n';
 
 let w: World;
 const $ = (id: string) => document.getElementById(id)!;
@@ -25,7 +26,7 @@ export function initHud(world: World) {
       </div>
       <div id="info"><b id="i-sys"></b> · Day <span id="i-day"></span><br><span id="i-cr"></span> cr<br><span id="i-sp"></span> u/s <i class="cz" id="i-cz"></i></div>
     </div>
-    <div id="topbtns"><button data-h="galaxy">MAP</button><button data-h="system">SYSTEM</button><button data-h="menu">SHIP</button></div>
+    <div id="topbtns"><button data-h="galaxy">${i18n('hud.map')}</button><button data-h="system">${i18n('hud.system')}</button><button data-h="menu">${i18n('hud.ship')}</button></div>
     <canvas id="radar" width="240" height="240"></canvas>
     <div id="tgt"><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
     <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
@@ -34,8 +35,8 @@ export function initHud(world: World) {
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
-      <div class="rowb"><button data-h="zoomin">+</button><button data-h="zoomout">−</button><button data-h="auto" id="k-auto">AUTO</button><button data-h="cruise" id="k-cruise">CRUISE</button></div>
-      <div class="rowb"><button data-h="target" class="mid">TGT</button><button id="k-msl" class="mid">MSL</button><button id="k-fire" class="fire">FIRE</button></div>
+      <div class="rowb"><button data-h="zoomin">+</button><button data-h="zoomout">−</button><button data-h="auto" id="k-auto">${i18n('hud.auto')}</button><button data-h="cruise" id="k-cruise">${i18n('hud.cruise')}</button></div>
+      <div class="rowb"><button data-h="target" class="mid">${i18n('hud.target')}</button><button id="k-msl" class="mid">${i18n('hud.missile')}</button><button id="k-fire" class="fire">${i18n('hud.fire')}</button></div>
     </div>`;
   radar = ($('radar') as HTMLCanvasElement).getContext('2d')!;
   for (let i = 0; i < 14; i++) { const d = document.createElement('div'); d.className = 'lbl'; $('labels').appendChild(d); labels.push(d); }
@@ -59,19 +60,19 @@ function hold(el: HTMLElement, set: (v: boolean) => void) {
 }
 
 function toggleAuto() {
-  if (!w.nav) { app.toast('No destination. Tap a world or use SYSTEM.'); return; }
+  if (!w.nav) { app.toast(i18n('hud.noDestination')); return; }
   w.autopilot = !w.autopilot; if (!w.autopilot) w.cruise = false;
 }
 function toggleCruise() {
   if (w.cruise) { w.cruise = false; return; }
-  if (w.hostileNear(2200)) { app.toast('Cruise drive disrupted: hostile contact nearby'); return; }
+  if (w.hostileNear(2200)) { app.toast(i18n('hud.cruiseBlocked')); return; }
   w.cruise = true;
 }
 function contextAction() {
   const c = w.context;
   if (c.kind === 'body' && c.body) { w.autopilot = false; w.cruise = false; approach(c.body); }
   else if (c.kind === 'jump') w.startJump();
-  else if (c.hint) app.toast(c.label === 'JUMP' ? `Cannot jump: ${c.hint}` : c.hint);
+  else if (c.hint) app.toast(c.label === 'JUMP' ? i18n('hud.cannotJump', { reason: c.hint }) : c.hint);
 }
 
 function initTouch() {
@@ -163,7 +164,7 @@ export function updateHud() {
         css($('t-sh'), 'width', (t.st.shieldMax ? t.shield / t.st.shieldMax * 100 : 0) + '%');
         css(hl, 'width', Math.max(0, t.hull / t.st.hullMax * 100) + '%'); css(hl, 'background', '#ff9a4a');
       } else {
-        const r = t as Roid; css($('t-name'), 'color', ''); txt($('t-name'), 'Asteroid'); txt($('t-sub'), `${r.type} · ${fmt(d)} u`);
+        const r = t as Roid; css($('t-name'), 'color', ''); txt($('t-name'), i18n('hud.asteroid')); txt($('t-sub'), `${r.type} · ${fmt(d)} u`);
         css(hl, 'width', r.hp / (r.r * 9) * 100 + '%'); css(hl, 'background', '#c0b0a0');
       }
       css($('t-shb'), 'display', ship ? 'block' : 'none');

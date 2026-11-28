@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, COMMODITIES } from '../content/tables';
 import { Body, SysDetail, systemDetail, updateOrbits, galaxy } from '../sim/game/galaxy';
 import { bus } from '../core/events';
+import { effectivePixelRatio, getQuality, onQualityChange } from '../core/quality';
 import { P, addCredits, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from '../sim/game/state';
 import { RNG, TAU, clamp, angDiff, hashStr } from '../core/util';
 import type { AI, AIRole, Combatant } from '../sim/game/types';
@@ -55,7 +56,8 @@ export class World {
   /** `renderer` is injectable so tests can run without WebGL. */
   constructor(canvas: HTMLCanvasElement, renderer?: THREE.WebGLRenderer) {
     this.renderer = renderer ?? new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(effectivePixelRatio(getQuality(), window.devicePixelRatio));
+    onQualityChange(q => { this.renderer.setPixelRatio(effectivePixelRatio(q, window.devicePixelRatio)); this.resize(); });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.resize();
     window.addEventListener('resize', () => this.resize());

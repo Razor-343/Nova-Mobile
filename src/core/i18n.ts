@@ -1,0 +1,73 @@
+// String table and t(key, params). English only for now; further locales register a table with addLocale().
+// Keys are dotted ids, values may contain {name} placeholders. A missing key renders as the key itself so gaps are visible, never blank.
+
+export type Params = Record<string, string | number>;
+export type Table = Record<string, string>;
+
+const tables = new Map<string, Table>();
+let locale = 'en';
+
+export function addLocale(code: string, table: Table): void { tables.set(code, { ...(tables.get(code) ?? {}), ...table }); }
+export function setLocale(code: string): void { if (tables.has(code)) locale = code; }
+export const getLocale = () => locale;
+
+/** Translate. Falls back to English, then to the key. Numbers in params are formatted with thousands separators. */
+export function t(key: string, params?: Params): string {
+  const s = tables.get(locale)?.[key] ?? tables.get('en')?.[key];
+  if (s === undefined) return key;
+  if (!params) return s;
+  return s.replace(/\{(\w+)\}/g, (m, k: string) => {
+    const v = params[k]; return v === undefined ? m : typeof v === 'number' ? v.toLocaleString('en-US') : v;
+  });
+}
+export const hasKey = (key: string): boolean => tables.get('en')?.[key] !== undefined;
+
+addLocale('en', {
+  // title and death screens
+  'title.tagline': 'Trade, mine, explore and fight across {n} star systems.',
+  'title.continue': 'Continue',
+  'title.new': 'New game',
+  'title.namePlaceholder': 'Pilot name',
+  'title.confirmNew': 'Start a new game? This replaces your saved game.',
+  'title.hint': 'Touch: drag on the left side to steer and thrust. Tap a ship, asteroid or world to select it.<br>Keyboard: arrows or WASD, Space fire, F missiles, Tab target, C cruise, G autopilot, E dock or jump, M map.',
+  'death.title': 'SHIP LOST',
+  'death.body': 'Your ship broke up in {system}.',
+  'death.reload': 'Reload last save',
+  'death.new': 'New game',
+  // HUD
+  'hud.map': 'MAP', 'hud.system': 'SYSTEM', 'hud.ship': 'SHIP',
+  'hud.auto': 'AUTO', 'hud.cruise': 'CRUISE', 'hud.target': 'TGT', 'hud.missile': 'MSL', 'hud.fire': 'FIRE',
+  'hud.noDestination': 'No destination. Tap a world or use SYSTEM.',
+  'hud.cruiseBlocked': 'Cruise drive disrupted: hostile contact nearby',
+  'hud.cannotJump': 'Cannot jump: {reason}',
+  'hud.asteroid': 'Asteroid',
+  // in-flight menu
+  'menu.tab.ship': 'Ship', 'menu.tab.cargo': 'Cargo', 'menu.tab.missions': 'Contracts', 'menu.tab.factions': 'Standing', 'menu.tab.log': 'Log', 'menu.tab.game': 'Game',
+  'menu.resume': 'Resume',
+  'menu.save': 'Save game', 'menu.saved': 'Game saved.',
+  'menu.saveManual': 'Save to manual slot', 'menu.savedManual': 'Saved to the manual slot.', 'menu.saveManualFailed': 'Could not write the manual slot.',
+  'menu.loadManual': 'Load manual slot', 'menu.loadManualConfirm': 'Load the manual slot? Progress since you saved it is lost.', 'menu.manualEmpty': 'The manual slot is empty or damaged.',
+  'menu.quit': 'Quit to title',
+  'menu.autosaveNote': 'The game saves automatically when you land, dock, launch and jump, keeping the last three autosaves plus one manual slot.',
+  'menu.transfer': 'Move your save to another device',
+  'menu.export': 'Export save code', 'menu.exportNote': 'Copy this code and keep it somewhere safe.', 'menu.copy': 'Copy',
+  'menu.import': 'Import save code', 'menu.importPlaceholder': 'Paste a save code here', 'menu.importConfirm': "Replace your current game with {name}'s save?",
+  'menu.savingUnavailable': 'Saving is not available.',
+  // site screens
+  'site.tab.overview': 'Overview', 'site.tab.services': 'Services', 'site.tab.market': 'Market', 'site.tab.outfit': 'Outfitter',
+  'site.tab.shipyard': 'Shipyard', 'site.tab.missions': 'Missions', 'site.tab.bar': 'Cantina', 'site.tab.explore': 'Expedition',
+  'site.depart': 'Depart',
+  'site.kind.city': 'Port city', 'site.kind.colony': 'Colony', 'site.kind.outpost': 'Outpost', 'site.kind.dig': 'Mining camp', 'site.kind.ruins': 'Precursor ruins', 'site.kind.wild': 'Unclaimed ground', 'site.kind.station': 'Station',
+  'svc.market': 'Market', 'svc.outfit': 'Outfitter', 'svc.shipyard': 'Shipyard', 'svc.missions': 'Missions', 'svc.repair': 'Repairs', 'svc.fuel': 'Fuel', 'svc.bar': 'Cantina',
+  'svc.carto': 'Cartographers', 'svc.refine': 'Refinery', 'svc.black': 'Black market', 'svc.explore': 'Expedition', 'svc.drill': 'Dig site',
+  // trade
+  'trade.holdFull': 'Your hold is full.', 'trade.cannotAfford': 'You cannot afford that.', 'trade.refineFee': 'You cannot cover the refining fee.',
+  'trade.dataSold': 'The guild pays {amount} for your records.',
+  // game start
+  'start.welcome': 'Welcome, {name}. You own a Skiff and 6,000 credits.',
+  'start.dockHint': 'Fly to the station ahead and press DOCK to find work.',
+  'start.arrived': 'Arrived in {system}',
+  'start.saveRestored': 'A damaged save was set aside and an earlier one restored.',
+  // quality
+  'quality.label': 'Graphics quality', 'quality.low': 'Low', 'quality.medium': 'Medium', 'quality.high': 'High',
+});

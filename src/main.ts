@@ -5,10 +5,13 @@ import { World } from './render/scene';
 import { galaxy, systemDetail } from './sim/game/galaxy';
 import { P, newPlayer } from './sim/game/state';
 import { loadBest, save, initSaves } from './save/store';
+import { t } from './core/i18n';
+import { initQuality } from './core/quality';
 import { initPanels, titleScreen, deathScreen, isOpen } from './ui/panels';
 import { initHud, updateHud } from './ui/hud';
 import { finish } from './sim/game/missions';
 
+function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
 app.toast = (msg: string) => {
   const d = document.createElement('div'); d.textContent = msg; toastEl.appendChild(d);
@@ -30,15 +33,15 @@ app.startGame = async (name: string | null) => {
   app.world = world;
   world.on.toast = app.toast;
   world.on.dead = () => setTimeout(deathScreen, 1400);
-  world.on.jumped = () => { save(); app.toast(`Arrived in ${galaxy()[P.sys].name}`); };
+  world.on.jumped = () => { save(); app.toast(t('start.arrived', { system: galaxy()[P.sys].name })); };
   world.on.missionDone = m => app.toast(finish(m));
   world.load(P.sys);
   initHud(world);
   document.body.classList.add('playing');
   if (fresh) {
     const hub = world.det.bodies.find(b => b.sub === 'tradehub'); if (hub) world.nav = hub;
-    setTimeout(() => app.toast(`Welcome, ${P.name}. You own a Skiff and 6,000 credits.`), 600);
-    setTimeout(() => app.toast('Fly to the station ahead and press DOCK to find work.'), 4200);
+    setTimeout(() => app.toast(t('start.welcome', { name: P.name })), 600);
+    setTimeout(() => app.toast(t('start.dockHint')), 4200);
   }
   let last = performance.now();
   const loop = (now: number) => {
@@ -52,9 +55,14 @@ app.startGame = async (name: string | null) => {
   if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail }; // debug handle, dev server only
 };
 
+// Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.
+initQuality(safeStorage(), {
+  cores: navigator.hardwareConcurrency, memoryGB: (navigator as any).deviceMemory, devicePixelRatio: window.devicePixelRatio,
+  mobile: matchMedia('(pointer: coarse)').matches,
+});
 initPanels();
 // Open storage and find the best save before the title screen so Continue is accurate; never block the title on a failure.
 initSaves().then(r => {
-  if (r.quarantined.length) setTimeout(() => app.toast('A damaged save was set aside and an earlier one restored.'), 800);
+  if (r.quarantined.length) setTimeout(() => app.toast(t('start.saveRestored')), 800);
 }).catch(() => { }).finally(titleScreen);
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').catch(() => { });

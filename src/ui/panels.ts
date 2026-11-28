@@ -6,6 +6,8 @@ import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, re
 import { save, hasSave, wipeSave, saveManual, loadManual, saveManager } from '../save/store';
 import { setPlayer } from '../sim/game/state';
 import { bus } from '../core/events';
+import { t } from '../core/i18n';
+import { QUALITIES, getQuality, setQuality } from '../core/quality';
 import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, sellModule, payLandingFee, customsCheck } from '../sim/game/economy';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
@@ -54,22 +56,22 @@ const facTag = (f: string) => FACTION[f] ? `<span class="tag" style="border-colo
 // ------------------------------------------------------------------ title
 
 export function titleScreen() {
-  render = () => `<div class="panel title"><div class="logo">DRIFTLINE</div><p class="tagline">Trade, mine, explore and fight across ${galaxy().length} star systems.</p>
-    <div class="col">${hasSave() ? btn('Continue', 'continue', '', 'big') : ''}
-    <input id="pname" maxlength="18" placeholder="Pilot name" value="Pilot">${btn('New game', 'new', '', hasSave() ? '' : 'big')}</div>
-    <p class="hint">Touch: drag on the left side to steer and thrust. Tap a ship, asteroid or world to select it.<br>Keyboard: arrows or WASD, Space fire, F missiles, Tab target, C cruise, G autopilot, E dock or jump, M map.</p></div>`;
+  render = () => `<div class="panel title"><div class="logo">DRIFTLINE</div><p class="tagline">${t('title.tagline', { n: galaxy().length })}</p>
+    <div class="col">${hasSave() ? btn(t('title.continue'), 'continue', '', 'big') : ''}
+    <input id="pname" maxlength="18" placeholder="${t('title.namePlaceholder')}" value="Pilot">${btn(t('title.new'), 'new', '', hasSave() ? '' : 'big')}</div>
+    <p class="hint">${t('title.hint')}</p></div>`;
   ov().classList.add('open'); ov().innerHTML = render();
 }
 acts.continue = () => { render = null; ov().classList.remove('open'); ov().innerHTML = ''; app.startGame(null); };
 acts.new = () => {
   const name = cleanName((document.getElementById('pname') as HTMLInputElement)?.value);
-  if (hasSave() && !confirm('Start a new game? This replaces your saved game.')) return;
+  if (hasSave() && !confirm(t('title.confirmNew'))) return;
   wipeSave(); render = null; ov().classList.remove('open'); ov().innerHTML = ''; app.startGame(name);
 };
 
 export function deathScreen() {
-  open(() => `<div class="panel title"><div class="logo dead">SHIP LOST</div><p class="tagline">Your ship broke up in ${galaxy()[P.sys].name}.</p>
-    <div class="col">${hasSave() ? btn('Reload last save', 'reload', '', 'big') : ''}${btn('New game', 'restart')}</div></div>`);
+  open(() => `<div class="panel title"><div class="logo dead">${t('death.title')}</div><p class="tagline">${t('death.body', { system: galaxy()[P.sys].name })}</p>
+    <div class="col">${hasSave() ? btn(t('death.reload'), 'reload', '', 'big') : ''}${btn(t('death.new'), 'restart')}</div></div>`);
 }
 acts.reload = () => location.reload();
 acts.restart = () => { wipeSave(); location.reload(); };
@@ -131,8 +133,8 @@ function orbitScreen(): string {
   } else if (giant) h += '<p class="dim">No surface. Look for stations in orbit.</p>';
   return frame(b.name, kind, h, btn('Break orbit', 'close', '', 'big'));
 }
-const SVC: Record<string, string> = { market: 'Market', outfit: 'Outfitter', shipyard: 'Shipyard', missions: 'Missions', repair: 'Repairs', fuel: 'Fuel', bar: 'Cantina', carto: 'Cartographers', refine: 'Refinery', black: 'Black market', explore: 'Expedition', drill: 'Dig site' };
-const SITE_KIND: Record<string, string> = { city: 'Port city', colony: 'Colony', outpost: 'Outpost', dig: 'Mining camp', ruins: 'Precursor ruins', wild: 'Unclaimed ground', station: 'Station' };
+const SVC = new Proxy({} as Record<string, string>, { get: (_, k) => t('svc.' + String(k)) });
+const SITE_KIND = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.kind.' + String(k)) });
 
 acts.close = () => { save(); close(); };
 acts.scan = () => {
@@ -180,11 +182,11 @@ function land(s: Site) {
 function siteScreen(): string {
   const s = site; const tabsAvail = ['overview', ...['market', 'outfit', 'shipyard', 'missions', 'bar', 'explore'].filter(t => s.services.includes(t) || (t === 'market' && s.services.includes('black')))];
   if (s.services.some(x => ['repair', 'fuel', 'carto', 'refine', 'drill'].includes(x))) tabsAvail.splice(1, 0, 'services');
-  const names: Record<string, string> = { overview: 'Overview', services: 'Services', market: 'Market', outfit: 'Outfitter', shipyard: 'Shipyard', missions: 'Missions', bar: 'Cantina', explore: 'Expedition' };
+  const names = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.tab.' + String(k)) });
   const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}" data-a="tab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
   const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: tMarket, outfit: tOutfit, shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore };
   const sys = galaxy()[s.sysId];
-  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + fn[tab](), btn('Depart', 'depart', '', 'big'), tabs);
+  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + fn[tab](), btn(t('site.depart'), 'depart', '', 'big'), tabs);
 }
 acts.tab = t => { tab = t; msgs = []; refresh(true); };
 acts.depart = () => {
@@ -412,7 +414,7 @@ acts.evdone = () => { msgs = []; open(evBack); };
 let mtab = 'ship';
 export function menuScreen(t = 'ship') { mtab = t; open(menuRender); }
 function menuRender(): string {
-  const names: Record<string, string> = { ship: 'Ship', cargo: 'Cargo', missions: 'Contracts', factions: 'Standing', log: 'Log', game: 'Game' };
+  const names = Object.fromEntries(['ship', 'cargo', 'missions', 'factions', 'log', 'game'].map(k => [k, t('menu.tab.' + k)]));
   const tabs = `<nav class="tabs">${Object.keys(names).map(t => `<button class="${t === mtab ? 'on' : ''}" data-a="mtab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
   let h = '';
   const st = stats();
@@ -432,15 +434,16 @@ function menuRender(): string {
   } else if (mtab === 'log') {
     h = P.log.length ? P.log.map(l => `<p class="dim">${l}</p>`).join('') : '<p class="dim">Nothing logged yet.</p>';
   } else {
-    h = `<div class="col">${btn('Save game', 'savenow', '', 'wide')}${btn('Save to manual slot', 'savemanual', '', 'wide')}${btn('Load manual slot', 'loadmanual', '', 'wide')}${btn('Quit to title', 'quit', '', 'wide')}</div>
-      <p class="hint">The game saves automatically when you land, dock, launch and jump, keeping the last three autosaves plus one manual slot.</p>
-      <h3>Move your save to another device</h3>
-      <div class="col">${btn('Export save code', 'exportsave', '', 'wide')}
-      ${saveText ? `<textarea id="savebox" readonly rows="4" style="width:100%">${esc(saveText)}</textarea>${btn('Copy', 'copysave', '', 'sm')}` : ''}
-      <textarea id="impbox" rows="3" placeholder="Paste a save code here" style="width:100%"></textarea>${btn('Import save code', 'importsave', '', 'wide')}</div>
+    h = `<div class="col">${btn(t('menu.save'), 'savenow', '', 'wide')}${btn(t('menu.saveManual'), 'savemanual', '', 'wide')}${btn(t('menu.loadManual'), 'loadmanual', '', 'wide')}${btn(t('menu.quit'), 'quit', '', 'wide')}</div>
+      <div class="row"><span>${t('quality.label')}</span><span>${QUALITIES.map(q => btn(t('quality.' + q), 'quality', q, 'sm' + (q === getQuality() ? ' pri' : ''))).join('')}</span></div>
+      <p class="hint">${t('menu.autosaveNote')}</p>
+      <h3>${t('menu.transfer')}</h3>
+      <div class="col">${btn(t('menu.export'), 'exportsave', '', 'wide')}
+      ${saveText ? `<textarea id="savebox" readonly rows="4" style="width:100%">${esc(saveText)}</textarea>${btn(t('menu.copy'), 'copysave', '', 'sm')}` : ''}
+      <textarea id="impbox" rows="3" placeholder="${t('menu.importPlaceholder')}" style="width:100%"></textarea>${btn(t('menu.import'), 'importsave', '', 'wide')}</div>
       <p class="hint">Touch: drag on the left side of the screen to steer and thrust. Tap a ship or asteroid to target it; tap a world or station to set it as your destination. Pinch or use + and − to zoom.<br><br>Keyboard: arrows or WASD fly, Space fires, F launches missiles, Tab cycles targets, C toggles cruise, G toggles autopilot, E docks or jumps, M opens the galaxy map, N the system map.</p>`;
   }
-  return frame(esc(P.name), `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn('Resume', 'close', '', 'big'), tabs);
+  return frame(esc(P.name), `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn(t('menu.resume'), 'close', '', 'big'), tabs);
 }
 acts.rescue = () => { msgs = [callRescue().msg]; };
 acts.mtab = t => { mtab = t; msgs = []; refresh(true); };
@@ -448,19 +451,20 @@ acts.jett = id => { delete P.cargo[id]; bus.emit('cargoChanged', {}); };
 acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) abandon(m); };
 acts.plot = v => { P.routeTo = +v; msgs = [`Route plotted to ${galaxy()[+v].name}.`]; };
 let saveText = '';
-acts.savenow = () => { save(); msgs = ['Game saved.']; };
-acts.savemanual = () => { saveManual().then(ok => { msgs = [ok ? 'Saved to the manual slot.' : 'Could not write the manual slot.']; refresh(true); }); };
+acts.savenow = () => { save(); msgs = [t('menu.saved')]; };
+acts.savemanual = () => { saveManual().then(ok => { msgs = [ok ? t('menu.savedManual') : t('menu.saveManualFailed')]; refresh(true); }); };
 acts.loadmanual = () => {
-  if (!confirm('Load the manual slot? Progress since you saved it is lost.')) return;
-  loadManual().then(p => { if (!p) { msgs = ['The manual slot is empty or damaged.']; refresh(true); } else { save(); location.reload(); } });
+  if (!confirm(t('menu.loadManualConfirm'))) return;
+  loadManual().then(p => { if (!p) { msgs = [t('menu.manualEmpty')]; refresh(true); } else { save(); location.reload(); } });
 };
-acts.exportsave = () => { const m = saveManager(); saveText = m ? m.exportString(P) : ''; msgs = m ? ['Copy this code and keep it somewhere safe.'] : ['Saving is not available.']; };
+acts.quality = q => { setQuality(q as any, (() => { try { return localStorage; } catch { return null; } })()); msgs = []; };
+acts.exportsave = () => { const m = saveManager(); saveText = m ? m.exportString(P) : ''; msgs = m ? [t('menu.exportNote')] : [t('menu.savingUnavailable')]; };
 acts.copysave = () => { const b = document.getElementById('savebox') as HTMLTextAreaElement | null; if (b) { b.select(); navigator.clipboard?.writeText(b.value).catch(() => { }); } };
 acts.importsave = () => {
   const m = saveManager(); const box = document.getElementById('impbox') as HTMLTextAreaElement | null; if (!m || !box) return;
   const r = m.importString(box.value);
   if ('error' in r) { msgs = [r.error]; return; }
-  if (!confirm(`Replace your current game with ${r.player.name}'s save?`)) return;
+  if (!confirm(t('menu.importConfirm', { name: r.player.name }))) return;
   setPlayer(r.player); save(); saveManual().finally(() => location.reload());
 };
 acts.quit = () => { save(); location.reload(); };
