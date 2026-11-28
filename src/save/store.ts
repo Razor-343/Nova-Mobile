@@ -137,7 +137,7 @@ export class SaveManager {
     if (raw !== null) {
       const rec = parseRecord(raw); const p = rec ? migrateSave(rec.player) : null;
       if (!p) { const key = CORRUPT_PREFIX + this.now() + '-legacy'; await this.kv.set(key, raw); await lk.remove(LEGACY_KEY); quarantined.push(key); }
-      else if (!best) best = { player: p, slot: 'legacy', savedAt: 0, quarantined };
+      else if (!best || rec!.savedAt > best.savedAt) best = { player: p, slot: 'legacy', savedAt: rec!.savedAt, quarantined };
     }
     if (best) best.quarantined = quarantined;
     return best;
@@ -192,11 +192,11 @@ export function saveManager(): SaveManager | null { return manager; }
 
 /**
  * Saving is refused while the ship is destroyed so a death can never be written to disk.
- * Writes the legacy single-slot copy synchronously (it survives the page being hidden mid-write), then rotates the async slots.
+ * Writes the emergency single-slot copy synchronously (an envelope stamped with savedAt, so it competes with the async slots by recency and survives the page closing mid-write), then rotates the async slots.
  */
 export function save() {
   if (!P || !(P.hull > 0)) return;
-  try { localStorage.setItem(LEGACY_KEY, JSON.stringify(P)); cachedHas = true; } catch { /* storage may be unavailable */ }
+  try { localStorage.setItem(LEGACY_KEY, JSON.stringify(makeEnvelope(P, 'legacy', Date.now()))); cachedHas = true; } catch { /* storage may be unavailable */ }
   last = null;
   manager?.autosave(P).then(() => { cachedHas = true; }, () => { /* keep the legacy copy */ });
 }
