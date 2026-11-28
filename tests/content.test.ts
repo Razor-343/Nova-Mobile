@@ -23,7 +23,7 @@ describe('real content packs', () => {
     expect(r.ok).toBe(true);
   });
   it('has combat content counts (ISL-30): >=25 ammo, >=40 weapons', () => {
-    expect(BASE_PACK.weapons.length).toBe(54);
+    expect(BASE_PACK.weapons.length).toBeGreaterThanOrEqual(150);
     expect(BASE_PACK.ammo.length).toBe(37);
     expect(BASE_PACK.modules.filter(m => m.kind === 'drive' || m.kind === 'armour').every(m => m.ref)).toBe(true);
   });
@@ -43,7 +43,7 @@ describe('real content packs', () => {
     const d = await import('../src/data'); const ev = await import('../src/events');
     for (const k of ['FACTIONS', 'FACTION', 'COMMODITIES', 'COMMODITY', 'ECON', 'SLOT_NAME', 'MODULES', 'MODULE', 'SHIPS', 'SHIP', 'autoFit', 'RANKS']) expect(d, k).toHaveProperty(k);
     for (const k of ['EVENTS', 'choiceBlock']) expect(ev, k).toHaveProperty(k);
-    expect(d.MODULES.length).toBeGreaterThan(90); expect(d.SHIPS.length).toBe(36); expect(ev.EVENTS.length).toBe(11);
+    expect(d.MODULES.length).toBeGreaterThan(90); expect(d.SHIPS.length).toBeGreaterThanOrEqual(120); expect(ev.EVENTS.length).toBe(11);
   });
 });
 

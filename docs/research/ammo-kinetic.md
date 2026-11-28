@@ -50,3 +50,6 @@ Analogue: Depleted-uranium (DU) penetrator, e.g. PGU-14/B-type 30 mm GAU-8 and 1
 U-238 density 19.1 g/cm3 and adiabatic shear failure keep the nose sharp as it erodes. Restricted: toxic, pyrophoric debris. Penetration 4.8.
 
 Game figures: velocity factor 0.88, penetration 4.8, price 400. Strength: Highest penetration of any kinetic round; ignites what it passes through. Cost: Illegal in lawful space, toxic debris, ruinous reputation losses if scanned.
+
+## Calibre range note (ISL-22)
+The calibre range of `pdc-ball` was widened from 7-60 mm to 5-60 mm so the 5.56 mm micro-rotary (`pdc556`, XM214 Microgun analogue) can load ball ammunition. Ball, tracer and frangible rounds exist in 5.56x45 mm NATO, so the range is physically sound; mass scales with the cube of calibre from the 20 mm reference round.

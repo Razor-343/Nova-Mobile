@@ -22,3 +22,6 @@ Analogue: Pre-fragmented hypervelocity projectile concept; proximity-fuzed hyper
 Slug body is prescored and fragmenting on a proximity trigger. Slower than ferrous (velocity factor 0.85) and low penetration (1.2).
 
 Game figures: velocity factor 0.85, penetration 1.2, price 260. Strength: Area damage against fighters and small craft that dodge solid slugs. Cost: Short reach, low penetration, fuze can be fooled by decoys.
+
+## Calibre range note (ISL-22)
+The calibre range of `rail-sabot` was widened from 20-1000 mm to 12-1000 mm so the 12 mm and 16 mm hypervelocity rails (`rail12`, `rail16`) can fire a sub-calibre dart; small-bore APFSDS-type darts exist down to this size in research railguns.

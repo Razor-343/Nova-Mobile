@@ -43,3 +43,6 @@ Analogue: TP-T practice and training rounds (inert, tracer).
 Inert body, often plastic or low-density. Price 0.5 per round at reference calibre.
 
 Game figures: velocity factor 0.95, penetration 0.1, price 0.5. Strength: Free practice and training contracts. Cost: No combat value.
+
+## Calibre range note (ISL-22)
+The calibre ranges of `tracer`, `frangible` and `practice-round` were widened to start at 5 mm (previously 7 mm) so the 5.56 mm micro-rotary (`pdc556`) and the 10 mm coil pistol (`coil10`) have more than one ammunition type. Tracer, frangible and practice loads all exist in 5.56 mm.

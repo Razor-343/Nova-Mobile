@@ -43,3 +43,6 @@ Analogue: 76 mm HEAT shell; 105 mm M456 HEAT-T; 30 mm HEAT on the 2A42.
 Copper-liner hollow charge, penetration about 3.0 in game terms against steel; the jet is slow and spent against spaced or reactive plate.
 
 Game figures: velocity factor 0.8, penetration 3.0, price 60. Strength: Defeats thick steel at any range, independent of velocity. Cost: Slow, spent against reactive and Whipple shielding.
+
+## Calibre range note (ISL-22)
+The calibre range of `he-blast` was widened from 25-155 mm to 25-480 mm so the large naval guns (`ac203` 8-inch, `ac406` 16-inch, `ac460` 46 cm) can fire high-explosive shells. Mass scales with the cube of calibre from the 76 mm reference shell (6.3 kg): 203 mm gives about 120 kg (Mk 71 8-inch shell about 118 kg), 406 mm about 960 kg (Mk 7 HC shell about 862 kg) and 460 mm about 1,400 kg (Type 91 shell about 1,460 kg).

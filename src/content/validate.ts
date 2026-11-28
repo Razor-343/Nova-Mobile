@@ -23,7 +23,7 @@
 //   - chain step: not reachable from the chain's `start` by following `next` links.
 // Hulls, factions and events are roots (always reachable); they are not orphan-checked.
 
-import { SLOTS, WEAPON_FAMILIES, HARDPOINT_SIZES, ENGAGEMENT_CLASSES, ARMOUR_MATERIALS, FUZE_KINDS, WARHEAD_KINDS, SEEKER_KINDS } from './schema';
+import { SLOTS, QUALITY_TIERS, SIZE_CLASSES, SIZE_CLASS_HULL, STAT_KEYS, WEAPON_FAMILIES, HARDPOINT_SIZES, ENGAGEMENT_CLASSES, ARMOUR_MATERIALS, FUZE_KINDS, WARHEAD_KINDS, SEEKER_KINDS } from './schema';
 import type { ContentPack } from './schema';
 
 export interface ValidateOptions {
@@ -77,18 +77,21 @@ const OUTCOME_FIELDS: Record<string, Check> = {
 const CHOICE_FIELDS: Record<string, Check> = { label: str, need: opt(str), needLabel: opt(str), cost: opt(nonneg) };
 
 const SCHEMA = {
-  faction: obj({ id: str, name: str, short: str, color: num, desc: str, pirate: opt(bool), enemies: arr(str), style: str, startRep: num }),
+  faction: obj({ id: str, name: str, short: str, color: num, desc: str, pirate: opt(bool), enemies: arr(str), style: str, startRep: num, minor: opt(bool) }),
   commodity: obj({ id: str, name: str, base: pos, illegal: opt(bool), ore: opt(bool) }),
   economy: obj({ name: str, out: arr(str), in: arr(str) }),
   module: obj({
     id: str, name: str, slot: oneOf(SLOTS), size: int, cost: nonneg, mass: nonneg, power: num, tech: int, desc: str, fam: str,
     w: opt(obj({ kind: oneOf(['bolt', 'beam', 'missile']), dmg: num, shield: num, hull: num, rate: num, speed: num, range: num, energy: num, color: num, mining: opt(num), homing: opt(num) })),
-    s: rec(num), faction: opt(str), pirateOnly: opt(bool), kind: opt(oneOf(['drive', 'armour'])), ref: opt(REF), core: opt(bool), weaponId: opt(str), ammoId: opt(str),
+    s: (v, p, e) => { rec(num)(v, p, e); if (isObj(v)) for (const k of Object.keys(v)) if (!STAT_KEYS.includes(k)) e.push(`${p}.${k}: unknown stat key (computeStats reads ${STAT_KEYS.join(',')})`); },
+    faction: opt(str), pirateOnly: opt(bool), kind: opt(oneOf(['drive', 'armour'])), ref: opt(REF), core: opt(bool), weaponId: opt(str), ammoId: opt(str),
+    variantOf: opt(str), tier: opt(oneOf(QUALITY_TIERS)), fault: opt(str), maker: opt(str),
   }),
   hull: obj({
     id: str, name: str, cls: str, size: int, faction: opt(str), cost: nonneg, hull: pos, mass: pos, cargo: nonneg, fuel: nonneg,
     slots: obj({ W: nonneg, T: nonneg, D: nonneg, C: nonneg, U: nonneg }), accel: pos, turn: pos, speed: pos, power: num,
     shape: str, tech: int, desc: str, role: oneOf(['civ', 'trade', 'mine', 'war', 'explore']), stdModules: opt(arr(str)),
+    sizeClass: (v, p, e) => { if (!SIZE_CLASSES.includes(v as never)) e.push(`${p}: expected size class 1..6, got ${JSON.stringify(v)}`); }, ref: REF, maker: opt(str), variantOf: opt(str),
   }),
   weapon: obj({
     id: str, name: str, desc: str, family: oneOf(WEAPON_FAMILIES), hardpoint: oneOf(HARDPOINT_SIZES), calibreMm: pos, mass: pos,
@@ -161,6 +164,10 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   }
   for (const h of pack.hulls) {
     if (h.faction && !factionIds.has(h.faction)) e.push(`hulls[${h.id}].faction: unknown faction '${h.faction}'`);
+    const [lo, hi] = SIZE_CLASS_HULL[h.sizeClass];
+    if (h.hull < lo || h.hull > hi) e.push(`hulls[${h.id}].sizeClass: ${h.sizeClass} needs hull ${lo}-${hi}, got ${h.hull}`);
+    if (h.size < 1 || h.size > 3) e.push(`hulls[${h.id}].size: mount tier must be 1..3, got ${h.size}`);
+    if (h.variantOf && !pack.hulls.some(b => b.id === h.variantOf)) e.push(`hulls[${h.id}].variantOf: unknown hull '${h.variantOf}'`);
     if (!h.stdModules) continue;
     const used: Record<string, number> = { W: 0, T: 0, D: 0, C: 0, U: 0 };
     let power = h.power;
@@ -223,8 +230,10 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   };
   for (const w of pack.weapons) checkRef(`weapons[${w.id}]`, w.ref);
   for (const a of pack.ammo) checkRef(`ammo[${a.id}]`, a.ref);
+  for (const h of pack.hulls) checkRef(`hulls[${h.id}]`, h.ref);
+  const isWeaponModule = (m: { w?: unknown; weaponId?: string }) => !!m.w || !!m.weaponId;
   for (const m of pack.modules) {
-    if (m.kind === 'drive' || m.kind === 'armour') checkRef(`modules[${m.id}]`, m.ref);
+    if (m.kind === 'drive' || m.kind === 'armour' || !isWeaponModule(m)) checkRef(`modules[${m.id}]`, m.ref);
     else if (m.ref) checkRef(`modules[${m.id}]`, m.ref);
   }
 
@@ -241,6 +250,8 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
     const mentions = (path: string, id: string) => (opts.readDoc!(path) ?? '').includes('`' + id + '`');
     for (const w of pack.weapons) if (!mentions(w.ref.researchDoc, w.id)) e.push(`weapons[${w.id}].ref: ${w.ref.researchDoc} has no entry naming \`${w.id}\``);
     for (const a of pack.ammo) if (!mentions(a.ref.researchDoc, a.id)) e.push(`ammo[${a.id}].ref: ${a.ref.researchDoc} has no entry naming \`${a.id}\``);
+    for (const h of pack.hulls) if (!mentions(h.ref.researchDoc, h.id)) e.push(`hulls[${h.id}].ref: ${h.ref.researchDoc} has no entry naming \`${h.id}\``);
+    for (const m of pack.modules) if (m.ref && !isWeaponModule(m) && !mentions(m.ref.researchDoc, m.id)) e.push(`modules[${m.id}].ref: ${m.ref.researchDoc} has no entry naming \`${m.id}\``);
   }
 
   // 5. orphans -----------------------------------------------------------
@@ -259,4 +270,19 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   for (const c of pack.commodities) if (!usedCommodities.has(c.id)) e.push(`orphan: commodity '${c.id}' is not used by any economy or event cargo`);
 
   return { ok: e.length === 0, errors: e };
+}
+
+/** Addendum A1 content minimums. Pass the pack and it returns one error per missed target (empty = all met). */
+export const CONTENT_TARGETS = { hulls: 120, modules: 300, weapons: 150, factions: 24 } as const;
+export function checkTargets(pack: ContentPack): string[] {
+  const e: string[] = [];
+  const nonWeaponModules = pack.modules.filter(m => !m.w && !m.weaponId);
+  const major = pack.factions.filter(f => !f.minor);
+  const need = (what: string, have: number, min: number) => { if (have < min) e.push(`targets: ${what} ${have} < ${min}`); };
+  need('hulls', pack.hulls.length, CONTENT_TARGETS.hulls);
+  need('non-weapon modules', nonWeaponModules.length, CONTENT_TARGETS.modules);
+  need('weapons', pack.weapons.length, CONTENT_TARGETS.weapons);
+  need('major factions', major.length, CONTENT_TARGETS.factions);
+  for (const c of SIZE_CLASSES) need(`hulls in size class ${c}`, pack.hulls.filter(h => h.sizeClass === c).length, 1);
+  return e;
 }

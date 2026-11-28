@@ -14,6 +14,8 @@ export interface Ref {
 export interface Faction {
   id: string; name: string; short: string; color: number; desc: string;
   pirate?: boolean; enemies: string[]; style: string; startRep: number;
+  /** Procedural minor group (generators.ts). Absent on the authored major factions. */
+  minor?: boolean;
 }
 
 export interface Commodity { id: string; name: string; base: number; illegal?: boolean; ore?: boolean; }
@@ -39,7 +41,7 @@ export interface WeaponDef {
   homing?: number;  // turn rate for missiles
 }
 
-/** 'drive' and 'armour' modules must carry a `ref` (addendum A7). */
+/** Drive and armour modules, and every non-weapon module (no `w`, no `weaponId`), must carry a `ref` (addendum A1/A7). */
 export type ModuleKind = 'drive' | 'armour';
 
 export interface ModuleDef {
@@ -56,7 +58,12 @@ export interface ModuleDef {
   /** Mounts exactly this weapon record (with `ammoId` or the record's defaultAmmo). Absent = legacy bridge behaviour. */
   weaponId?: string;
   ammoId?: string;
+  /** Procedural manufacturer variants only (generators.ts): the authored module, the quality tier and an optional fault id. */
+  variantOf?: string; tier?: QualityTier; fault?: string; maker?: string;
 }
+
+export type QualityTier = 'surplus' | 'standard' | 'prime' | 'masterwork';
+export const QUALITY_TIERS: readonly QualityTier[] = ['surplus', 'standard', 'prime', 'masterwork'];
 
 export interface ShipDef {
   id: string; name: string; cls: string; size: number; faction?: string; cost: number;
@@ -66,7 +73,32 @@ export interface ShipDef {
   shape: string; tech: number; desc: string; role: 'civ' | 'trade' | 'mine' | 'war' | 'explore';
   /** Optional stock loadout: module ids that must exist, fit the slot counts and keep power >= 0. */
   stdModules?: string[];
+  /** Size class 1..6 (fighter to capital, see SIZE_CLASSES). Must agree with `hull` (SIZE_CLASS_HULL). `size` stays the 1-3 mount tier. */
+  sizeClass: SizeClass;
+  /** Real-world analogue (a vessel or aircraft class) and the research note that records the figures (addendum A1). */
+  ref: Ref;
+  /** In-game manufacturer id (see MANUFACTURERS in generators.ts), if the hull has one. */
+  maker?: string;
+  /** Set on procedural variants only: the authored hull this was derived from. */
+  variantOf?: string;
 }
+
+/** Six size classes (addendum A1), fighter to capital. Independent of the 1-3 `size` mount tier. */
+export type SizeClass = 1 | 2 | 3 | 4 | 5 | 6;
+export const SIZE_CLASSES: readonly SizeClass[] = [1, 2, 3, 4, 5, 6];
+export const SIZE_CLASS_NAME: Record<SizeClass, string> = { 1: 'Fighter', 2: 'Corvette', 3: 'Frigate', 4: 'Cruiser', 5: 'Battleship', 6: 'Capital' };
+/** Inclusive hull-point range of each size class. validate.ts checks every hull against it. */
+export const SIZE_CLASS_HULL: Record<SizeClass, [number, number]> = {
+  1: [0, 299], 2: [300, 899], 3: [900, 1999], 4: [2000, 3499], 5: [3500, 5999], 6: [6000, Infinity],
+};
+export const sizeClassOfHull = (hull: number): SizeClass => SIZE_CLASSES.find(c => hull <= SIZE_CLASS_HULL[c][1]) ?? 6;
+
+/** Stat keys a module's `s` table may use; computeStats (sim/game/state.ts) is the only reader. */
+export const STAT_KEYS: readonly string[] = [
+  'hull', 'shield', 'regen', 'resist', 'ecap', 'eregen', 'thrust', 'turn', 'speed', 'jump', 'fuel', 'cruise', 'cargo', 'scan', 'scoop',
+  'tractor', 'refine', 'cabins', 'heat', 'repair', 'stealth', 'probes', 'salvage', 'drill', 'grav', 'pd',
+];
+
 
 // ---------------------------------------------------------------- weapons and ammo (A3, A4)
 

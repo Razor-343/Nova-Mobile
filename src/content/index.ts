@@ -9,6 +9,7 @@ import { EVENTS, CHAINS } from './events';
 
 export * from './schema';
 export * from './scale';
+export * from './generators';
 export { WEAPONS, AMMO };
 
 /** The authored base pack. validate.ts checks it in tests/content.test.ts. */

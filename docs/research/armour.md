@@ -20,3 +20,13 @@ Ammo records carry `armourMult`: effectiveness against each class (1 = neutral).
 Real analogues: RHA (MIL-A-12560), Chobham-type composite, alumina/silicon-carbide ceramic tiles (Dragon Skin-class for personal armour, 14-30 mm), the Whipple shield (Fred Whipple, 1946; ISS micrometeoroid shields), ERA (Kontakt-1 / M19 and Relikt-class tiles).
 
 Penetration scale: baseline ball = 1.0. Dedicated penetrators (APDS 2.2, APFSDS 2.8, sabot slug 4.0, tungsten 4.2, DU 4.8) and HEAT (3.0-3.5) sit above; blast and fragmentation (0.4-0.6) below. See the per-record notes in `ammo-*.md`.
+
+## Module ids: composite and reactive plating
+Game modules for the analogues above. `armor` (Composite Armour) is the ceramic-steel laminate, `reactive` (Reactive Plating) the explosive reactive tiles. Further plating, spaced shields and countermeasures are in `modules-defence.md`.
+
+- `armor1` Composite Armour I: tech 1, size 1, mass 14, power +0, cost 2000; hull +110.
+- `armor2` Composite Armour II: tech 2, size 2, mass 31, power +0, cost 6800; hull +209.
+- `armor3` Composite Armour III: tech 3, size 3, mass 63, power +0, cost 20000; hull +385.
+- `reactive1` Reactive Plating I: tech 3, size 1, mass 9, power -2, cost 5500; resist +0.13, hull +30.
+- `reactive2` Reactive Plating II: tech 4, size 2, mass 20, power -4, cost 18700; resist +0.18, hull +57.
+- `reactive3` Reactive Plating III: tech 5, size 3, mass 41, power -7, cost 55000; resist +0.23000000000000004, hull +105.
