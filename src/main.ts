@@ -10,6 +10,7 @@ import { initQuality } from './core/quality';
 import { initPanels, titleScreen, deathScreen, isOpen } from './ui/panels';
 import { initHud, updateHud } from './ui/hud';
 import { finish } from './sim/game/missions';
+import { initAudio } from './audio';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -60,6 +61,7 @@ initQuality(safeStorage(), {
   cores: navigator.hardwareConcurrency, memoryGB: (navigator as any).deviceMemory, devicePixelRatio: window.devicePixelRatio,
   mobile: matchMedia('(pointer: coarse)').matches,
 });
+initAudio(); // subscribes to the event bus; unlocks on the first tap (title Start); a no-op without Web Audio
 initPanels();
 // Open storage and find the best save before the title screen so Continue is accurate; never block the title on a failure.
 initSaves().then(r => {

@@ -309,7 +309,7 @@ export class Arena {
       nearKind, nearSub, nearProx,
       starHeat: sd < star.radius * 1.5 ? clamp(1 - sd / (star.radius * 1.5), 0, 1) : 0,
       tractoring: this.tractoring, jumping: this.jumping > 0,
-      sysFaction: this.det.sys.faction, nearShipFaction,
+      sysFaction: this.det.sys.faction, nearShipFaction, playerId: String(p.id),
     };
     bus.emit('flightState', state);
   }
@@ -646,7 +646,7 @@ export class Arena {
 
   private kill(s: SimShip, by: SimShip | null): void {
     s.dead = true;
-    bus.emit('shipDestroyed', { shipId: String(s.id), size: s.def.size, faction: s.faction, byPlayer: !!by?.isPlayer });
+    bus.emit('shipDestroyed', { shipId: String(s.id), size: s.def.size, faction: s.faction, byPlayer: !!by?.isPlayer, capital: s.def.size >= 3 && s.def.role === 'war', x: s.x, z: s.z });
     const L = s.radius * 2;
     this.flash(s.x, s.z, 0xffc070, L * 5, 0.9); this.flash(s.x, s.z, 0xffffff, L * 2.5, 0.4);
     for (let i = 0; i < 4; i++) this.flash(s.x + this.rng.range(-L, L), s.z + this.rng.range(-L, L), 0xff8040, L * this.rng.range(1, 2.5), this.rng.range(0.4, 1));

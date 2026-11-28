@@ -1,0 +1,40 @@
+// ISL-31: the sim emits the events audio/haptics/VFX subscribe to, and emitting them does not change the simulation.
+import { describe, it, expect, afterEach } from 'vitest';
+import { newPlayer, P } from '../src/sim/game/state';
+import { Arena, DEFAULT_BUDGETS } from '../src/sim/game/arena';
+import { bus, type GameEvents } from '../src/core/events';
+import { SHIP } from '../src/content/tables';
+import { SIM_DT } from '../src/sim/units';
+
+(globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
+
+let offs: (() => void)[] = [];
+afterEach(() => { offs.forEach(f => f()); offs = []; });
+const log: [string, any][] = [];
+const watch = (...ts: (keyof GameEvents)[]) => { log.length = 0; for (const t of ts) offs.push(bus.on(t, p => log.push([t, p]))); };
+function fresh(): Arena { newPlayer('T', 0); P.clock = 100; P.pos = null; P.hull = 1e9; const a = new Arena(DEFAULT_BUDGETS); a.load(P.sys, -1); for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.step(SIM_DT); return a; }
+
+describe('arena emits audio events', () => {
+  it('flightState at ~10 Hz with sane values', () => {
+    const a = fresh(); watch('flightState'); a.input.up = true;
+    for (let i = 0; i < 60; i++) a.step(SIM_DT);
+    expect(log.length).toBeGreaterThanOrEqual(9); expect(log.length).toBeLessThanOrEqual(11);
+    const f = log[log.length - 1][1];
+    expect(f.playerId).toBe(String(a.player.id)); expect(f.throttle).toBe(1); expect(f.hullFrac).toBeGreaterThan(0); expect(f.hullFrac).toBeLessThanOrEqual(1);
+    for (const k of ['fuelFrac', 'shieldFrac', 'energyFrac', 'cruiseF', 'nearProx', 'starHeat']) { expect(f[k], k).toBeGreaterThanOrEqual(0); expect(f[k], k).toBeLessThanOrEqual(1); }
+  });
+  it('shield down and restored, lock-on', () => {
+    const a = fresh(); watch('shieldDown', 'shieldRestored', 'lockOn');
+    const p = a.player; p.shield = 1; p.st = { ...p.st, shieldMax: 100, regen: 100 };
+    a.damage(p, 50, { kind: 'bolt', dmg: 50, shield: 1, hull: 1, rate: 1, speed: 1, range: 1, energy: 1, color: 0 }, null);
+    expect(log.map(l => l[0])).toEqual(['shieldDown']); expect(log[0][1].isPlayer).toBe(true);
+    const t = a.makeShip(SHIP['skiff'], [], 'redwake', 'Dummy', null); t.x = p.x + 200; t.z = p.z;
+    a.cycleTarget(); expect(log.map(l => l[0])).toContain('lockOn');
+    for (let i = 0; i < 60 && !log.some(l => l[0] === 'shieldRestored'); i++) a.step(SIM_DT);
+    expect(log.map(l => l[0])).toContain('shieldRestored');
+  });
+  it('emitting events does not change the simulation (hash equal with and without subscribers)', () => {
+    const run = (subscribe: boolean) => { const a = fresh(); if (subscribe) watch('flightState', 'lockOn', 'beamStart', 'roidHit'); a.input.up = true; a.input.fire = true; for (let i = 0; i < 300; i++) a.step(SIM_DT); return a.stateHash(); };
+    expect(run(true)).toBe(run(false));
+  });
+});

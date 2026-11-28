@@ -5,7 +5,7 @@ import type { WeaponDef } from '../content/schema';
 export type GameEvents = {
   weaponFired: { shipId: string; weapon: WeaponDef; x: number; z: number };
   hit: { targetId: string; dmg: number; shield: boolean; x: number; z: number };
-  shipDestroyed: { shipId: string; size: number; faction: string; byPlayer: boolean };
+  shipDestroyed: { shipId: string; size: number; faction: string; byPlayer: boolean; /** warship of the largest class */ capital?: boolean; x?: number; z?: number };
   docked: { stationId: string };
   jumpStart: Record<string, never>;
   jumpArrived: { systemId: number };
@@ -67,6 +67,7 @@ export interface FlightState {
   jumping: boolean;
   /** faction owning the system, and faction of the nearest non-hostile ship within 2500 ('' if none) */
   sysFaction: string; nearShipFaction: string;
+  /** the player ship id as used by weaponFired/hit/beamStart shipId fields */ playerId: string;
 }
 
 export type Handler<T> = (payload: T) => void;
