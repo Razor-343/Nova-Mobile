@@ -19,7 +19,7 @@ import { legalStatus, payFine, bribe, buyFakeTransponder, startCustomsScan, reso
 import { newsFor } from '../sim/game/news';
 import { insureShip, deathPayout, settleInsurance } from '../sim/game/insurance';
 import { syncWorld } from '../sim/game/worldTick';
-import { payWages, candidates, hire, dismiss, hireBlock, repairWingman, repairCost, hullMaxOf, maxFleetNow, xpForLevel } from '../sim/game/fleet';
+import { candidates, hire, dismiss, hireBlock, repairWingman, repairCost, hullMaxOf, maxFleetNow, xpForLevel } from '../sim/game/fleet';
 import { ORDER_LABEL } from './fleetHud';
 import { portraitSvg } from './portraits';
 import { RNG, cr, fmt, hex, hashStr, clamp, esc } from '../core/util';
@@ -152,7 +152,7 @@ function orbitScreen(): string {
   return frame(b.name, kind, h, btn('Break orbit', 'close', '', 'big'));
 }
 /** Day ticks from the UI: every place the calendar moves pays the wingmen for the days that passed. */
-function wages(from: number) { for (const n of payWages(from)) app.toast(`${n} quit over unpaid wages`); syncWorld(); }
+function wages(_from: number) { syncWorld(); }
 function advance(days: number) { const d0 = P.day; P.day += days; wages(d0); }
 const SVC = new Proxy({} as Record<string, string>, { get: (_, k) => t('svc.' + String(k)) });
 const SITE_KIND = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.kind.' + String(k)) });

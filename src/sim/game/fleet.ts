@@ -110,18 +110,6 @@ export function repairWingman(id: string): { ok: boolean; msg: string } {
   return { ok: true, msg: `${w.name}'s ship is repaired for ${cost.toLocaleString()} cr.` };
 }
 
-/** Wages for the days elapsed (a sink). A wingman who cannot be paid walks out; returns the names that left. */
-export function payWages(fromDay: number, toDay: number = P.day): string[] {
-  const days = Math.max(0, toDay - fromDay); const left: string[] = [];
-  if (!days) return left;
-  for (const w of P.fleet.slice()) {
-    const due = w.wage * days;
-    if (P.credits >= due) addCredits(-due);
-    else { P.fleet.splice(P.fleet.indexOf(w), 1); left.push(w.name); addNews(`${w.name} quit your crew over unpaid wages`); logLine(`${w.name} walked out over unpaid wages`); }
-  }
-  return left;
-}
-
 /** XP needed to leave level `n`. */
 export const xpForLevel = (n: number): number => 25 * n;
 

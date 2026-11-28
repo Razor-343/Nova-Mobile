@@ -50,12 +50,12 @@ describe('traffic and world sync', () => {
     const mine = traders.filter(s => s.faction === 'hegemony').length;
     expect(mine).toBeGreaterThan(traders.length / 2);
   });
-  it('a jump advances the day and syncs the world, pays wages and awards survival xp', () => {
-    const a = fleetArena(1); P.credits = 1e6; const credits = P.credits, day = P.day, xp = P.fleet[0].xp, hop = galaxy()[P.sys].links[0];
+  it('a jump advances the day and syncs the world and awards survival xp', () => {
+    const a = fleetArena(1); P.credits = 1e6; const day = P.day, xp = P.fleet[0].xp, hop = galaxy()[P.sys].links[0];
     P.routeTo = hop; a.player.hull = a.player.st.hullMax; P.fuel = 50; a.startJump();
     for (let i = 0; i < 60 * 8 && a.jumping >= 0 && P.sys !== hop; i++) a.step(SIM_DT);
     expect(P.sys).toBe(hop); expect(P.day).toBeGreaterThan(day); expect(hooks.synced).toBeGreaterThanOrEqual(1);
-    expect(P.credits).toBe(credits - P.fleet[0].wage * (P.day - day)); expect(P.fleet[0].xp).toBeGreaterThan(xp);
+    expect(P.fleet[0].xp).toBeGreaterThan(xp);
     expect(wings(a)).toHaveLength(1); // they came through the jump with the player
   });
 });

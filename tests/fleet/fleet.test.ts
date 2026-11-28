@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { newPlayer, P } from '../../src/sim/game/state';
 import {
-  candidates, hire, dismiss, hireBlock, fleetCap, maxFleetNow, MAX_FLEET, payWages, addXp, creditKill, loseWingman, repairCost, repairWingman, hullMaxOf,
+  candidates, hire, dismiss, hireBlock, fleetCap, maxFleetNow, MAX_FLEET, addXp, creditKill, loseWingman, repairCost, repairWingman, hullMaxOf,
   xpForLevel, setOrder, awardSurvival, wageFor, PORTRAITS, MAX_SKILL, WING_ORDERS, EPOCH_DAYS,
 } from '../../src/sim/game/fleet';
 import { migrateSave } from '../../src/save/migrate';
@@ -67,18 +67,6 @@ describe('hire, dismiss, cap', () => {
   });
 });
 
-describe('wages', () => {
-  it('are paid per elapsed day; an unpaid wingman walks out with a news line', () => {
-    const [a, b] = candidates(SITE, 1); P.kills = 100; hire(a); hire(b);
-    P.credits = 1e6; const cr = P.credits, due = (a.wage + b.wage) * 4;
-    expect(payWages(1, 5)).toEqual([]); expect(P.credits).toBe(cr - due);
-    P.credits = Math.max(a.wage, b.wage) * 2 - 1; const poor = P.fleet.find(w => w.wage === Math.max(a.wage, b.wage))!;
-    const left = payWages(5, 7); expect(left.length).toBeGreaterThanOrEqual(1);
-    expect(P.fleet.find(w => w.id === poor.id)).toBeUndefined();
-    expect(P.news[0]).toMatchObject({ kind: 'player' }); expect(P.news[0].text).toMatch(/unpaid/);
-  });
-  it('no days, no wages', () => { const [a] = candidates(SITE, 1); hire(a); const cr = P.credits; payWages(5, 5); payWages(5, 3); expect(P.credits).toBe(cr); });
-});
 
 describe('levelling', () => {
   it('xp and kills level a wingman up: +1 skill and a bigger wage, capped at 10', () => {

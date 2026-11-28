@@ -43,9 +43,10 @@ import {
 import { decide, chooseAmmo, engagementOf, fits, worthEngaging, IncomingThreat, TacticalSelf, TacticalTarget } from '../ai/tactics';
 import { detect, IR, RADAR, SensorEvent } from '../ai/sensors';
 import { trafficFaction } from './war';
-import { lawSpawns } from './law';
+import { commitCrime, lawSpawns, valueOfSize } from './law';
+import { rearm } from './economy';
 import { syncWorld } from './worldTick';
-import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, payWages, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
+import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
 
 export const CRUISE_MULT = 24;
 /** Ammunition mass carried by every hull. Energy weapons recycle it, so it is topped up before each shot. */
@@ -336,7 +337,7 @@ export class Arena {
   refuel(): void {
     const p = this.player;
     p.body.reactionMass = tankOf(p.st);
-    p.combat.rearm();
+    const r = rearm(p.combat.mounts); if (r.paid || r.msg.includes('afford')) this.on.toast(r.msg);
   }
 
   // ------------------------------------------------------------ fire control (player and AI alike)
@@ -1499,7 +1500,7 @@ export class Arena {
     if (by && s.ai) {
       if (by.isPlayer && !s.angry) {
         s.angry = true;
-        if (!wasHostile) { adjustRep(s.faction, -6); this.on.toast(`${FACTION[s.faction].short} will remember that`); for (const o of this.ships) if (!o.ally && o.faction === s.faction && (o.x - s.x) ** 2 + (o.z - s.z) ** 2 < 3500 ** 2) o.angry = true; }
+        if (!wasHostile) { commitCrime('assault', s.faction, P.sys, valueOfSize(s.def.size)); adjustRep(s.faction, -6); this.on.toast(`${FACTION[s.faction].short} will remember that`); for (const o of this.ships) if (!o.ally && o.faction === s.faction && (o.x - s.x) ** 2 + (o.z - s.z) ** 2 < 3500 ** 2) o.angry = true; }
       }
       reactToHit(s, by, this.rng.next());
     }
@@ -1694,9 +1695,7 @@ export class Arena {
     if (this.jumping <= 0) {
       const from = P.sys; P.fuel -= this.jumpCost(); P.sys = this.jumpTo;
       if (!P.visited.includes(P.sys)) P.visited.push(P.sys);
-      const day0 = P.day;
       P.day += 1 + Math.round(Math.hypot(to.x - sys.x, to.y - sys.y) / 90);
-      for (const n of payWages(day0)) this.on.toast(`${n} quit over unpaid wages`);
       syncWorld();
       awardSurvival();
       if (P.routeTo === P.sys) P.routeTo = null;
