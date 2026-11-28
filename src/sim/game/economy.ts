@@ -17,11 +17,14 @@ export function tradeQuote(site: Site, id: string, qty: number, side: 'buy' | 's
   let v = depthValue(site, id, P.day), total = 0, n = 0;
   const cut = side === 'sell' && stock(site).includes(id) ? 0.93 : 1;
   const u = undisturbedPrice(site, id, P.day);
+  // A bought tonne is priced before it leaves the market, a sold tonne after it arrives, so buying a lot and selling
+  // it straight back walks the same prices and can never come out ahead.
   for (; n < qty; n++) {
+    if (side === 'sell') v += 1;
     const unit = Math.max(1, Math.round(u * depthFactor(site, id, v)));
     const pr = side === 'sell' ? Math.round(unit * cut) : unit;
     if (side === 'buy' && total + pr > budget) break;
-    total += pr; v += side === 'sell' ? 1 : -1;
+    total += pr; if (side === 'buy') v -= 1;
   }
   return { n, total };
 }

@@ -42,7 +42,7 @@ export const EVENTS: { chance: number; maxActive: number; kinds: Record<WorldEve
  */
 export const DEPTH = {
   scale: 180, refBase: 55, valueExp: 0,
-  siteScale: { city: 2.5, station: 1, colony: 0.6, outpost: 0.45, dig: 0.5 } as Record<string, number>,
+  siteScale: { city: 2.8, station: 1, colony: 0.6, outpost: 0.45, dig: 0.5 } as Record<string, number>,
   halfLife: 2.5,             // days for a pushed market to recover half way
   min: 0.35, max: 2.5,       // price never leaves 35%..250% of the undisturbed price
   pruneBelow: 0.5,           // t; the tick drops entries that have recovered to within this
@@ -120,7 +120,7 @@ export const BALANCE = {
     fighter: ['skiff', 'gnat', 'halberd', 'bulwark', 'warden', 'tribune', 'sovereign'],
   } as Record<string, string[]>,
   mining: {
-    tPerPowerDay: 0.065,       // t of ore per day per point of fitted mining power (weapon dmg x mining factor)
+    tPerPowerDay: 0.062,       // t of ore per day per point of fitted mining power (weapon dmg x mining factor)
     minPower: 6,              // a hull with no mining laser still chips rock with its guns
     perDrill: 90,             // mining power per point of fitted core drill (the `drill` stat)
     maxTripDays: 6,

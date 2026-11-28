@@ -188,7 +188,7 @@ class Agent {
     const ub = undisturbedPrice(o, c, P.day), us = undisturbedPrice(d, c, P.day), cut = stock(d).includes(c) ? 0.93 : 1;
     let vb = depthValue(o, c, P.day), vs = depthValue(d, c, P.day), q = 0, buy = 0, profit = 0;
     while (q < cap) {
-      const pb = Math.max(1, Math.round(ub * depthFactor(o, c, vb))), ps = Math.round(Math.max(1, Math.round(us * depthFactor(d, c, vs))) * cut);
+      const pb = Math.max(1, Math.round(ub * depthFactor(o, c, vb))), ps = Math.round(Math.max(1, Math.round(us * depthFactor(d, c, vs + 1))) * cut);
       if (ps <= pb || buy + pb > cash) break;
       q++; buy += pb; profit += ps - pb; vb -= 1; vs += 1;
     }
@@ -231,7 +231,7 @@ class Agent {
         for (const o of ORES) {
           const have = P.cargo[o] ?? 0; if (!have) continue;
           const u = undisturbedPrice(s, o, P.day), cut = stock(s).includes(o) ? 0.93 : 1; let v = depthValue(s, o, P.day), n = 0;
-          while (n < have) { const pr = Math.round(Math.max(1, Math.round(u * depthFactor(s, o, v))) * cut); if (pr < priceHint(o) * 0.5) break; total += pr; n++; v++; }
+          while (n < have) { const pr = Math.round(Math.max(1, Math.round(u * depthFactor(s, o, v + 1))) * cut); if (pr < priceHint(o) * 0.5) break; total += pr; n++; v++; }
           if (n) q[o] = n;
         }
         const rate = total / (BALANCE.dockDays + travelDays(P.sys, s.sysId));
