@@ -1,0 +1,210 @@
+// Content-pack validator (ISL-20, addendum A7). Pure: no fs access, so it can ship in the bundle and run anywhere.
+// Pass `fileExists` to enable the research-document check (tests/content.test.ts passes fs.existsSync).
+//
+// Checks, in order:
+//   1. schema        every record has the right field types and enum values (hand-written, runtime)
+//   2. unique ids    within each table
+//   3. cross-refs    hull stdModules exist and fit slot counts, module size and power budget; faction enemies and
+//                    module/hull factions exist; ammo fits its weapons' family and calibre; economies, event cargo and
+//                    reputation targets resolve; event outcome probabilities sum to 1; chain `next` links resolve
+//   4. ref           weapons, ammo, drive modules and armour modules carry { analogue, researchDoc }, the doc path is
+//                    under docs/research/ and (if fileExists is given) exists
+//   5. orphans       see below
+//
+// ORPHAN, precisely. An id is an orphan when it is declared but nothing can ever reach it:
+//   - module / weapon / ammo: not marked `core: true` (declared base content sold by default outfitters) AND not
+//     referenced (module by a hull's stdModules; weapon by nothing else, so it must be core; ammo by a weapon's
+//     defaultAmmo).  Additionally, every ammo must fit at least one declared weapon, whether core or not.
+//   - commodity: not referenced by any economy `in`/`out` list or any event/chain cargo outcome.
+//   - chain step: not reachable from the chain's `start` by following `next` links.
+// Hulls, factions and events are roots (always reachable); they are not orphan-checked.
+
+import { SLOTS, WEAPON_FAMILIES, HARDPOINT_SIZES } from './schema';
+import type { ContentPack } from './schema';
+
+export interface ValidateOptions { fileExists?: (repoRelativePath: string) => boolean; }
+export interface ValidationResult { ok: boolean; errors: string[]; }
+
+type Check = (v: unknown, path: string, e: string[]) => void;
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+const str: Check = (v, p, e) => { if (typeof v !== 'string' || !v) e.push(`${p}: expected non-empty string`); };
+const num: Check = (v, p, e) => { if (!fin(v)) e.push(`${p}: expected finite number`); };
+const pos: Check = (v, p, e) => { if (!fin(v) || v <= 0) e.push(`${p}: expected number > 0`); };
+const nonneg: Check = (v, p, e) => { if (!fin(v) || v < 0) e.push(`${p}: expected number >= 0`); };
+const int: Check = (v, p, e) => { if (!fin(v) || !Number.isInteger(v)) e.push(`${p}: expected integer`); };
+const bool: Check = (v, p, e) => { if (typeof v !== 'boolean') e.push(`${p}: expected boolean`); };
+const oneOf = (opts: readonly string[]): Check => (v, p, e) => { if (typeof v !== 'string' || !opts.includes(v)) e.push(`${p}: expected one of ${opts.join('|')}, got ${JSON.stringify(v)}`); };
+const arr = (c: Check): Check => (v, p, e) => { if (!Array.isArray(v)) e.push(`${p}: expected array`); else v.forEach((x, i) => c(x, `${p}[${i}]`, e)); };
+const rec = (c: Check): Check => (v, p, e) => { if (!isObj(v)) e.push(`${p}: expected object`); else for (const k of Object.keys(v)) c(v[k], `${p}.${k}`, e); };
+const opt = (c: Check): Check => (v, p, e) => { if (v !== undefined) c(v, p, e); };
+const range = (v: unknown, p: string, e: string[]) => {
+  if (!Array.isArray(v) || v.length !== 2 || !fin(v[0]) || !fin(v[1])) e.push(`${p}: expected [min, max] numbers`);
+  else if (v[0] > v[1]) e.push(`${p}: min ${v[0]} > max ${v[1]}`);
+};
+const obj = (fields: Record<string, Check>): Check => (v, p, e) => {
+  if (!isObj(v)) { e.push(`${p}: expected object`); return; }
+  for (const k of Object.keys(fields)) fields[k](v[k], `${p}.${k}`, e);
+};
+
+const REF: Check = obj({ analogue: str, researchDoc: str });
+const OUTCOME_FIELDS: Record<string, Check> = {
+  p: (v, p, e) => { if (!fin(v) || v <= 0 || v > 1) e.push(`${p}: probability must be in (0, 1]`); },
+  text: str, credits: opt(range), cargo: opt((v, p, e) => { if (!Array.isArray(v) || v.length !== 3 || typeof v[0] !== 'string' || !fin(v[1]) || !fin(v[2]) || v[1] > v[2]) e.push(`${p}: expected [commodityId, min, max]`); }),
+  hull: opt((v, p, e) => { if (!fin(v) || v < 0 || v > 1) e.push(`${p}: expected fraction 0..1`); }), data: opt(range),
+  rep: opt((v, p, e) => { if (!Array.isArray(v) || v.length !== 2 || typeof v[0] !== 'string' || !fin(v[1])) e.push(`${p}: expected [factionId, delta]`); }),
+  days: opt(num), fuel: opt(num),
+};
+const CHOICE_FIELDS: Record<string, Check> = { label: str, need: opt(str), needLabel: opt(str), cost: opt(nonneg) };
+
+const SCHEMA = {
+  faction: obj({ id: str, name: str, short: str, color: num, desc: str, pirate: opt(bool), enemies: arr(str), style: str, startRep: num }),
+  commodity: obj({ id: str, name: str, base: pos, illegal: opt(bool), ore: opt(bool) }),
+  economy: obj({ name: str, out: arr(str), in: arr(str) }),
+  module: obj({
+    id: str, name: str, slot: oneOf(SLOTS), size: int, cost: nonneg, mass: nonneg, power: num, tech: int, desc: str, fam: str,
+    w: opt(obj({ kind: oneOf(['bolt', 'beam', 'missile']), dmg: num, shield: num, hull: num, rate: num, speed: num, range: num, energy: num, color: num, mining: opt(num), homing: opt(num) })),
+    s: rec(num), faction: opt(str), pirateOnly: opt(bool), kind: opt(oneOf(['drive', 'armour'])), ref: opt(REF), core: opt(bool),
+  }),
+  hull: obj({
+    id: str, name: str, cls: str, size: int, faction: opt(str), cost: nonneg, hull: pos, mass: pos, cargo: nonneg, fuel: nonneg,
+    slots: obj({ W: nonneg, T: nonneg, D: nonneg, C: nonneg, U: nonneg }), accel: pos, turn: pos, speed: pos, power: num,
+    shape: str, tech: int, desc: str, role: oneOf(['civ', 'trade', 'mine', 'war', 'explore']), stdModules: opt(arr(str)),
+  }),
+  weapon: obj({
+    id: str, name: str, desc: str, family: oneOf(WEAPON_FAMILIES), hardpoint: oneOf(HARDPOINT_SIZES), calibreMm: pos, mass: pos,
+    powerDraw: nonneg, rpm: pos, muzzleVelocity: nonneg, rangeM: pos, cost: nonneg, tech: int, defaultAmmo: opt(str), ref: REF, core: opt(bool),
+  }),
+  ammo: obj({
+    id: str, name: str, desc: str, kind: oneOf(['kinetic', 'explosive', 'fuzed', 'special', 'payload']), families: arr(oneOf(WEAPON_FAMILIES)),
+    calibreMm: range, massKg: pos, velocityFactor: pos, penetration: nonneg, price: nonneg, illegal: opt(bool), ref: REF, core: opt(bool),
+  }),
+  event: obj({ id: str, where: oneOf(['ruins', 'wild', 'derelict']), title: str, text: str, choices: arr(obj({ ...CHOICE_FIELDS, outcomes: arr(obj(OUTCOME_FIELDS)) })) }),
+  chain: obj({
+    id: str, title: str, where: oneOf(['ruins', 'wild', 'derelict', 'any']), start: str,
+    steps: arr(obj({ id: str, title: str, text: str, choices: arr(obj({ ...CHOICE_FIELDS, outcomes: arr(obj({ ...OUTCOME_FIELDS, next: opt(str) })) })) })),
+  }),
+};
+
+const TABLES = ['factions', 'commodities', 'modules', 'hulls', 'weapons', 'ammo', 'events', 'chains'] as const;
+const SCHEMA_OF: Record<typeof TABLES[number], Check> = {
+  factions: SCHEMA.faction, commodities: SCHEMA.commodity, modules: SCHEMA.module, hulls: SCHEMA.hull,
+  weapons: SCHEMA.weapon, ammo: SCHEMA.ammo, events: SCHEMA.event, chains: SCHEMA.chain,
+};
+
+export function validatePack(input: unknown, opts: ValidateOptions = {}): ValidationResult {
+  const e: string[] = [];
+  if (!isObj(input)) return { ok: false, errors: ['pack: expected object'] };
+
+  // 1. schema -----------------------------------------------------------
+  let schemaOk = true;
+  for (const t of TABLES) {
+    const rows = input[t];
+    if (!Array.isArray(rows)) { e.push(`${t}: expected array`); schemaOk = false; continue; }
+    rows.forEach((r, i) => SCHEMA_OF[t](r, `${t}[${isObj(r) && typeof r.id === 'string' ? r.id : i}]`, e));
+  }
+  if (!isObj(input.economies)) { e.push('economies: expected object'); schemaOk = false; }
+  else for (const k of Object.keys(input.economies)) SCHEMA.economy(input.economies[k], `economies.${k}`, e);
+  if (!schemaOk || e.length) return { ok: false, errors: e }; // cross-checks assume well-formed records
+
+  const pack = input as unknown as ContentPack;
+
+  // 2. unique ids -------------------------------------------------------
+  for (const t of TABLES) {
+    const seen = new Set<string>();
+    for (const r of pack[t] as { id: string }[]) { if (seen.has(r.id)) e.push(`${t}: duplicate id '${r.id}'`); seen.add(r.id); }
+  }
+  const ids = (rows: { id: string }[]) => new Set(rows.map(r => r.id));
+  const factionIds = ids(pack.factions), commodityIds = ids(pack.commodities);
+  const moduleById = new Map(pack.modules.map(m => [m.id, m]));
+  const ammoById = new Map(pack.ammo.map(a => [a.id, a]));
+
+  // 3. cross-references -------------------------------------------------
+  for (const f of pack.factions) for (const en of f.enemies) if (!factionIds.has(en)) e.push(`factions[${f.id}].enemies: unknown faction '${en}'`);
+  for (const [k, ec] of Object.entries(pack.economies)) for (const side of ['out', 'in'] as const) for (const c of ec[side]) if (!commodityIds.has(c)) e.push(`economies.${k}.${side}: unknown commodity '${c}'`);
+  for (const m of pack.modules) if (m.faction && !factionIds.has(m.faction)) e.push(`modules[${m.id}].faction: unknown faction '${m.faction}'`);
+  for (const h of pack.hulls) {
+    if (h.faction && !factionIds.has(h.faction)) e.push(`hulls[${h.id}].faction: unknown faction '${h.faction}'`);
+    if (!h.stdModules) continue;
+    const used: Record<string, number> = { W: 0, T: 0, D: 0, C: 0, U: 0 };
+    let power = h.power;
+    h.stdModules.forEach((mid, i) => {
+      const m = moduleById.get(mid);
+      if (!m) { e.push(`hulls[${h.id}].stdModules[${i}]: unknown module '${mid}'`); return; }
+      used[m.slot]++; power += m.power;
+      if (m.size > h.size) e.push(`hulls[${h.id}].stdModules[${i}]: module '${mid}' size ${m.size} exceeds hull size ${h.size}`);
+    });
+    for (const s of SLOTS) if (used[s] > h.slots[s]) e.push(`hulls[${h.id}].stdModules: ${used[s]} '${s}' modules exceed ${h.slots[s]} slots`);
+    if (power < 0) e.push(`hulls[${h.id}].stdModules: power budget ${power} < 0`);
+  }
+  const fits = (a: { families: string[]; calibreMm: [number, number] }, w: { family: string; calibreMm: number }) =>
+    a.families.includes(w.family) && w.calibreMm >= a.calibreMm[0] && w.calibreMm <= a.calibreMm[1];
+  for (const w of pack.weapons) {
+    if (!w.defaultAmmo) continue;
+    const a = ammoById.get(w.defaultAmmo);
+    if (!a) e.push(`weapons[${w.id}].defaultAmmo: unknown ammo '${w.defaultAmmo}'`);
+    else if (!fits(a, w)) e.push(`weapons[${w.id}].defaultAmmo: ammo '${a.id}' does not fit ${w.family} ${w.calibreMm} mm`);
+  }
+  const cargoRefs = new Set<string>();
+  const checkOutcomes = (path: string, outs: { p: number; cargo?: [string, number, number]; rep?: [string, number]; next?: string }[], steps?: Set<string>) => {
+    const sum = outs.reduce((s, o) => s + o.p, 0);
+    if (outs.length === 0) e.push(`${path}: no outcomes`);
+    else if (Math.abs(sum - 1) > 1e-6) e.push(`${path}: outcome probabilities sum to ${sum}, expected 1`);
+    outs.forEach((o, i) => {
+      if (o.cargo) { cargoRefs.add(o.cargo[0]); if (!commodityIds.has(o.cargo[0])) e.push(`${path}.outcomes[${i}].cargo: unknown commodity '${o.cargo[0]}'`); }
+      if (o.rep && o.rep[0] !== 'local' && !factionIds.has(o.rep[0])) e.push(`${path}.outcomes[${i}].rep: unknown faction '${o.rep[0]}'`);
+      if (o.next !== undefined && (!steps || !steps.has(o.next))) e.push(`${path}.outcomes[${i}].next: unknown step '${o.next}'`);
+    });
+  };
+  for (const ev of pack.events) {
+    if (ev.choices.length === 0) e.push(`events[${ev.id}]: no choices`);
+    ev.choices.forEach((c, i) => checkOutcomes(`events[${ev.id}].choices[${i}]`, c.outcomes));
+  }
+  for (const ch of pack.chains) {
+    const stepIds = new Set<string>();
+    for (const s of ch.steps) { if (stepIds.has(s.id)) e.push(`chains[${ch.id}]: duplicate step id '${s.id}'`); stepIds.add(s.id); }
+    if (!stepIds.has(ch.start)) e.push(`chains[${ch.id}].start: unknown step '${ch.start}'`);
+    for (const s of ch.steps) {
+      if (s.choices.length === 0) e.push(`chains[${ch.id}].steps[${s.id}]: no choices`);
+      s.choices.forEach((c, i) => checkOutcomes(`chains[${ch.id}].steps[${s.id}].choices[${i}]`, c.outcomes, stepIds));
+    }
+    // orphan steps: unreachable from start
+    const byId = new Map(ch.steps.map(s => [s.id, s]));
+    const reach = new Set<string>(); const stack = stepIds.has(ch.start) ? [ch.start] : [];
+    while (stack.length) {
+      const id = stack.pop()!; if (reach.has(id)) continue; reach.add(id);
+      for (const c of byId.get(id)!.choices) for (const o of c.outcomes) if (o.next && byId.has(o.next)) stack.push(o.next);
+    }
+    for (const s of ch.steps) if (!reach.has(s.id)) e.push(`chains[${ch.id}]: orphan step '${s.id}' is unreachable from start '${ch.start}'`);
+  }
+
+  // 4. ref + research docs ----------------------------------------------
+  const checkRef = (path: string, r: { analogue: string; researchDoc: string } | undefined) => {
+    if (!r) { e.push(`${path}.ref: required`); return; }
+    const d = r.researchDoc;
+    if (!/^docs\/research\/[A-Za-z0-9._-]+\.md$/.test(d)) e.push(`${path}.ref.researchDoc: '${d}' must be docs/research/<name>.md`);
+    else if (opts.fileExists && !opts.fileExists(d)) e.push(`${path}.ref.researchDoc: file '${d}' does not exist`);
+  };
+  for (const w of pack.weapons) checkRef(`weapons[${w.id}]`, w.ref);
+  for (const a of pack.ammo) checkRef(`ammo[${a.id}]`, a.ref);
+  for (const m of pack.modules) {
+    if (m.kind === 'drive' || m.kind === 'armour') checkRef(`modules[${m.id}]`, m.ref);
+    else if (m.ref) checkRef(`modules[${m.id}]`, m.ref);
+  }
+
+  // 5. orphans -----------------------------------------------------------
+  const referencedModules = new Set(pack.hulls.flatMap(h => h.stdModules ?? []));
+  for (const m of pack.modules) if (!m.core && !referencedModules.has(m.id)) e.push(`orphan: module '${m.id}' is neither core nor in any hull's stdModules`);
+  for (const w of pack.weapons) if (!w.core) e.push(`orphan: weapon '${w.id}' is not core (nothing else can reference a weapon)`);
+  const defaultAmmo = new Set(pack.weapons.map(w => w.defaultAmmo).filter(Boolean));
+  for (const a of pack.ammo) {
+    if (!pack.weapons.some(w => fits(a, w))) e.push(`orphan: ammo '${a.id}' fits no declared weapon`);
+    if (!a.core && !defaultAmmo.has(a.id)) e.push(`orphan: ammo '${a.id}' is neither core nor any weapon's defaultAmmo`);
+  }
+  const usedCommodities = new Set<string>(cargoRefs);
+  for (const ec of Object.values(pack.economies)) for (const c of [...ec.out, ...ec.in]) usedCommodities.add(c);
+  for (const c of pack.commodities) if (!usedCommodities.has(c.id)) e.push(`orphan: commodity '${c.id}' is not used by any economy or event cargo`);
+
+  return { ok: e.length === 0, errors: e };
+}

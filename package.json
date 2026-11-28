@@ -9,6 +9,7 @@
     "preview": "vite preview --host",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "validate:content": "vitest run tests/content",
     "test:e2e": "playwright test"
   },
   "dependencies": {
