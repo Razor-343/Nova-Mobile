@@ -10,6 +10,7 @@ import { initQuality } from './core/quality';
 import { initPanels, titleScreen, deathScreen, isOpen } from './ui/panels';
 import { initHud, updateHud } from './ui/hud';
 import { finish } from './sim/game/missions';
+import { registerWorldHandlers } from './sim/game/worldTick';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -35,6 +36,7 @@ app.startGame = async (name: string | null) => {
   world.on.dead = () => setTimeout(deathScreen, 1400);
   world.on.jumped = () => { save(); app.toast(t('start.arrived', { system: galaxy()[P.sys].name })); };
   world.on.missionDone = m => app.toast(finish(m));
+  registerWorldHandlers();
   world.load(P.sys);
   initHud(world);
   document.body.classList.add('playing');

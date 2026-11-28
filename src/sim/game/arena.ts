@@ -42,6 +42,9 @@ import {
 } from './arenaCombat';
 import { decide, chooseAmmo, engagementOf, fits, worthEngaging, IncomingThreat, TacticalSelf, TacticalTarget } from '../ai/tactics';
 import { detect, IR, RADAR, SensorEvent } from '../ai/sensors';
+import { trafficFaction } from './war';
+import { lawSpawns } from './law';
+import { syncWorld } from './worldTick';
 import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, payWages, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
 
 export const CRUISE_MULT = 24;
@@ -78,6 +81,8 @@ export class SimShip implements Combatant {
   hunt = false;
   /** Wingman state when this ship is one of the player's hired escorts (8.1); null for everyone else. */
   wing: WingRt | null = null;
+  /** Police or bounty hunter spawned in answer to the player's legal status (8.5). */
+  law = false;
   get ally(): boolean { return this.wing !== null; }
   /** Has been crippled at some point (counted once). */
   wasCrippled = false;
@@ -249,6 +254,7 @@ export class Arena {
     }
     this.spawnWingmen();
     this.populate();
+    this.spawnLaw();
     this.spawnMissionTargets();
     this.spawnT = 4; this.ambushT = 30;
   }
@@ -398,7 +404,7 @@ export class Arena {
   }
 
   private populate(): void {
-    const sys = this.det.sys; const r = this.rng; const f = sys.faction;
+    const sys = this.det.sys; const r = this.rng; const f = trafficFaction(sys.id);
     const bodies = this.det.bodies.filter(b => b.kind !== 'star');
     const near = (b: SysBody) => [b.x + r.range(-1500, 1500), b.z + r.range(-1500, 1500)];
     const room = () => this.ships.length < this.budgets.maxShips;
@@ -417,7 +423,29 @@ export class Arena {
     for (let i = 0; i < nPir; i++) { const [x, z] = near(r.pick(bodies)); spawn('pirate', pf, x, z); }
     // Border wars: enemy raiders show up next to hostile territory.
     const g = galaxy(); const fe = FACTION[f];
-    if (fe && !fe.pirate) for (const l of sys.links) { const of = g[l].faction; if (fe.enemies.includes(of) && !FACTION[of].pirate && r.chance(0.6)) { for (let i = 0; i < r.int(1, 3); i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', of, x, z); } } }
+    if (fe && !fe.pirate) for (const l of sys.links) { const of = trafficFaction(l); if (fe.enemies.includes(of) && !FACTION[of].pirate && r.chance(0.6)) { for (let i = 0; i < r.int(1, 3); i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', of, x, z); } } }
+  }
+
+  /** Police and bounty hunters the law module asks for in this system (8.5); hunters go straight for the player. */
+  private spawnLaw(): void {
+    const p = this.player;
+    for (const g of lawSpawns(this.det.sys.id, this.rng)) for (let i = 0; i < g.count; i++) {
+      if (this.ships.length >= this.budgets.maxShips) return;
+      const a = this.rng.range(0, TAU), d = g.hunting ? 2600 : 3200;
+      const hull = pickHull(g.faction, 'patrol', g.maxSize, shipValue(), this.rng);
+      const s = this.spawn('patrol', g.faction, p.x + Math.cos(a) * d, p.z + Math.sin(a) * d, hull);
+      s.law = true; s.name = `${g.role === 'hunter' ? 'Bounty hunter' : 'Police'} ${hull.name}`;
+      if (g.hunting) { s.angry = true; s.hunt = true; s.ai!.tgt = p; s.ai!.state = 'attack'; }
+    }
+  }
+  /** The player ran a checkpoint: police from `faction` drop in and hunt them. */
+  summonPolice(faction: string, count = 2): void {
+    const p = this.player;
+    for (let i = 0; i < count && this.ships.length < this.budgets.maxShips; i++) {
+      const a = this.rng.range(0, TAU);
+      const s = this.spawn('patrol', faction, p.x + Math.cos(a) * 1800, p.z + Math.sin(a) * 1800, pickHull(faction, 'patrol', 2, shipValue(), this.rng));
+      s.law = true; s.angry = true; s.hunt = true; s.ai!.tgt = p; s.ai!.state = 'attack'; s.name = `Police ${s.def.name}`;
+    }
   }
 
   private spawnMissionTargets(): void {
@@ -530,16 +558,16 @@ export class Arena {
   }
 
   private spawnTick(dt: number): void {
-    const sys = this.det.sys, r = this.rng, p = this.player;
+    const sys = this.det.sys, r = this.rng, p = this.player, tf = trafficFaction(sys.id);
     this.spawnT -= dt;
     if (this.spawnT <= 0) {
       this.spawnT = r.range(10, 22);
-      const cap = Math.min(this.budgets.maxShips, sys.faction === 'none' ? 3 : 10 + sys.tech * 2);
-      if (this.ships.length < cap && sys.faction !== 'none') {
+      const cap = Math.min(this.budgets.maxShips, tf === 'none' ? 3 : 10 + sys.tech * 2);
+      if (this.ships.length < cap && tf !== 'none') {
         const a = r.range(0, TAU), d = this.jumpLimit() + r.range(0, 3000);
-        const pir = !!FACTION[sys.faction].pirate;
+        const pir = !!FACTION[tf].pirate;
         const role = pir ? 'pirate' : r.chance(0.65) ? 'trader' : r.chance(0.6) ? 'patrol' : 'miner';
-        const s = this.spawn(role, pir || r.chance(0.75) ? sys.faction : 'independent', Math.cos(a) * d, Math.sin(a) * d);
+        const s = this.spawn(role, pir || r.chance(0.75) ? tf : 'independent', Math.cos(a) * d, Math.sin(a) * d);
         this.flash(s.x, s.z, 0x9fd0ff, 120);
       }
     }
@@ -549,7 +577,7 @@ export class Arena {
       const lawNear = this.det.bodies.some(b => b.kind === 'station' && b.sub !== 'pirate' && (b.x - p.x) ** 2 + (b.z - p.z) ** 2 < 3000 ** 2);
       if (!lawNear && !this.hostileNear(4000) && r.chance(sys.danger * 0.55) && rep('redwake') < 25) {
         const n = r.int(1, sys.danger > 0.6 ? 3 : 2); const a = r.range(0, TAU);
-        const f = sys.faction === 'ashen' || (sys.danger > 0.7 && r.chance(0.2)) ? 'ashen' : 'redwake';
+        const f = tf === 'ashen' || (sys.danger > 0.7 && r.chance(0.2)) ? 'ashen' : 'redwake';
         for (let i = 0; i < n; i++) { if (this.ships.length >= this.budgets.maxShips) break; const s = this.spawn('pirate', f, p.x + Math.cos(a + i * 0.3) * 2600, p.z + Math.sin(a + i * 0.3) * 2600); this.flash(s.x, s.z, 0xff8080, 120); }
         this.on.toast('Contacts dropping out of cruise nearby');
       }
@@ -779,7 +807,7 @@ export class Arena {
   /** Hostile worth shooting for this wingman, by order. Never a neutral: a wingman cannot make the player's standing worse. */
   private wingTarget(s: SimShip, w: Wingman): SimShip | null {
     const rt = s.wing!, p = this.player;
-    const ok = (t: SimShip | null): t is SimShip => !!t && t !== s && worthEngaging(t) && this.hostileFast(s, t);
+    const ok = (t: SimShip | null): t is SimShip => !!t && t !== s && worthEngaging(t) && this.hostileFast(s, t) && (!t.law || t.ai?.tgt === s); // wingmen return fire on the law but never start it
     const nearest = (cx: number, cz: number, range: number): SimShip | null => {
       let best: SimShip | null = null, bd = range * range;
       for (const o of this.ships) { if (!ok(o)) continue; const d = (o.x - cx) ** 2 + (o.z - cz) ** 2; if (d < bd) { bd = d; best = o; } }
@@ -1560,7 +1588,7 @@ export class Arena {
       const f = FACTION[s.faction];
       if (f.pirate) {
         if (s.bounty) { addCredits(s.bounty); this.on.toast(`${s.name} destroyed. Bounty ${s.bounty.toLocaleString()} cr`); }
-        const lf = this.det.sys.faction; if (FACTION[lf] && !FACTION[lf].pirate) adjustRep(lf, 1.5);
+        const lf = trafficFaction(this.det.sys.id); if (FACTION[lf] && !FACTION[lf].pirate) adjustRep(lf, 1.5);
         adjustRep(s.faction, -2);
       } else { adjustRep(s.faction, -14); this.on.toast(`${s.name} destroyed. ${f.short} standing falls`); }
       if (s.missionId) { const m = P.missions.find(x => x.id === s.missionId); if (m) { m.done = true; this.on.missionDone(m); } }
@@ -1669,6 +1697,7 @@ export class Arena {
       const day0 = P.day;
       P.day += 1 + Math.round(Math.hypot(to.x - sys.x, to.y - sys.y) / 90);
       for (const n of payWages(day0)) this.on.toast(`${n} quit over unpaid wages`);
+      syncWorld();
       awardSurvival();
       if (P.routeTo === P.sys) P.routeTo = null;
       P.pos = null; this.on.loaded(P.sys, from); bus.emit('jumpArrived', { systemId: P.sys }); this.on.jumped(from);
