@@ -77,6 +77,8 @@ export class SimShip implements Combatant {
   hunt = false;
   /** Has been crippled at some point (counted once). */
   wasCrippled = false;
+  /** Index in Arena.ships for this step's hostility cache. */
+  slot = -1;
   /** Armour, components, mounts, heat, crew and fire control (arenaCombat.ts). */
   combat!: ShipCombat;
   /** What seekers see of this ship; refreshed every step. */
@@ -100,7 +102,11 @@ export interface SimPickup { x: number; z: number; vx: number; vz: number; id: s
 export interface FxEvent { x: number; z: number; color: number; size: number; life: number }
 
 /** A guided missile or torpedo in flight: a body with a seeker, plus the pooled "ghost" projectile the renderer draws. */
-export interface ArenaMissile { m: Missile; owner: SimShip | null; mount: CombatMount | null; ghost: number; torpedo: boolean }
+export interface ArenaMissile {
+  m: Missile; owner: SimShip | null; mount: CombatMount | null; ghost: number; torpedo: boolean;
+  /** Contacts its seeker may home on this step (built in guidance, reused by the fuze). */
+  contacts: Contact[]; shipContacts: number;
+}
 
 export const isShip = (t: unknown): t is SimShip => t instanceof SimShip;
 
@@ -193,13 +199,14 @@ export class Arena {
   private readonly report = new HitReport();
   private readonly sol = new Solution();
   private readonly mun: Munition = { effect: 'kinetic', massKg: 0, speedMps: 0, calibreMm: 0, penetration: 1, fillKg: 0 };
-  private readonly scratch: Contact[] = [];
   private readonly cmContacts: Contact[] = [];
   private readonly threatBodies: Body[] = [];
   private readonly threats: IncomingThreat[] = [];
   private readonly tSelf: TacticalSelf = { x: 0, z: 0, vx: 0, vz: 0, rot: 0, speed: 0, armour: [0, 0, 0, 0], fixedRange: 0, turretRange: 0, standoffRange: 0, launcherRange: 0, hasLaunchers: false, fixedReady: false, mobilityKill: false, firepowerKill: false, phase: 0 };
   private readonly tTgt: TacticalTarget = { x: 0, z: 0, vx: 0, vz: 0, size: 1, crippled: false };
   private vx0 = new Float64Array(0); private vy0 = new Float64Array(0);
+  /** Per-step hostility cache over this.ships (0 unknown, 1 no, 2 yes). */
+  private hostMat = new Uint8Array(0); private hostN = 0;
 
   constructor(public budgets: ArenaBudgets = DEFAULT_BUDGETS) { }
 
@@ -251,7 +258,7 @@ export class Arena {
     for (let i = 0; i < this.budgets.maxMissiles; i++) {
       const m = new Missile(DEFAULT_MISSILE, MISSILE_ID_BASE + i, MISSILE_TEAM, -1, 0, 0, 0, 0);
       m.kill();
-      const am: ArenaMissile = { m, owner: null, mount: null, ghost: -1, torpedo: false };
+      const am: ArenaMissile = { m, owner: null, mount: null, ghost: -1, torpedo: false, contacts: [], shipContacts: 0 };
       this.missiles.push(am); this.missileById.set(m.body.id, am);
     }
   }
@@ -414,6 +421,22 @@ export class Arena {
   // ------------------------------------------------------------ relations
 
   hostile(a: SimShip, b: SimShip): boolean { return isHostile(a, b); }
+
+  private beginHostility(): void {
+    const n = this.ships.length;
+    for (let i = 0; i < n; i++) this.ships[i].slot = i;
+    if (this.hostMat.length < n * n) this.hostMat = new Uint8Array(n * n * 2); else this.hostMat.fill(0, 0, n * n);
+    this.hostN = n;
+  }
+  /** isHostile, cached for the step (hot paths: point defence, seekers, sensors). */
+  private hostileFast(a: SimShip, b: SimShip): boolean {
+    const n = this.hostN, i = a.slot, j = b.slot;
+    if (i < 0 || j < 0 || i >= n || j >= n || this.ships[i] !== a || this.ships[j] !== b) return isHostile(a, b);
+    const k = i * n + j;
+    let v = this.hostMat[k];
+    if (!v) { v = isHostile(a, b) ? 2 : 1; this.hostMat[k] = v; }
+    return v === 2;
+  }
   hostileNear(range: number): SimShip | null {
     const p = this.player; let best: SimShip | null = null, bd = range * range;
     for (const s of this.ships) { if (s === p || s.dead || !this.hostile(p, s)) continue; const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < bd) { bd = d; best = s; } }
@@ -428,7 +451,7 @@ export class Arena {
       // Point defence (and any gun) may shoot ordnance aimed at it or fired by an enemy, never its own side's.
       const o = this.entities.get(owner);
       if (!(o instanceof SimShip) || !mis.m.alive || mis.owner === o) return false;
-      return mis.m.designated === o.id || mis.m.locked === o.id || (!!mis.owner && this.hostile(o, mis.owner));
+      return mis.m.designated === o.id || mis.m.locked === o.id || (!!mis.owner && this.hostileFast(o, mis.owner));
     }
     const e = this.entities.get(target.id); if (!e) return false;
     if (!(e instanceof SimShip)) return true;
@@ -445,6 +468,7 @@ export class Arena {
   step(dt: number = SIM_DT): void {
     P.clock += dt;
     updateOrbits(this.det, P.clock);
+    this.beginHostility();
     if (this.sim.tick % SENSOR_INTERVAL === 0) this.sensorSweep();
     this.refreshContacts();
     this.updatePlayer(dt);
@@ -945,7 +969,7 @@ export class Arena {
   /** Whether missile `a` is a threat to ship `s` (aimed at it, locked on it, or fired by an enemy). */
   private threatens(a: ArenaMissile, s: SimShip): boolean {
     if (a.owner === s) return false;
-    return a.m.designated === s.id || a.m.locked === s.id || (!!a.owner && this.hostile(s, a.owner));
+    return a.m.designated === s.id || a.m.locked === s.id || (!!a.owner && this.hostileFast(s, a.owner));
   }
 
   /** Chaff against radar seekers, flares against IR, decoys against either, when a seeker locked on us gets close. */
@@ -984,11 +1008,12 @@ export class Arena {
     }
   }
 
-  /** Contacts a missile may home on: ships hostile to its launcher (or its designated target), and every countermeasure. */
+  /** Contacts a missile may home on: ships hostile to its launcher (or its designated target), then every countermeasure. */
   private contactsFor(a: ArenaMissile): Contact[] {
-    const out = this.scratch; out.length = 0;
+    const out = a.contacts; out.length = 0;
     const o = a.owner;
-    for (const s of this.ships) if (!s.dead && s !== o && (s.id === a.m.designated || (o && this.hostile(o, s)))) out.push(s.contact);
+    for (const s of this.ships) if (!s.dead && s !== o && (s.id === a.m.designated || (o && this.hostileFast(o, s)))) out.push(s.contact);
+    a.shipContacts = out.length;
     for (const k of this.cmContacts) out.push(k);
     return out;
   }
@@ -1017,7 +1042,9 @@ export class Arena {
     if (this.liveMissiles) for (const a of this.missiles) {
       const m = a.m;
       if (!m.alive) continue;
-      const hit = m.fuze(dt, this.contactsFor(a));
+      // Same contacts as guidance this step (ship contacts were refreshed in place; the fuze ignores countermeasures).
+      a.contacts.length = a.shipContacts;
+      const hit = m.fuze(dt, a.contacts);
       if (hit === -1) continue;
       this.missileGone(a);
       const t = this.entities.get(hit);
@@ -1076,7 +1103,7 @@ export class Arena {
         const had = seen.get(t.id) ?? 0;
         if (mask) seen.set(t.id, mask); else if (had) seen.delete(t.id);
         const fresh = mask & ~had;
-        if (fresh && this.hostile(o, t)) {
+        if (fresh && this.hostileFast(o, t)) {
           if (fresh & IR) this.sensorEvent({ observer: o.id, contact: t.id, sensor: IR, range: r, tick });
           if (fresh & RADAR) this.sensorEvent({ observer: o.id, contact: t.id, sensor: RADAR, range: r, tick });
         }
@@ -1091,7 +1118,7 @@ export class Arena {
   private nearestHostile(s: SimShip): SimShip | null {
     let best: SimShip | null = null, bd = Infinity;
     for (const o of this.ships) {
-      if (o === s || !worthEngaging(o) || !this.hostile(s, o)) continue;
+      if (o === s || !worthEngaging(o) || !this.hostileFast(s, o)) continue;
       const d = (o.x - s.x) ** 2 + (o.z - s.z) ** 2;
       if (d < bd) { bd = d; best = o; }
     }
