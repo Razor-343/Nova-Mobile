@@ -91,7 +91,7 @@ export const XP = {
   miningPerTonne: 3, roidBroken: 4, skimPerTonne: 2,
   /** exploration: first visit to a system, per survey scan, per credit of survey value */
   firstVisit: 15, scan: 10, scanPerCredit: 1 / 100,
-  /** command: per wingman hired, per wingman kill (the fleet work calls addXp('command')) */
+  /** command: per wingman hired, per wingman kill (the fleet calls progression.wingmanHired / wingmanKill) */
   wingmanHired: 25, wingmanKill: 8,
   /** missions: base plus per credit of reward, into the mission type's track */
   mission: 15, missionPerCredit: 1 / 250,

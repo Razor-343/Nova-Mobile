@@ -3,7 +3,7 @@
 import {
   SkillTrack, SKILL_TRACKS, MAX_RANK, RANK_XP, PERK_XP, PERKS, PerkDef, PerkFx, BASE_FX, BASE_WINGMEN,
   HULL_RANK_BY_CLASS, HULL_RANK_OVERRIDE, MISSION_RANK, BOUNTY_RANK_BY_CLASS, RepTier, REP_TIERS, REP_HOSTILE_MAX, REP_TIER_MIN, REP_UNLOCKS, RepUnlocks,
-  FACTION_TITLES, REP_TIER_NAME, TRACK_NAME,
+  FACTION_TITLES, REP_TIER_NAME, TRACK_NAME, XP,
 } from '../content/data/progression';
 import { FACTION, SHIP } from '../content/tables';
 import type { ShipDef, ModuleDef } from '../content/tables';
@@ -61,7 +61,17 @@ export function perkFx(p: HasXp): PerkFx {
   }
   return fx;
 }
-export const wingmanCap = (p: HasXp): number => BASE_WINGMEN + perkFx(p).wingmen;
+/** Wingman slots: the fleet's own base (default BASE_WINGMEN) plus Command perks. The fleet's slot rule (M4 fleetCap) passes its base. */
+export const wingmanCap = (p: HasXp, base: number = BASE_WINGMEN): number => base + perkFx(p).wingmen;
+/** Why the player cannot sign another wingman with `fleetSize` already hired, or ''. */
+export function wingmanBlock(p: HasXp, fleetSize: number, base: number = BASE_WINGMEN): string {
+  const cap = wingmanCap(p, base);
+  return fleetSize >= cap ? `Fleet full (${fleetSize}/${cap}). Train Command for another slot` : '';
+}
+/** Command XP for signing a wingman (call from the fleet's hire). */
+export const wingmanHired = (p: HasXp) => addXp(p, 'command', XP.wingmanHired);
+/** Command XP for a kill made by one of the player's wingmen (call from the fleet's kill credit). */
+export const wingmanKill = (p: HasXp) => addXp(p, 'command', XP.wingmanKill);
 
 /**
  * Awards XP in `track` and announces what it unlocked: xpGained always, perkUnlocked per new perk, rankUp per new rank.

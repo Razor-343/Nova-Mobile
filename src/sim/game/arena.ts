@@ -1322,10 +1322,13 @@ export class Arena {
     const wasHostile = by?.isPlayer ? this.hostile(by, s) : true;
     const h = s.combat.hull, hull0 = s.hull, sh0 = s.shield;
     h.structure = s.hull * HULL_MJ;
+    // Combat perks scale the round's energy (mass and HE fill) before it meets the shield, so overflow, penetration
+    // and component damage all see the scaled hit.
+    const mul = damageMul(s, by), m0 = u.massKg, f0 = u.fillKg;
+    if (mul !== 1) { u.massKg = m0 * mul; u.fillKg = f0 * mul; }
     applyMunition(s, u, packet, shieldMult, ox, oz, rvx, rvz, this.crng, this.report);
+    u.massKg = m0; u.fillKg = f0;
     s.hull = h.structure / HULL_MJ;
-    const mul = damageMul(s, by); // combat perks scale what the hit took off, shield and hull alike
-    if (mul !== 1) { s.hull = hull0 - (hull0 - s.hull) * mul; s.shield = sh0 - (sh0 - s.shield) * mul; h.structure = s.hull * HULL_MJ; }
     if (!s.wasCrippled && h.crippled && s.hull > 0) {
       s.wasCrippled = true; this.combatStats.crippled++;
       if (this.combatStats.firstCrippled < 0) this.combatStats.firstCrippled = this.sim.time;

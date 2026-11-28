@@ -12,7 +12,7 @@ import { resolveDamage, damageMul } from '../src/sim/game/combat';
 import { Arena, DEFAULT_BUDGETS } from '../src/sim/game/arena';
 import { SIM_DT } from '../src/sim/units';
 import {
-  addXp, rankOf, rankProgress, perksOf, hasPerk, perkFx, repTier, repUnlocks, wingmanCap, hullRank, missionRank, hullAccess, moduleAccess,
+  addXp, rankOf, rankProgress, perksOf, hasPerk, perkFx, repTier, repUnlocks, wingmanCap, wingmanBlock, wingmanHired, wingmanKill, hullRank, missionRank, hullAccess, moduleAccess,
   missionAccess, playerTitles, factionTitle, estimateXp, xpForRank, totalXp, trackTier, emptyXp, noteRepChange, SKILL_TRACKS, PERKS,
 } from '../src/sim/progression';
 import { RANK_XP, PERK_XP, MAX_RANK, REP_UNLOCKS, BASE_FX, SkillTrack, XP } from '../src/content/data/progression';
@@ -164,6 +164,12 @@ describe('every perk applies at its sim hook', () => {
   it('command1: passenger contracts pay +15%', () => { tier('command', 1); expect(missionPay(mission({ type: 'passenger' }))).toBe(1150); });
   it('command2 / command5: one more wingman each', () => {
     tier('command', 2); expect(wingmanCap(P)).toBe(2); tier('command', 5); expect(wingmanCap(P)).toBe(3);
+    expect(wingmanCap(P, 4)).toBe(6); // on top of the fleet's own slot rule
+  });
+  it('command2: the hire gate opens a second slot', () => {
+    expect(wingmanBlock(P, 0)).toBe(''); expect(wingmanBlock(P, 1)).toMatch(/Fleet full \(1\/1\)/);
+    tier('command', 2); expect(wingmanBlock(P, 1)).toBe(''); expect(wingmanBlock(P, 2)).toMatch(/Fleet full \(2\/2\)/);
+    tier('command', 5); expect(wingmanBlock(P, 2)).toBe(''); expect(wingmanBlock(P, 3, 2)).toBe(''); expect(wingmanBlock(P, 4, 2)).toMatch(/4\/4/);
   });
   it('command3: completed contracts earn 25% more reputation', () => {
     const gain = () => { const r0 = P.rep.concord; accept(mission({ id: 'r' + Math.random() })); finish(P.missions[0]); return P.rep.concord - r0; };
@@ -176,6 +182,44 @@ describe('every perk applies at its sim hook', () => {
 });
 
 function fresh(): Arena { newPlayer('T', 0); P.clock = 100; P.pos = null; P.hull = 1e9; const a = new Arena(DEFAULT_BUDGETS); a.load(P.sys, -1); for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.step(SIM_DT); return a; }
+
+describe('combat perks through Arena.hitShip', () => {
+  // 10 kg at 1000 m/s: 5 MJ = 20 shield points (HULL_MJ 0.25)
+  const round = () => ({ effect: 'kinetic' as const, massKg: 10, speedMps: 1000, calibreMm: 30, penetration: 1, fillKg: 0 });
+  const hit = (a: Arena, t: any, by: any, u = round()) => { (a as any).hitShip(t, u, 1, 1, -t.radius, 0, 100, 0, by); return u; };
+  const setup = () => { const a = fresh(); const pirate = a.makeShip(SHIP['skiff'], [], 'redwake', 'P', null); return { a, pirate }; };
+
+  it('outgoing (combat1/combat4): a shield-absorbed hit takes 5%, then 12.35% more', () => {
+    const { a, pirate } = setup();
+    const drop = () => { pirate.shield = 100; hit(a, pirate, a.player); return 100 - pirate.shield; };
+    expect(drop()).toBeCloseTo(20); tier('combat', 1); expect(drop()).toBeCloseTo(21); tier('combat', 4); expect(drop()).toBeCloseTo(20 * 1.05 * 1.07);
+  });
+  it('incoming (combat3/combat5): the player shield takes 8%, then 15.36% less', () => {
+    const { a, pirate } = setup();
+    const drop = () => { a.player.shield = 100; hit(a, a.player, pirate); return 100 - a.player.shield; };
+    expect(drop()).toBeCloseTo(20); tier('combat', 3); expect(drop()).toBeCloseTo(20 * 0.92); tier('combat', 5); expect(drop()).toBeCloseTo(20 * 0.92 * 0.92);
+  });
+  it('a shield-breaking hit with Combat I leaves the shield at 0, raises shieldDown and overflows to the hull', () => {
+    const { a, pirate } = setup(); tier('combat', 1); watch('shieldDown');
+    pirate.shield = 1; const s0 = pirate.combat.hull.structure; hit(a, pirate, a.player);
+    expect(pirate.shield).toBe(0); expect(log.filter(l => l[0] === 'shieldDown').length).toBe(1);
+    expect(pirate.combat.hull.structure).toBeLessThan(s0); expect(pirate.combat.stats.hitsTaken).toBe(1);
+  });
+  it('an incoming shield-breaking hit with Combat III still breaks the shield', () => {
+    const { a, pirate } = setup(); tier('combat', 5); watch('shieldDown');
+    a.player.shield = 1; hit(a, a.player, pirate);
+    expect(a.player.shield).toBe(0); expect(log.filter(l => l[0] === 'shieldDown').length).toBe(1);
+    expect(a.player.combat.stats.hitsTaken).toBe(1);
+  });
+  it('the scaled round is put back as it was after the hit', () => {
+    const { a, pirate } = setup(); tier('combat', 4); pirate.shield = 100;
+    const u = hit(a, pirate, a.player); expect(u.massKg).toBe(10); expect(u.fillKg).toBe(0);
+  });
+  it('ships hitting each other with no player involved are unscaled', () => {
+    const { a, pirate } = setup(); tier('combat', 5); const other = a.makeShip(SHIP['skiff'], [], 'redwake', 'Q', null);
+    pirate.shield = 100; hit(a, pirate, other); expect(100 - pirate.shield).toBeCloseTo(20);
+  });
+});
 
 describe('XP sources', () => {
   it('combat: a pirate kill earns XP, a lawful kill does not', () => {
@@ -214,6 +258,14 @@ describe('XP sources', () => {
       newPlayer('T', 0); accept(mission({ type, targetShip: 'cutthroat' })); finish(P.missions[0]);
       expect(P.xp[track], type).toBe(XP.mission + 1000 * XP.missionPerCredit);
     }
+  });
+  it('command: hiring a wingman and wingman kills earn Command XP and announce perks', () => {
+    watch('xpGained', 'perkUnlocked');
+    wingmanHired(P); expect(P.xp.command).toBe(XP.wingmanHired);
+    wingmanKill(P); wingmanKill(P); expect(P.xp.command).toBe(XP.wingmanHired + 2 * XP.wingmanKill);
+    expect(log.filter(l => l[0] === 'xpGained').map(l => l[1].track)).toEqual(['command', 'command', 'command']);
+    while (!hasPerk(P, 'command2')) wingmanKill(P);
+    expect(log.some(l => l[0] === 'perkUnlocked' && l[1].perkId === 'command2')).toBe(true); expect(wingmanCap(P)).toBe(2);
   });
   it('a late mission earns nothing', () => { P.day = 100; accept(mission({})); finish(P.missions[0]); expect(totalXp(P)).toBe(0); });
 });
