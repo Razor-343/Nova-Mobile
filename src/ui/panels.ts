@@ -3,7 +3,8 @@ import { app } from './app';
 import { FACTION, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
 import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
-import { save, hasSave, wipeSave } from '../save/store';
+import { save, hasSave, wipeSave, saveManual, loadManual, saveManager } from '../save/store';
+import { setPlayer } from '../sim/game/state';
 import { bus } from '../core/events';
 import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, sellModule, payLandingFee, customsCheck } from '../sim/game/economy';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo } from '../sim/game/missions';
@@ -431,8 +432,13 @@ function menuRender(): string {
   } else if (mtab === 'log') {
     h = P.log.length ? P.log.map(l => `<p class="dim">${l}</p>`).join('') : '<p class="dim">Nothing logged yet.</p>';
   } else {
-    h = `<div class="col">${btn('Save game', 'savenow', '', 'wide')}${btn('Quit to title', 'quit', '', 'wide')}</div>
-      <p class="hint">The game saves automatically when you land, dock, launch and jump.<br><br>Touch: drag on the left side of the screen to steer and thrust. Tap a ship or asteroid to target it; tap a world or station to set it as your destination. Pinch or use + and − to zoom.<br><br>Keyboard: arrows or WASD fly, Space fires, F launches missiles, Tab cycles targets, C toggles cruise, G toggles autopilot, E docks or jumps, M opens the galaxy map, N the system map.</p>`;
+    h = `<div class="col">${btn('Save game', 'savenow', '', 'wide')}${btn('Save to manual slot', 'savemanual', '', 'wide')}${btn('Load manual slot', 'loadmanual', '', 'wide')}${btn('Quit to title', 'quit', '', 'wide')}</div>
+      <p class="hint">The game saves automatically when you land, dock, launch and jump, keeping the last three autosaves plus one manual slot.</p>
+      <h3>Move your save to another device</h3>
+      <div class="col">${btn('Export save code', 'exportsave', '', 'wide')}
+      ${saveText ? `<textarea id="savebox" readonly rows="4" style="width:100%">${esc(saveText)}</textarea>${btn('Copy', 'copysave', '', 'sm')}` : ''}
+      <textarea id="impbox" rows="3" placeholder="Paste a save code here" style="width:100%"></textarea>${btn('Import save code', 'importsave', '', 'wide')}</div>
+      <p class="hint">Touch: drag on the left side of the screen to steer and thrust. Tap a ship or asteroid to target it; tap a world or station to set it as your destination. Pinch or use + and − to zoom.<br><br>Keyboard: arrows or WASD fly, Space fires, F launches missiles, Tab cycles targets, C toggles cruise, G toggles autopilot, E docks or jumps, M opens the galaxy map, N the system map.</p>`;
   }
   return frame(esc(P.name), `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn('Resume', 'close', '', 'big'), tabs);
 }
@@ -441,7 +447,22 @@ acts.mtab = t => { mtab = t; msgs = []; refresh(true); };
 acts.jett = id => { delete P.cargo[id]; bus.emit('cargoChanged', {}); };
 acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) abandon(m); };
 acts.plot = v => { P.routeTo = +v; msgs = [`Route plotted to ${galaxy()[+v].name}.`]; };
+let saveText = '';
 acts.savenow = () => { save(); msgs = ['Game saved.']; };
+acts.savemanual = () => { saveManual().then(ok => { msgs = [ok ? 'Saved to the manual slot.' : 'Could not write the manual slot.']; refresh(true); }); };
+acts.loadmanual = () => {
+  if (!confirm('Load the manual slot? Progress since you saved it is lost.')) return;
+  loadManual().then(p => { if (!p) { msgs = ['The manual slot is empty or damaged.']; refresh(true); } else { save(); location.reload(); } });
+};
+acts.exportsave = () => { const m = saveManager(); saveText = m ? m.exportString(P) : ''; msgs = m ? ['Copy this code and keep it somewhere safe.'] : ['Saving is not available.']; };
+acts.copysave = () => { const b = document.getElementById('savebox') as HTMLTextAreaElement | null; if (b) { b.select(); navigator.clipboard?.writeText(b.value).catch(() => { }); } };
+acts.importsave = () => {
+  const m = saveManager(); const box = document.getElementById('impbox') as HTMLTextAreaElement | null; if (!m || !box) return;
+  const r = m.importString(box.value);
+  if ('error' in r) { msgs = [r.error]; return; }
+  if (!confirm(`Replace your current game with ${r.player.name}'s save?`)) return;
+  setPlayer(r.player); save(); saveManual().finally(() => location.reload());
+};
 acts.quit = () => { save(); location.reload(); };
 
 // ------------------------------------------------------------------ system map

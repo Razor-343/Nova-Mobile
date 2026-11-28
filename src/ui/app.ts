@@ -3,5 +3,5 @@ import type { World } from '../render/scene';
 export const app = {
   world: null as unknown as World,
   toast: (_msg: string) => { },
-  startGame: (_name: string | null) => { },
+  startGame: (_name: string | null): void | Promise<void> => { },
 };

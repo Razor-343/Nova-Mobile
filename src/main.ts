@@ -4,7 +4,7 @@ import { app } from './ui/app';
 import { World } from './render/scene';
 import { galaxy, systemDetail } from './sim/game/galaxy';
 import { P, newPlayer } from './sim/game/state';
-import { load, save } from './save/store';
+import { loadBest, save, initSaves } from './save/store';
 import { initPanels, titleScreen, deathScreen, isOpen } from './ui/panels';
 import { initHud, updateHud } from './ui/hud';
 import { finish } from './sim/game/missions';
@@ -16,7 +16,7 @@ app.toast = (msg: string) => {
   setTimeout(() => d.classList.add('out'), 3200); setTimeout(() => d.remove(), 3800);
 };
 
-app.startGame = (name: string | null) => {
+app.startGame = async (name: string | null) => {
   const fresh = !!name;
   if (name) {
     const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
@@ -25,7 +25,7 @@ app.startGame = (name: string | null) => {
     const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub') || systemDetail(home.id).bodies[1];
     P.pos = { x: hub.x + 250, z: hub.z + 110 };
     save();
-  } else if (!load()) { titleScreen(); return; }
+  } else if (!await loadBest()) { titleScreen(); return; }
   const world = new World(document.getElementById('gl') as HTMLCanvasElement);
   app.world = world;
   world.on.toast = app.toast;
@@ -53,5 +53,8 @@ app.startGame = (name: string | null) => {
 };
 
 initPanels();
-titleScreen();
+// Open storage and find the best save before the title screen so Continue is accurate; never block the title on a failure.
+initSaves().then(r => {
+  if (r.quarantined.length) setTimeout(() => app.toast('A damaged save was set aside and an earlier one restored.'), 800);
+}).catch(() => { }).finally(titleScreen);
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').catch(() => { });

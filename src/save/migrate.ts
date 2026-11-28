@@ -2,7 +2,7 @@
 import { FACTIONS, FACTION, MODULE, SHIP, COMMODITY } from '../content/tables';
 import { clamp } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
-import { Player, Mission, SAVE_VERSION, cleanName, computeStats } from '../sim/game/state';
+import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats } from '../sim/game/state';
 
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown, d: number, lo = -Infinity, hi = Infinity) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : d);
@@ -33,19 +33,39 @@ function cleanMission(m: unknown): Mission | null {
   return out;
 }
 
-/** Per-version upgrades, applied in order. Each takes the raw object of version N and returns version N+1. */
-const MIGRATIONS: Record<number, (o: Record<string, any>) => Record<string, any>> = {
-  1: o => ({ ...o, v: 2, rescues: 0 }),
-};
+/**
+ * Ordered migrations. MIGRATIONS[i] upgrades a payload of version i+1 to version i+2; a save passes through every
+ * migration newer than its version. Each works on the raw object, before validation, and must not assume any field is well formed.
+ */
+export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string, any>> = [
+  /* 1 -> 2 */ o => ({ ...o, v: 2, rescues: 0 }),
+  /* 2 -> 3 */ o => ({ ...o, v: 3, diff: { owner: {}, strength: {}, destroyed: [], outposts: [] } }),
+];
+
+/** Runs `raw` through every migration newer than its version. Returns null when the version is unknown or a migration throws. */
+export function migrateRaw(raw: unknown): Record<string, any> | null {
+  if (!isObj(raw) || !Number.isInteger(raw.v) || raw.v < 1 || raw.v > SAVE_VERSION) return null;
+  let o: Record<string, any> = raw;
+  try { while (o.v < SAVE_VERSION) o = MIGRATIONS[o.v - 1](o); } catch { return null; }
+  return o;
+}
+
+function cleanDiff(d: unknown): GalaxyDiff {
+  const out = emptyDiff(); if (!isObj(d)) return out;
+  if (isObj(d.owner)) for (const k in d.owner) if (typeof d.owner[k] === 'string' && FACTION[d.owner[k]]) out.owner[k] = d.owner[k];
+  out.strength = numRecord(d.strength);
+  if (Array.isArray(d.destroyed)) out.destroyed = d.destroyed.filter((x: unknown) => typeof x === 'string').slice(0, 500);
+  if (Array.isArray(d.outposts)) out.outposts = d.outposts.filter((x: any) => isObj(x) && Number.isInteger(x.sys) && typeof x.body === 'string' && typeof x.kind === 'string')
+    .map((x: any) => ({ sys: x.sys, body: x.body, kind: x.kind })).slice(0, 100);
+  return out;
+}
 
 /**
  * Validates and, where possible, repairs a parsed save. Returns null when it cannot be trusted.
  * A destroyed ship (hull <= 0) is repaired to 25% hull rather than loaded dead.
  */
 export function migrateSave(raw: unknown): Player | null {
-  if (!isObj(raw) || !Number.isInteger(raw.v) || raw.v < 1 || raw.v > SAVE_VERSION) return null;
-  let o: Record<string, any> = raw;
-  while (o.v < SAVE_VERSION) o = MIGRATIONS[o.v](o);
+  const o = migrateRaw(raw); if (!o) return null;
   const def = SHIP[o.ship]; if (!def) return null;
   const nSys = galaxy().length;
   if (!Number.isInteger(o.sys) || o.sys < 0 || o.sys >= nSys) return null;
@@ -68,7 +88,7 @@ export function migrateSave(raw: unknown): Player | null {
     routeTo: Number.isInteger(o.routeTo) && o.routeTo >= 0 && o.routeTo < nSys ? o.routeTo : null,
     depleted: numRecord(o.depleted), looted: numRecord(o.looted), taken: numRecord(o.taken),
     log: (Array.isArray(o.log) ? o.log : []).filter((l: unknown) => typeof l === 'string').slice(0, 40),
-    rescues: Math.floor(num(o.rescues, 0, 0)),
+    rescues: Math.floor(num(o.rescues, 0, 0)), diff: cleanDiff(o.diff),
   };
   if (!p.visited.includes(p.sys)) p.visited.push(p.sys);
   return p;

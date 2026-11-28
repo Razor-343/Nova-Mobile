@@ -1,0 +1,3 @@
+{"v":1,"name":"Old Pilot","credits":8450,"ship":"skiff","mods":["reactor1","pulse1","shield1","thruster1","cargo1","scanner1"],"cargo":{"food":6,"ferrous":3},"hull":58,"fuel":4.2,"sys":160,
+"rep":{"concord":12,"redwake":-35},"missions":[{"id":"160:0/0|3|0","type":"delivery","title":"Food to Arvimil","desc":"Deliver 4 t of Food to a port.","faction":"concord","reward":1200,"deadline":40,"destSys":13,"destSite":"13:2/0","destName":"Arvimil","cargo":{"id":"food","qty":4}}],
+"visited":[160,13],"scanned":{"p1":1},"data":320,"day":9,"clock":812.5,"kills":2,"pos":{"x":1200,"z":-340},"routeTo":13,"depleted":{"f1":2},"looted":{},"taken":{"160:0/0|3|0":1},"log":["Day 3: Landed at a station"]}

@@ -12,6 +12,15 @@ export interface Mission {
   targetName?: string; targetShip?: string; bodyId?: string; done?: boolean;
 }
 
+/** The player's effect on the seeded galaxy (design 3.5). Small by construction: only changes are stored. */
+export interface GalaxyDiff {
+  owner: Record<string, string>;      // system id -> faction that now holds it
+  strength: Record<string, number>;   // system id -> faction strength offset
+  destroyed: string[];                // ids of stations that no longer exist
+  outposts: { sys: number; body: string; kind: string }[];
+}
+export const emptyDiff = (): GalaxyDiff => ({ owner: {}, strength: {}, destroyed: [], outposts: [] });
+
 export interface Player {
   v: number; name: string; credits: number; ship: string; mods: string[];
   cargo: Record<string, number>; hull: number; fuel: number; sys: number;
@@ -19,7 +28,7 @@ export interface Player {
   scanned: Record<string, number>; data: number; day: number; clock: number; kills: number;
   pos: { x: number; z: number } | null; routeTo: number | null;
   depleted: Record<string, number>; looted: Record<string, number>; taken: Record<string, number>;
-  log: string[]; rescues: number;
+  log: string[]; rescues: number; diff: GalaxyDiff;
 }
 
 export interface Stats {
@@ -73,13 +82,14 @@ export function newPlayer(name: string, startSys: number): Player {
   P = {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
-    day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0,
+    day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(),
   };
   void autoFit;
   return P;
 }
 
-export const SAVE_VERSION = 2;
+/** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
+export const SAVE_VERSION = 3;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {
