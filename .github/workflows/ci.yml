@@ -1,4 +1,4 @@
-# Runs the regression suite and a production build on every pull request.
+# Runs typecheck, content validation, the unit suites (including determinism and swept collision), a production build and the browser checks on every pull request.
 name: CI
 on:
   pull_request:
@@ -15,7 +15,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
+      - run: npm run validate:content
+      # npm test runs every Vitest file, including tests/architecture.test.ts (import boundaries), tests/save.test.ts,
+      # tests/sim/determinism.test.ts and tests/sim/collision.test.ts (swept collision). The two named steps below re-run
+      # those physics suites on their own so a failure is labelled clearly in the PR checks.
       - run: npm test
+      - run: npm run test:determinism
+      - run: npm run test:swept
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

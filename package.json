@@ -10,6 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "validate:content": "vitest run tests/content",
+    "test:determinism": "vitest run tests/sim/determinism",
+    "test:swept": "vitest run tests/sim/collision",
     "test:e2e": "playwright test"
   },
   "dependencies": {
