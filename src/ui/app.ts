@@ -3,5 +3,6 @@ import type { World } from '../render/scene';
 export const app = {
   world: null as unknown as World,
   toast: (_msg: string) => { },
-  startGame: (_name: string | null): void | Promise<void> => { },
+  /** `name` starts a new game (with `skipTutorial` for returning players), null continues the best save. */
+  startGame: (_name: string | null, _skipTutorial?: boolean): void | Promise<void> => { },
 };

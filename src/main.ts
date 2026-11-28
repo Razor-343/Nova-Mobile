@@ -11,6 +11,7 @@ import { initPanels, titleScreen, deathScreen, isOpen } from './ui/panels';
 import { initHud, updateHud } from './ui/hud';
 import { finish } from './sim/game/missions';
 import { initAudio } from './audio';
+import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -20,11 +21,11 @@ app.toast = (msg: string) => {
   setTimeout(() => d.classList.add('out'), 3200); setTimeout(() => d.remove(), 3800);
 };
 
-app.startGame = async (name: string | null) => {
+app.startGame = async (name: string | null, skipTutorial = false) => {
   const fresh = !!name;
   if (name) {
     const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
-    newPlayer(name, home.id);
+    newPlayer(name, home.id); beginTutorial(home.id, skipTutorial);
     // Start beside the capital's trade hub so the first dock is seconds away.
     const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub') || systemDetail(home.id).bodies[1];
     P.pos = { x: hub.x + 250, z: hub.z + 110 };
@@ -38,8 +39,9 @@ app.startGame = async (name: string | null) => {
   world.on.missionDone = m => app.toast(finish(m));
   world.load(P.sys);
   initHud(world);
+  setPersist(save); initTutorial();
   document.body.classList.add('playing');
-  if (fresh) {
+  if (fresh && skipTutorial) {
     const hub = world.det.bodies.find(b => b.sub === 'tradehub'); if (hub) world.nav = hub;
     setTimeout(() => app.toast(t('start.welcome', { name: P.name })), 600);
     setTimeout(() => app.toast(t('start.dockHint')), 4200);
@@ -47,7 +49,7 @@ app.startGame = async (name: string | null) => {
   let last = performance.now();
   const loop = (now: number) => {
     const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
-    if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); }
+    if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

@@ -15,6 +15,7 @@ import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo } from 
 import { EVENTS, choiceBlock } from '../content/events';
 import type { GameEvent, Outcome } from '../content/schema';
 import { RNG, cr, fmt, hex, hashStr, clamp, esc } from '../core/util';
+import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, acceptTutorial, showTip, setTips } from './tutorial/runtime';
 
 const ov = () => document.getElementById('overlay')!;
 let render: (() => string) | null = null;
@@ -63,16 +64,18 @@ const facTag = (f: string) => FACTION[f] ? `<span class="tag" style="border-colo
 export function titleScreen() {
   render = () => `<div class="panel title"><div class="logo">DRIFTLINE</div><p class="tagline">${t('title.tagline', { n: galaxy().length })}</p>
     <div class="col">${hasSave() ? btn(t('title.continue'), 'continue', '', 'big') : ''}
-    <input id="pname" maxlength="18" placeholder="${t('title.namePlaceholder')}" value="Pilot">${btn(t('title.new'), 'new', '', hasSave() ? '' : 'big')}</div>
+    <input id="pname" maxlength="18" placeholder="${t('title.namePlaceholder')}" value="Pilot">${btn(t('title.new'), 'new', '', hasSave() ? '' : 'big')}${btn(t('tut.skip'), 'newskip', '', 'sm')}</div>
     <p class="hint">${t('title.hint')}</p></div>`;
   ov().classList.add('open'); ov().innerHTML = render();
 }
 acts.continue = () => { render = null; ov().classList.remove('open'); ov().innerHTML = ''; app.startGame(null); };
-acts.new = () => {
+const newGame = (skip: boolean) => {
   const name = cleanName((document.getElementById('pname') as HTMLInputElement)?.value);
   if (hasSave() && !confirm(t('title.confirmNew'))) return;
-  wipeSave(); render = null; ov().classList.remove('open'); ov().innerHTML = ''; app.startGame(name);
+  wipeSave(); render = null; ov().classList.remove('open'); ov().innerHTML = ''; app.startGame(name, skip);
 };
+acts.new = () => newGame(false);
+acts.newskip = () => newGame(true);
 
 export function deathScreen() {
   open(() => `<div class="panel title"><div class="logo dead">${t('death.title')}</div><p class="tagline">${t('death.body', { system: galaxy()[P.sys].name })}</p>
@@ -177,7 +180,8 @@ function land(s: Site) {
   if (s.fee) payLandingFee(s.fee);
   P.day += 1;
   bus.emit('docked', { stationId: s.id });
-  const customs = customsCheck(s, Math.random()); if (customs) msgs.push(customs);
+  const customs = customsCheck(s, Math.random()); if (customs) { msgs.push(customs); showTip({ customs: true }); }
+  if (s.kind === 'ruins') showTip({ ruins: true });
   msgs.push(...arriveAt(s));
   logLine(`Landed at ${s.name}, ${galaxy()[s.sysId].name}`);
   save();
@@ -190,10 +194,11 @@ function siteScreen(): string {
   const s = site; const tabsAvail = ['overview', ...['market', 'outfit', 'shipyard', 'missions', 'bar', 'explore'].filter(t => s.services.includes(t) || (t === 'market' && s.services.includes('black')))];
   if (s.services.some(x => ['repair', 'fuel', 'carto', 'refine', 'drill'].includes(x))) tabsAvail.splice(1, 0, 'services');
   const names = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.tab.' + String(k)) });
-  const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}" data-a="tab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
+  const hint = hintTab();
+  const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
   const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: tMarket, outfit: tOutfit, shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore };
   const sys = galaxy()[s.sysId];
-  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + fn[tab](), btn(t('site.depart'), 'depart', '', 'big'), tabs);
+  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${P.day}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + fn[tab](), btn(t('site.depart'), 'depart', '', 'big'), tabs);
 }
 acts.tab = t => { tab = t; msgs = []; refresh(true); };
 acts.depart = () => {
@@ -260,8 +265,8 @@ function tMarket(): string {
   }
   return h + '</table><p class="dim">"low" and "high" mark what this economy exports cheaply and what it pays extra for.</p>';
 }
-acts.buy = v => { const [id, q] = v.split('|'); const err = buyCommodity(site, id, +q); msgs = err ? [err] : []; };
-acts.sell = v => { const [id, q] = v.split('|'); if ((P.cargo[id] || 0) <= 0 || +q <= 0) return; sellCommodity(site, id, +q); msgs = []; };
+acts.buy = v => { const [id, q] = v.split('|'); const err = buyCommodity(site, id, +q); msgs = err ? [err] : []; if (!err) tutEvent('bought'); };
+acts.sell = v => { const [id, q] = v.split('|'); if ((P.cargo[id] || 0) <= 0 || +q <= 0) return; sellCommodity(site, id, +q); msgs = []; tutEvent('sold'); };
 
 // outfitter
 const WEAPON = Object.fromEntries(WEAPONS.map(w => [w.id, w]));
@@ -349,12 +354,21 @@ function missionCard(m: ReturnType<typeof offers>[0], foot: string): string {
   const j = jumpsTo(m.destSys);
   return `<div class="card site"><div><b>${m.title}</b> ${facTag(m.faction)}<div class="dim">${m.desc}</div><div class="dim">${m.destName} · ${j} jump${j === 1 ? '' : 's'} · due day ${m.deadline}</div></div><div class="col r"><b class="pay">${cr(m.reward)}</b>${foot}</div></div>`;
 }
+const boardOffers = (s: Site) => [...tutorialOffers(s), ...offers(s)];
+function branchCards(s: Site): string {
+  const m = P.tut.mentor; if (!m || P.tut.step !== 'branch') return '';
+  return `<h3>${t('tut.branch.title', { name: m.name })}</h3>` + P.tut.intro.map(x => missionCard(x, btn(t('tut.accept'), 'accept', x.id, 'sm pri', acceptBlock(x)))).join('');
+}
 function tMissions(): string {
-  const list = offers(site);
-  return (list.length ? list.map(m => missionCard(m, btn('Accept', 'accept', m.id, 'sm pri', acceptBlock(m)))).join('') : '<p class="dim">The board is empty. New postings appear every few days.</p>')
+  const list = boardOffers(site); const intro = new Set(P.tut.intro.map(x => x.id));
+  return (list.length ? list.map(m => (intro.has(m.id) && m === list.find(x => intro.has(x.id)) ? `<h3>${t('tut.introBoard')}</h3>` : '') + missionCard(m, btn('Accept', 'accept', m.id, 'sm pri', acceptBlock(m)))).join('') : '<p class="dim">The board is empty. New postings appear every few days.</p>')
     + (P.missions.length ? '<h3>Your contracts</h3>' + P.missions.map(m => missionCard(m, '')).join('') : '');
 }
-acts.accept = id => { const m = offers(site).find(x => x.id === id); if (m && !acceptBlock(m)) { accept(m); msgs = [`Contract accepted: ${m.title}`]; } };
+acts.accept = id => {
+  const m = boardOffers(site).find(x => x.id === id); if (!m) return;
+  const why = m.id.startsWith('tut|') ? acceptTutorial(m) : acceptBlock(m) || (accept(m), '');
+  msgs = why ? [why] : [`Contract accepted: ${m.title}`];
+};
 
 // cantina
 function tBar(): string {
@@ -456,6 +470,7 @@ function menuRender(): string {
     h = P.log.length ? P.log.map(l => `<p class="dim">${l}</p>`).join('') : '<p class="dim">Nothing logged yet.</p>';
   } else {
     h = `<div class="col">${btn(t('menu.save'), 'savenow', '', 'wide')}${btn(t('menu.saveManual'), 'savemanual', '', 'wide')}${btn(t('menu.loadManual'), 'loadmanual', '', 'wide')}${btn(t('menu.quit'), 'quit', '', 'wide')}</div>
+      <div class="row"><span>${t('tips.label')}</span>${btn(t(P.tut.tips ? 'tips.on' : 'tips.off'), 'tips', '', 'sm' + (P.tut.tips ? ' pri' : ''))}</div>
       <div class="row"><span>${t('quality.label')}</span><span>${QUALITIES.map(q => btn(t('quality.' + q), 'quality', q, 'sm' + (q === getQuality() ? ' pri' : ''))).join('')}</span></div>
       <p class="hint">${t('menu.autosaveNote')}</p>
       <h3>${t('menu.transfer')}</h3>
@@ -478,6 +493,7 @@ acts.loadmanual = () => {
   if (!confirm(t('menu.loadManualConfirm'))) return;
   loadManual().then(p => { if (!p) { msgs = [t('menu.manualEmpty')]; refresh(true); } else { save(); location.reload(); } });
 };
+acts.tips = () => { setTips(!P.tut.tips); msgs = []; };
 acts.quality = q => { setQuality(q as any, (() => { try { return localStorage; } catch { return null; } })()); msgs = []; };
 acts.exportsave = () => { const m = saveManager(); saveText = m ? m.exportString(P) : ''; msgs = m ? [t('menu.exportNote')] : [t('menu.savingUnavailable')]; };
 acts.copysave = () => { const b = document.getElementById('savebox') as HTMLTextAreaElement | null; if (b) { b.select(); navigator.clipboard?.writeText(b.value).catch(() => { }); } };
