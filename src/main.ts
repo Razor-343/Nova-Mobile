@@ -1,12 +1,13 @@
 // Entry point: boot, game loop, wiring between the simulation and the interfaces.
 import './style.css';
-import { app } from './app';
-import { World } from './world';
-import { galaxy, systemDetail } from './galaxy';
-import { P, newPlayer, load, save } from './state';
-import { initPanels, titleScreen, deathScreen, isOpen } from './panels';
-import { initHud, updateHud } from './hud';
-import { finish } from './missions';
+import { app } from './ui/app';
+import { World } from './render/scene';
+import { galaxy, systemDetail } from './sim/game/galaxy';
+import { P, newPlayer } from './sim/game/state';
+import { load, save } from './save/store';
+import { initPanels, titleScreen, deathScreen, isOpen } from './ui/panels';
+import { initHud, updateHud } from './ui/hud';
+import { finish } from './sim/game/missions';
 
 const toastEl = document.getElementById('toast')!;
 app.toast = (msg: string) => {

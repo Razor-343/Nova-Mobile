@@ -1,0 +1,76 @@
+// Validation and ordered migrations for saved games.
+import { FACTIONS, FACTION, MODULE, SHIP, COMMODITY } from '../content/tables';
+import { clamp } from '../core/util';
+import { galaxy } from '../sim/game/galaxy';
+import { Player, Mission, SAVE_VERSION, cleanName, computeStats } from '../sim/game/state';
+
+const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+const num = (v: unknown, d: number, lo = -Infinity, hi = Infinity) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : d);
+const numRecord = (v: unknown, keep: (k: string) => boolean = () => true): Record<string, number> => {
+  const out: Record<string, number> = {};
+  if (isObj(v)) for (const k in v) if (keep(k) && typeof v[k] === 'number' && Number.isFinite(v[k])) out[k] = v[k];
+  return out;
+};
+const MISSION_TYPES = ['delivery', 'passenger', 'bounty', 'mining', 'survey', 'smuggle'];
+
+function cleanMission(m: unknown): Mission | null {
+  if (!isObj(m) || typeof m.id !== 'string' || !MISSION_TYPES.includes(m.type)) return null;
+  if (!Number.isFinite(m.reward) || !Number.isFinite(m.deadline) || !Number.isInteger(m.destSys) || !FACTION[m.faction]) return null;
+  let cargo: Mission['cargo'];
+  if (m.cargo !== undefined) {
+    if (!isObj(m.cargo) || !COMMODITY[m.cargo.id] || !(m.cargo.qty > 0) || !Number.isFinite(m.cargo.qty)) return null;
+    cargo = { id: m.cargo.id, qty: m.cargo.qty };
+  }
+  const out: Mission = { ...(m as any), title: String(m.title ?? ''), desc: String(m.desc ?? ''), destName: String(m.destName ?? ''), cargo };
+  if (!cargo) delete out.cargo;
+  // Type-specific fields that missions.ts / world.ts / panels.ts dereference without checks.
+  const t = m.type;
+  if ((t === 'mining' || t === 'delivery' || t === 'smuggle') && !cargo) return null;
+  if (t !== 'bounty' && t !== 'survey' && typeof m.destSite !== 'string') return null;
+  if (t === 'passenger' && !(Number.isFinite(m.pax) && m.pax > 0)) return null;
+  if (t === 'bounty' && (!SHIP[m.targetShip] || typeof m.targetName !== 'string')) return null;
+  if (t === 'survey' && typeof m.bodyId !== 'string') return null;
+  return out;
+}
+
+/** Per-version upgrades, applied in order. Each takes the raw object of version N and returns version N+1. */
+const MIGRATIONS: Record<number, (o: Record<string, any>) => Record<string, any>> = {
+  1: o => ({ ...o, v: 2, rescues: 0 }),
+};
+
+/**
+ * Validates and, where possible, repairs a parsed save. Returns null when it cannot be trusted.
+ * A destroyed ship (hull <= 0) is repaired to 25% hull rather than loaded dead.
+ */
+export function migrateSave(raw: unknown): Player | null {
+  if (!isObj(raw) || !Number.isInteger(raw.v) || raw.v < 1 || raw.v > SAVE_VERSION) return null;
+  let o: Record<string, any> = raw;
+  while (o.v < SAVE_VERSION) o = MIGRATIONS[o.v](o);
+  const def = SHIP[o.ship]; if (!def) return null;
+  const nSys = galaxy().length;
+  if (!Number.isInteger(o.sys) || o.sys < 0 || o.sys >= nSys) return null;
+  const mods = Array.isArray(o.mods) ? o.mods.filter((m: unknown) => typeof m === 'string' && MODULE[m]) : [];
+  if (!mods.length) return null;
+  const st = computeStats(def, mods);
+  const cargo = numRecord(o.cargo, k => !!COMMODITY[k]);
+  for (const k in cargo) { cargo[k] = Math.floor(cargo[k]); if (cargo[k] <= 0) delete cargo[k]; }
+  const rep = numRecord(o.rep, k => !!FACTION[k]);
+  for (const f of FACTIONS) rep[f.id] = clamp(rep[f.id] ?? f.startRep, -100, 100);
+  const hull = num(o.hull, 0);
+  const p: Player = {
+    v: SAVE_VERSION, name: cleanName(o.name), credits: Math.floor(num(o.credits, 0, 0, 1e12)), ship: def.id, mods, cargo,
+    hull: hull > 0 ? Math.min(hull, st.hullMax) : Math.ceil(st.hullMax * 0.25), fuel: num(o.fuel, st.fuelMax, 0, st.fuelMax),
+    sys: o.sys, rep, missions: (Array.isArray(o.missions) ? o.missions : []).map(cleanMission).filter((m: Mission | null): m is Mission => !!m).slice(0, 8),
+    visited: (Array.isArray(o.visited) ? o.visited : []).filter((n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < nSys),
+    scanned: numRecord(o.scanned), data: num(o.data, 0, 0, 1e12), day: Math.floor(num(o.day, 1, 1, 1e7)), clock: num(o.clock, 0, 0),
+    kills: Math.floor(num(o.kills, 0, 0)),
+    pos: isObj(o.pos) && Number.isFinite(o.pos.x) && Number.isFinite(o.pos.z) ? { x: o.pos.x, z: o.pos.z } : null,
+    routeTo: Number.isInteger(o.routeTo) && o.routeTo >= 0 && o.routeTo < nSys ? o.routeTo : null,
+    depleted: numRecord(o.depleted), looted: numRecord(o.looted), taken: numRecord(o.taken),
+    log: (Array.isArray(o.log) ? o.log : []).filter((l: unknown) => typeof l === 'string').slice(0, 40),
+    rescues: Math.floor(num(o.rescues, 0, 0)),
+  };
+  if (!p.visited.includes(p.sys)) p.visited.push(p.sys);
+  return p;
+}
+

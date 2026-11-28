@@ -1,6 +1,6 @@
 // Mission generation and completion. Offers are seeded per site and change every few days.
 import { RNG, makeName } from '../../core/util';
-import { COMMODITY, FACTION, SHIPS } from '../../content/compat';
+import { COMMODITY, FACTION, SHIPS } from '../../content/tables';
 import { Site, galaxy, allSites, systemDetail, route } from './galaxy';
 import { P, Mission, adjustRep, removeCargo, cargoFree, stats, paxUsed, logLine } from './state';
 

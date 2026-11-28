@@ -1,12 +1,14 @@
 // Regression tests for the ISL-16 assessment exploits. Each test failed against the code on main before ISL-17.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { SHIP, MODULE, FACTIONS } from '../src/data';
-import { RNG } from '../src/util';
+import { RNG } from '../src/core/util';
 import {
-  P, newPlayer, save, load, migrateSave, cleanName, cargoUsed, cargoFree, computeStats, stats, shipValue, shipQuote, buyShip,
+  P, newPlayer, cleanName, cargoUsed, cargoFree, computeStats, stats, shipValue, shipQuote, buyShip,
   unfitBlock, callRescue, strandedFuel, skimPass, skimEfficiency, SAVE_VERSION, Mission,
-} from '../src/state';
-import { finish, arriveAt } from '../src/missions';
+} from '../src/sim/game/state';
+import { save, load } from '../src/save/store';
+import { migrateSave } from '../src/save/migrate';
+import { finish, arriveAt } from '../src/sim/game/missions';
 import { EVENTS, choiceBlock } from '../src/events';
 
 const store = new Map<string, string>();

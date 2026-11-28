@@ -1,11 +1,11 @@
 // In-system simulation and 3D rendering: flight, AI, combat, mining, cruise, hyperjumps.
 // Play happens on the y=0 plane. Planets and stars sit below it so ships pass over them.
 import * as THREE from 'three';
-import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, COMMODITIES } from './data';
-import { Body, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
-import { P, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from './state';
-import { RNG, TAU, clamp, angDiff, hashStr } from './util';
-import { disposeObject, removeAndDispose, keep, resourceCounts } from './resources';
+import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, COMMODITIES } from '../content/tables';
+import { Body, SysDetail, systemDetail, updateOrbits, galaxy } from '../sim/game/galaxy';
+import { P, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from '../sim/game/state';
+import { RNG, TAU, clamp, angDiff, hashStr } from '../core/util';
+import { disposeObject, removeAndDispose, keep, resourceCounts } from './dispose';
 import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometry, glowSprite, shipLength, ROID_COLORS } from './meshes';
 
 export interface Ship {

@@ -1,9 +1,9 @@
 // Procedural 3D models and textures. No art assets: every ship, station and world is built from parameters.
 import * as THREE from 'three';
-import { ShipDef } from './data';
-import { Body } from './galaxy';
-import { keep } from './resources';
-import { RNG, makeNoise, hashStr, lerp, clamp, TAU } from './util';
+import { ShipDef } from '../content/tables';
+import { Body } from '../sim/game/galaxy';
+import { keep } from './dispose';
+import { RNG, makeNoise, hashStr, lerp, clamp, TAU } from '../core/util';
 
 const texCache = new Map<string, THREE.Texture>();
 

@@ -2,11 +2,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
-import { newPlayer, P } from '../src/state';
-import { galaxy } from '../src/galaxy';
-import { World } from '../src/world';
-import { planetMesh } from '../src/meshes';
-import { disposeObject } from '../src/resources';
+import { newPlayer, P } from '../src/sim/game/state';
+import { galaxy } from '../src/sim/game/galaxy';
+import { World } from '../src/render/scene';
+import { planetMesh } from '../src/render/meshes';
+import { disposeObject } from '../src/render/dispose';
 
 // --- minimal DOM stubs: only what procedural textures need (no jsdom dependency) ---
 const ctx2d = new Proxy({}, {

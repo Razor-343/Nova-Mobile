@@ -1,11 +1,13 @@
 // Full-screen interfaces: orbit, landing sites, stations, market, outfitter, shipyard, missions, maps, ship menu.
 import { app } from './app';
-import { FACTION, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from './data';
-import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from './galaxy';
-import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, save, installBlock, slotsUsed, shipValue, hasIllegal, logLine, hasSave, wipeSave, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from './state';
-import { offers, accept, acceptBlock, arriveAt, finish, jumpsTo } from './missions';
-import { EVENTS, GameEvent, Outcome, choiceBlock } from './events';
-import { RNG, cr, fmt, hex, hashStr, clamp, esc } from './util';
+import { FACTION, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
+import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
+import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, installBlock, slotsUsed, shipValue, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
+import { save, hasSave, wipeSave } from '../save/store';
+import { offers, accept, acceptBlock, arriveAt, finish, jumpsTo } from '../sim/game/missions';
+import { EVENTS, choiceBlock } from '../content/events';
+import type { GameEvent, Outcome } from '../content/schema';
+import { RNG, cr, fmt, hex, hashStr, clamp, esc } from '../core/util';
 
 const ov = () => document.getElementById('overlay')!;
 let render: (() => string) | null = null;

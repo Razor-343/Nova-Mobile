@@ -1,11 +1,11 @@
 // Flight HUD: touch stick, action buttons, status bars, radar, on-screen markers, keyboard.
 import { app } from './app';
-import { World, isShip, Ship, Roid } from './world';
-import { FACTION } from './data';
-import { Body, galaxy } from './galaxy';
-import { P } from './state';
+import { World, isShip, Ship, Roid } from '../render/scene';
+import { FACTION } from '../content/tables';
+import { Body, galaxy } from '../sim/game/galaxy';
+import { P } from '../sim/game/state';
 import { approach, galaxyScreen, systemScreen, menuScreen, isOpen } from './panels';
-import { clamp, fmt, hex } from './util';
+import { clamp, fmt, hex } from '../core/util';
 
 let w: World;
 const $ = (id: string) => document.getElementById(id)!;
