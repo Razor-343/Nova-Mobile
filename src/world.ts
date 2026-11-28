@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { FACTION, MODULE, SHIP, SHIPS, ShipDef, ModuleDef, WeaponDef, autoFit, COMMODITIES } from './data';
 import { Body, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
-import { P, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission } from './state';
+import { P, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from './state';
 import { RNG, TAU, clamp, angDiff, hashStr } from './util';
 import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometry, glowSprite, shipLength, ROID_COLORS } from './meshes';
 
@@ -209,7 +209,7 @@ export class World {
 
   private spawnMissionTargets() {
     for (const m of P.missions) {
-      if (m.type !== 'bounty' || m.done || m.destSys !== P.sys) continue;
+      if (m.type !== 'bounty' || m.done || m.destSys !== P.sys || m.deadline < P.day) continue;
       const b = this.rng.pick(this.det.bodies.filter(x => x.kind !== 'star'));
       const s = this.spawn('pirate', 'redwake', b.x + 900, b.z + 900, SHIP[m.targetShip!]);
       s.name = m.targetName!; s.missionId = m.id; s.bounty = 0; s.hull *= 1.3;
@@ -556,7 +556,7 @@ export class World {
     const L = s.radius * 2;
     this.flash(s.x, s.z, 0xffc070, L * 5, 0.9); this.flash(s.x, s.z, 0xffffff, L * 2.5, 0.4);
     for (let i = 0; i < 4; i++) this.flash(s.x + this.rng.range(-L, L), s.z + this.rng.range(-L, L), 0xff8040, L * this.rng.range(1, 2.5), this.rng.range(0.4, 1));
-    if (s.isPlayer) { this.on.dead(); return; }
+    if (s.isPlayer) { P.hull = 0; this.on.dead(); return; }
     if (by?.isPlayer) {
       P.kills++;
       const f = FACTION[s.faction];
@@ -640,7 +640,7 @@ export class World {
     while (prev.get(c) !== P.sys) c = prev.get(c)!;
     return c;
   }
-  jumpCost() { return Math.max(0.35, 1 - this.player.st.jump); }
+  jumpCost() { return jumpCostOf(this.player.st); }
 
   private updateContext() {
     const p = this.player; let best: Body | null = null, bd = Infinity;
@@ -656,7 +656,7 @@ export class World {
     if (hop >= 0 && this.jumping <= 0) {
       const far = Math.hypot(p.x, p.z) > this.jumpLimit();
       const fuel = P.fuel >= this.jumpCost();
-      this.context = { label: 'JUMP', kind: far && fuel ? 'jump' : '', hint: !fuel ? 'No fuel' : !far ? 'Too close to star' : galaxy()[hop].name };
+      this.context = { label: 'JUMP', kind: far && fuel ? 'jump' : '', hint: !fuel ? 'No fuel: menu > Ship > Distress call' : !far ? 'Too close to star' : galaxy()[hop].name };
       return;
     }
     this.context = { label: '', kind: '' };

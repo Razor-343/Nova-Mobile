@@ -5,7 +5,14 @@ export interface Outcome {
   credits?: [number, number]; cargo?: [string, number, number]; hull?: number; // hull: fraction of max hull lost
   data?: [number, number]; rep?: [string, number]; days?: number; fuel?: number;
 }
-export interface Choice { label: string; need?: string; needLabel?: string; outcomes: Outcome[]; }
+export interface Choice { label: string; need?: string; needLabel?: string; cost?: number; outcomes: Outcome[]; }
+
+/** Returns '' if the choice is available, otherwise the reason. `cost` is the credits the player must be able to pay. */
+export function choiceBlock(c: Choice, credits: number, stats: Record<string, number>): string {
+  if (c.need && !stats[c.need]) return `Needs ${c.needLabel}`;
+  if (c.cost && credits < c.cost) return `Needs ${c.cost.toLocaleString()} cr`;
+  return '';
+}
 export interface GameEvent { id: string; where: 'ruins' | 'wild' | 'derelict'; title: string; text: string; choices: Choice[]; }
 
 export const EVENTS: GameEvent[] = [
@@ -43,7 +50,7 @@ export const EVENTS: GameEvent[] = [
   { id: 'scav', where: 'ruins', title: 'Someone Got Here First',
     text: 'There is another ship on the plateau, and a camp, and six people with crates already packed. Their leader walks out to meet you with open hands and a sidearm.',
     choices: [
-      { label: 'Offer to buy their finds', outcomes: [
+      { label: 'Offer to buy their finds', cost: 2600, outcomes: [
         { p: 0.7, text: 'They would rather have credits than cargo they cannot fence. You overpay slightly and everyone leaves happy.', credits: [-2600, -1400], cargo: ['relics', 3, 4] },
         { p: 0.3, text: 'They take the offer, and you later find two of the four crates are packed with rocks.', credits: [-2600, -1400], cargo: ['relics', 1, 2] }] },
       { label: 'Point out whose guns are bigger', outcomes: [

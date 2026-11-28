@@ -74,3 +74,6 @@ export function fmt(n: number): string {
 }
 export function cr(n: number): string { return fmt(n) + ' cr'; }
 export function hex(c: number): string { return '#' + c.toString(16).padStart(6, '0'); }
+
+/** Escapes text for safe insertion into HTML. */
+export const esc = (s: unknown) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));

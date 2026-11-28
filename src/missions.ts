@@ -66,6 +66,11 @@ export function acceptBlock(m: Mission): string {
 export function accept(m: Mission) { P.missions.push({ ...m }); P.taken[m.id] = 1; }
 
 export function finish(m: Mission): string {
+  if (m.deadline < P.day) { // late completion pays nothing
+    P.missions = P.missions.filter(x => x.id !== m.id); adjustRep(m.faction, -4);
+    logLine(`Missed the deadline for "${m.title}"`);
+    return `Mission failed (deadline passed): ${m.title}`;
+  }
   P.credits += m.reward; adjustRep(m.faction, m.type === 'bounty' ? 4 : 2);
   P.missions = P.missions.filter(x => x.id !== m.id);
   logLine(`Completed "${m.title}" for ${m.reward.toLocaleString()} cr`);
@@ -76,7 +81,7 @@ export function finish(m: Mission): string {
 export function arriveAt(site: Site): string[] {
   const msgs: string[] = [];
   for (const m of P.missions.slice()) {
-    if (m.deadline < P.day && !m.done) {
+    if (m.deadline < P.day) {
       P.missions = P.missions.filter(x => x.id !== m.id); adjustRep(m.faction, -4);
       msgs.push(`Mission failed (deadline passed): ${m.title}`); continue;
     }

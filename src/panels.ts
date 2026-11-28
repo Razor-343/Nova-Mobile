@@ -2,10 +2,10 @@
 import { app } from './app';
 import { FACTION, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from './data';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from './galaxy';
-import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, save, installBlock, slotsUsed, shipValue, hasIllegal, logLine, hasSave, wipeSave, paxUsed } from './state';
+import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, save, installBlock, slotsUsed, shipValue, hasIllegal, logLine, hasSave, wipeSave, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from './state';
 import { offers, accept, acceptBlock, arriveAt, finish, jumpsTo } from './missions';
-import { EVENTS, GameEvent, Outcome } from './events';
-import { RNG, cr, fmt, hex, hashStr, clamp } from './util';
+import { EVENTS, GameEvent, Outcome, choiceBlock } from './events';
+import { RNG, cr, fmt, hex, hashStr, clamp, esc } from './util';
 
 const ov = () => document.getElementById('overlay')!;
 let render: (() => string) | null = null;
@@ -57,7 +57,7 @@ export function titleScreen() {
 }
 acts.continue = () => { render = null; ov().classList.remove('open'); ov().innerHTML = ''; app.startGame(null); };
 acts.new = () => {
-  const name = ((document.getElementById('pname') as HTMLInputElement)?.value || 'Pilot').trim() || 'Pilot';
+  const name = cleanName((document.getElementById('pname') as HTMLInputElement)?.value);
   if (hasSave() && !confirm('Start a new game? This replaces your saved game.')) return;
   wipeSave(); render = null; ov().classList.remove('open'); ov().innerHTML = ''; app.startGame(name);
 };
@@ -138,11 +138,10 @@ acts.scan = () => {
   for (const m of P.missions) if (m.type === 'survey' && m.bodyId === b.id && !m.done) { m.done = true; msgs.push(finish(m)); }
 };
 acts.skim = () => {
-  const st = stats(); const r = new RNG(Date.now());
-  const fuel = Math.min(st.fuelMax - P.fuel, st.scoop * 1.5); P.fuel += fuel;
-  const he = addCargo('helium', r.int(1, 3) * st.scoop);
-  const dmg = st.heat ? 0 : Math.round(st.hullMax * r.range(0.02, 0.06)); P.hull = Math.max(1, P.hull - dmg); app.world.player.hull = P.hull;
-  msgs = [`Skimming pass complete: +${fuel.toFixed(1)} fuel${he ? `, +${he} t Helium-3` : ''}${dmg ? `. Atmospheric heating cost ${dmg} hull.` : '.'}`];
+  const st = stats(); const out = skimPass(st, body.id, new RNG(Date.now()));
+  app.world.player.hull = P.hull;
+  const dry = skimEfficiency(body.id) <= 0 && !out.helium ? ' The upper atmosphere is stripped of Helium-3 for now.' : '';
+  msgs = [`Skimming pass complete (one day): +${out.fuel.toFixed(1)} fuel${out.helium ? `, +${out.helium} t Helium-3` : ''}${out.dmg ? `. Atmospheric heating cost ${out.dmg} hull.` : '.'}${dry}`];
 };
 acts.drill = () => {
   const st = stats(); const b = body; const r = new RNG(Date.now());
@@ -303,9 +302,8 @@ function tOutfit(): string {
 acts.slot = v => { slotTab = v as Slot; };
 acts.fit = id => { const m = MODULE[id]; if (P.credits < m.cost || installBlock(SHIP[P.ship], P.mods, m)) return; P.mods.push(id); P.credits -= m.cost; app.world.refit(); msgs = []; };
 acts.unfit = i => {
+  const why = unfitBlock(+i); if (why) { msgs = [why]; return; }
   const mods = P.mods.slice(); const [id] = mods.splice(+i, 1); const st = computeStats(SHIP[P.ship], mods);
-  if (st.powerFree < 0) { msgs = ['Other modules depend on that power. Remove them first.']; return; }
-  if (st.cargo < cargoUsed()) { msgs = ['Your cargo would no longer fit. Sell some first.']; return; }
   P.mods = mods; P.credits += Math.round(MODULE[id].cost * 0.6); P.fuel = Math.min(P.fuel, st.fuelMax); app.world.refit(); msgs = [];
 };
 
@@ -318,22 +316,19 @@ function shipCard(d: ShipDef, foot: string): string {
 function tShipyard(): string {
   const s = site; const trade = shipValue(); const pirateYard = s.services.includes('black');
   const list = SHIPS.filter(d => d.id !== P.ship && d.tech <= s.tech && (!d.faction || (d.faction === s.faction) || (pirateYard && FACTION[d.faction].pirate)));
-  let h = `<p class="dim">Trade-in value of your ${SHIP[P.ship].name} with fittings: ${cr(trade)}. New ships come with a standard fit.</p>`;
+  let h = `<p class="dim">Trade-in value of your ${SHIP[P.ship].name} with fittings: ${cr(trade)}. New ships come with a standard fit, included in the price. Hull damage and fuel level carry over.</p>`;
   for (const d of list.sort((a, b) => a.cost - b.cost)) {
-    const net = d.cost - trade;
+    const net = shipQuote(d, s.tech).net;
     const blk = d.faction && !FACTION[d.faction].pirate && rep(d.faction) < 20 ? `Needs Friendly standing` : P.credits < net ? 'Cannot afford' : '';
     h += shipCard(d, btn(net >= 0 ? cr(net) : `+${cr(-net)}`, 'buyship', d.id, 'sm pri', blk));
   }
   return h;
 }
 acts.buyship = id => {
-  const d = SHIP[id]; const net = d.cost - shipValue(); if (P.credits < net) return;
-  const mods = autoFit(d, site.tech, hashStr(id)); const st = computeStats(d, mods);
-  if (st.cargo < cargoUsed()) { msgs = [`The ${d.name} cannot hold your current cargo. Sell some first.`]; return; }
-  if (st.cabins < paxUsed()) { msgs = [`The ${d.name}'s standard fit has too few cabins for your passengers.`]; return; }
+  const d = SHIP[id];
   if (!confirm(`Trade in your ${SHIP[P.ship].name} for the ${d.name}?`)) return;
-  P.credits -= net; P.ship = id; P.mods = mods; P.hull = st.hullMax; P.fuel = st.fuelMax; app.world.refit();
-  msgs = [`The ${d.name} is yours. Check the outfitter before you launch.`]; logLine(`Bought a ${d.name}`); save();
+  const r = buyShip(id, site.tech); msgs = [r.msg];
+  if (r.ok) { app.world.refit(); save(); }
 };
 
 // missions
@@ -400,11 +395,11 @@ function eventScreen(back: () => string): string {
   evBack = back; const e = ev!; const st = stats() as any;
   let h = `<p class="story">${e.text}</p>`;
   if (evResult) h += `<div class="card"><p class="story">${evResult}</p></div>`;
-  else h += '<div class="col">' + e.choices.map((c, i) => btn(c.label, 'choose', i, 'wide', c.need && !st[c.need] ? `Needs ${c.needLabel}` : '')).join('') + '</div>';
+  else h += '<div class="col">' + e.choices.map((c, i) => btn(c.label, 'choose', i, 'wide', choiceBlock(c, P.credits, st))).join('') + '</div>';
   return frame(e.title, body.name, h, evResult ? btn('Continue', 'evdone', '', 'big') : '');
 }
 acts.choose = i => {
-  const c = ev!.choices[+i]; let x = Math.random(); let o: Outcome = c.outcomes[0];
+  const c = ev!.choices[+i]; if (choiceBlock(c, P.credits, stats() as any)) return; let x = Math.random(); let o: Outcome = c.outcomes[0];
   for (const oc of c.outcomes) { x -= oc.p; if (x <= 0) { o = oc; break; } }
   const r = new RNG(Date.now()); const st = stats(); const fx: string[] = [];
   if (o.credits) { const v = Math.max(-P.credits, r.int(o.credits[0], o.credits[1])); P.credits += v; fx.push(`${v >= 0 ? '+' : ''}${cr(v)}`); }
@@ -431,7 +426,7 @@ function menuRender(): string {
   const st = stats();
   if (mtab === 'ship') {
     h = fitSummary() + `<div class="card"><div class="row"><span>Hull</span>${bar(P.hull / st.hullMax, '#e08040')}</div><div class="row"><span>Fuel</span>${bar(P.fuel / st.fuelMax, '#60b0ff')}</div>
-      <div class="row"><span>Combat rating</span><b>${RANKS[Math.min(RANKS.length - 1, Math.floor(Math.log2(P.kills + 1)))]} (${P.kills} kills)</b></div><div class="row"><span>Unsold survey data</span><b>${cr(P.data)}</b></div></div><h3>Fitted modules</h3>`
+      <div class="row"><span>Combat rating</span><b>${RANKS[Math.min(RANKS.length - 1, Math.floor(Math.log2(P.kills + 1)))]} (${P.kills} kills)</b></div><div class="row"><span>Unsold survey data</span><b>${cr(P.data)}</b></div></div>${strandedFuel() ? `<div class="card site"><div><b>Out of fuel</b><div class="dim">Too little fuel for a jump. A tanker will bring enough for a few jumps for a fee, taking two days.</div></div>${btn('Distress call', 'rescue', '', 'sm pri')}</div>` : ''}<h3>Fitted modules</h3>`
       + P.mods.map(id => `<div class="card"><b>${MODULE[id].name}</b> <span class="dim">${SLOT_NAME[MODULE[id].slot]}</span><div class="dim">${modInfo(MODULE[id])}</div></div>`).join('');
   } else if (mtab === 'cargo') {
     const ids = Object.keys(P.cargo);
@@ -448,8 +443,9 @@ function menuRender(): string {
     h = `<div class="col">${btn('Save game', 'savenow', '', 'wide')}${btn('Quit to title', 'quit', '', 'wide')}</div>
       <p class="hint">The game saves automatically when you land, dock, launch and jump.<br><br>Touch: drag on the left side of the screen to steer and thrust. Tap a ship or asteroid to target it; tap a world or station to set it as your destination. Pinch or use + and − to zoom.<br><br>Keyboard: arrows or WASD fly, Space fires, F launches missiles, Tab cycles targets, C toggles cruise, G toggles autopilot, E docks or jumps, M opens the galaxy map, N the system map.</p>`;
   }
-  return frame(P.name, `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn('Resume', 'close', '', 'big'), tabs);
+  return frame(esc(P.name), `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn('Resume', 'close', '', 'big'), tabs);
 }
+acts.rescue = () => { msgs = [callRescue().msg]; };
 acts.mtab = t => { mtab = t; msgs = []; refresh(true); };
 acts.jett = id => { delete P.cargo[id]; };
 acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) { P.missions = P.missions.filter(x => x !== m); adjustRep(m.faction, -3); } };
