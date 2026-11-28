@@ -232,6 +232,7 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   for (const a of pack.ammo) checkRef(`ammo[${a.id}]`, a.ref);
   for (const h of pack.hulls) checkRef(`hulls[${h.id}]`, h.ref);
   const isWeaponModule = (m: { w?: unknown; weaponId?: string }) => !!m.w || !!m.weaponId;
+  for (const m of pack.modules) if (m.variantOf && !pack.modules.some(b => b.id === m.variantOf)) e.push(`modules[${m.id}].variantOf: unknown module '${m.variantOf}'`);
   for (const m of pack.modules) {
     if (m.kind === 'drive' || m.kind === 'armour' || !isWeaponModule(m)) checkRef(`modules[${m.id}]`, m.ref);
     else if (m.ref) checkRef(`modules[${m.id}]`, m.ref);
@@ -250,8 +251,9 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
     const mentions = (path: string, id: string) => (opts.readDoc!(path) ?? '').includes('`' + id + '`');
     for (const w of pack.weapons) if (!mentions(w.ref.researchDoc, w.id)) e.push(`weapons[${w.id}].ref: ${w.ref.researchDoc} has no entry naming \`${w.id}\``);
     for (const a of pack.ammo) if (!mentions(a.ref.researchDoc, a.id)) e.push(`ammo[${a.id}].ref: ${a.ref.researchDoc} has no entry naming \`${a.id}\``);
-    for (const h of pack.hulls) if (!mentions(h.ref.researchDoc, h.id)) e.push(`hulls[${h.id}].ref: ${h.ref.researchDoc} has no entry naming \`${h.id}\``);
-    for (const m of pack.modules) if (m.ref && !isWeaponModule(m) && !mentions(m.ref.researchDoc, m.id)) e.push(`modules[${m.id}].ref: ${m.ref.researchDoc} has no entry naming \`${m.id}\``);
+    // A generated variant inherits its base's ref, so its research entry is the base record's (variantOf is checked to exist below).
+    for (const h of pack.hulls) { const rid = h.variantOf ?? h.id; if (!mentions(h.ref.researchDoc, rid)) e.push(`hulls[${h.id}].ref: ${h.ref.researchDoc} has no entry naming \`${rid}\``); }
+    for (const m of pack.modules) { const rid = m.variantOf ?? m.id; if (m.ref && !isWeaponModule(m) && !mentions(m.ref.researchDoc, rid)) e.push(`modules[${m.id}].ref: ${m.ref.researchDoc} has no entry naming \`${rid}\``); }
   }
 
   // 5. orphans -----------------------------------------------------------

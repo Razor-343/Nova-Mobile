@@ -1,8 +1,8 @@
 // Full-screen interfaces: orbit, landing sites, stations, market, outfitter, shipyard, missions, maps, ship menu.
 import { app } from './app';
-import { WEAPONS, AMMO } from '../content';
+import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
-import { FACTION, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
+import { FACTION, YARD_VARIANTS, MAKER_MODULES, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
 import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
 import { save, hasSave, wipeSave, saveManual, loadManual, saveManager } from '../save/store';
@@ -290,6 +290,10 @@ function fitSummary(): string {
   return `<div class="card"><b>${def.name}</b> <span class="dim">${def.cls} · size ${def.size}</span><div class="slots">${(['W', 'T', 'D', 'C', 'U'] as Slot[]).map(s => `<span>${SLOT_NAME[s]} ${u[s]}/${def.slots[s]}</span>`).join('')}<span class="${st.powerFree < 0 ? 'warn' : ''}">Power ${st.powerFree >= 0 ? '+' : ''}${st.powerFree}</span></div>
   <div class="dim">Hull ${st.hullMax} · Shield ${Math.round(st.shieldMax)} · Speed ${Math.round(st.speed)} · Thrust ${Math.round(st.accel)} · Turn ${st.turn.toFixed(1)} · Hold ${st.cargo} t</div></div>`;
 }
+/** Manufacturer variants are stocked by about a third of the outfitters (fixed per site); a maker tied to a faction sells only at that faction's sites. */
+const MAKER_FACTION: Record<string, string | undefined> = Object.fromEntries(MANUFACTURERS.map(mk => [mk.id, mk.faction]));
+const makerStocks = (m: ModuleDef, s: { id: string; faction: string }): boolean =>
+  (!MAKER_FACTION[m.maker ?? ''] || MAKER_FACTION[m.maker!] === s.faction) && hashStr(s.id + m.id) % 100 < 35;
 function tOutfit(): string {
   const s = site, def = SHIP[P.ship]; const black = s.services.includes('black');
   const chips = (['W', 'T', 'D', 'C', 'U'] as Slot[]).map(x => `<button class="${x === slotTab ? 'on' : ''}" data-a="slot" data-v="${x}">${SLOT_NAME[x]}</button>`).join('');
@@ -297,7 +301,7 @@ function tOutfit(): string {
   const inst = P.mods.map((id, i) => ({ m: MODULE[id], i })).filter(x => x.m.slot === slotTab);
   h += inst.length ? inst.map(({ m, i }) => `<div class="card site"><div><b>${m.name}</b><div class="dim">${modInfo(m)}</div></div>${btn(`Sell · ${cr(m.cost * 0.6)}`, 'unfit', i, 'sm')}</div>`).join('') : '<p class="dim">Empty.</p>';
   h += '<h3>For sale</h3>';
-  const list = MODULES.filter(m => m.slot === slotTab && m.tech <= s.tech + (s.kind === 'station' ? 1 : 0) && (!m.pirateOnly || black))
+  const list = [...MODULES, ...MAKER_MODULES.filter(m => makerStocks(m, s))].filter(m => m.slot === slotTab && m.tech <= s.tech + (s.kind === 'station' ? 1 : 0) && (!m.pirateOnly || black))
     .sort((a, b) => (a.weaponId && b.weaponId ? a.fam.localeCompare(b.fam) || a.size - b.size || a.cost - b.cost : 0));
   let lastFam = '';
   for (const m of list) {
@@ -323,7 +327,7 @@ function shipCard(d: ShipDef, foot: string): string {
 }
 function tShipyard(): string {
   const s = site; const trade = shipValue(); const pirateYard = s.services.includes('black');
-  const list = SHIPS.filter(d => d.id !== P.ship && d.tech <= s.tech && (!d.faction || (d.faction === s.faction) || (pirateYard && FACTION[d.faction].pirate)));
+  const list = [...SHIPS, ...YARD_VARIANTS].filter(d => d.id !== P.ship && d.tech <= s.tech && (!d.faction || (d.faction === s.faction) || (pirateYard && FACTION[d.faction].pirate)));
   let h = `<p class="dim">Trade-in value of your ${SHIP[P.ship].name} with fittings: ${cr(trade)}. New ships come with a standard fit, included in the price. Hull damage and fuel level carry over.</p>`;
   for (const d of list.sort((a, b) => a.cost - b.cost)) {
     const net = shipQuote(d, s.tech).net;
@@ -491,7 +495,7 @@ function systemRender(): string {
   const dist = (b: Body) => Math.hypot(b.x - p.x, b.z - p.z);
   const kindName = (b: Body) => b.kind === 'star' ? sys.star.cls : b.kind === 'station' ? STATION_TYPES[b.sub].name : b.kind === 'field' ? `Asteroid cluster (${b.sub})` : b.kind === 'derelict' ? 'Derelict' : PLANET_TYPES[b.sub].name;
   const rowFor = (b: Body, indent: boolean) => `<div class="card site ${indent ? 'ind' : ''} ${w.nav === b ? 'sel' : ''}"><div><b>${b.name}</b> ${b.sites.some(s => s.faction !== 'none') ? facTag(b.faction) : ''}<div class="dim">${kindName(b)} · ${fmt(dist(b))} u${b.sites.length ? ' · ' + b.sites.filter(s => s.kind !== 'wild').map(s => SITE_KIND[s.kind]).filter((v, i, a) => a.indexOf(v) === i).join(', ') : ''}</div></div>${b.kind === 'star' ? '' : btn('Set course', 'course', b.idx, 'sm pri')}</div>`;
-  let h = `<div class="card"><div class="row"><span>Star</span><b>${sys.star.cls}</b></div><div class="row"><span>Controlled by</span>${facTag(sys.faction)}</div><div class="row"><span>Threat</span>${bar(sys.danger, sys.danger > 0.6 ? '#e04040' : sys.danger > 0.3 ? '#e0a040' : '#50c070')}</div><div class="row"><span>Ships on scope</span><b>${w.ships.length - 1}</b></div></div>`;
+  let h = `<div class="card"><div class="row"><span>Star</span><b>${sys.star.cls}</b></div><div class="row"><span>Controlled by</span>${facTag(sys.faction)}</div>${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Threat</span>${bar(sys.danger, sys.danger > 0.6 ? '#e04040' : sys.danger > 0.3 ? '#e0a040' : '#50c070')}</div><div class="row"><span>Ships on scope</span><b>${w.ships.length - 1}</b></div></div>`;
   for (const b of det.bodies) { if (b.parent >= 0) continue; if (b.kind === 'star') continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx) h += rowFor(c, true); }
   return frame(`${sys.name} system`, 'Setting a course engages the autopilot, which uses cruise drive on long legs.', h, btn('Close', 'close', '', 'big'));
 }

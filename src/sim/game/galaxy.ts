@@ -1,13 +1,14 @@
 // Procedural galaxy. Everything is derived from seeds, so saves only store what the player changed.
 import { RNG, TAU, makeName, ROMAN, hashStr } from '../../core/util';
-import { ECON, COMMODITIES, COMMODITY, FACTION } from '../../content/tables';
+import { ECON, COMMODITIES, COMMODITY, FACTION, GALAXY_SEED, registerMinors } from '../../content/tables';
 
-export const GALAXY_SEED = 7741;
+export { GALAXY_SEED };
+
 export const N_SYSTEMS = 180;
 
 export interface Sys {
   id: number; name: string; x: number; y: number; faction: string; // 'none' = unclaimed and uninhabited
-  links: number[]; seed: number; danger: number; tech: number; capital?: boolean;
+  links: number[]; minors: string[]; seed: number; danger: number; tech: number; capital?: boolean;
   star: { cls: string; color: number; radius: number; heat: number };
 }
 
@@ -90,7 +91,7 @@ export function galaxy(): Sys[] {
     const x = Math.cos(a) * rad, y = Math.sin(a) * rad * 0.82;
     if (out.some(s => (s.x - x) ** 2 + (s.y - y) ** 2 < MIN * MIN)) continue;
     const st = weighted(r, STARS);
-    out.push({ id: out.length, name: '', x, y, faction: 'none', links: [], seed: r.int(1, 2 ** 30), danger: 0.3, tech: 1,
+    out.push({ id: out.length, name: '', x, y, faction: 'none', links: [], minors: [], seed: r.int(1, 2 ** 30), danger: 0.3, tech: 1,
       star: { cls: st.cls, color: st.color, radius: st.radius * r.range(0.85, 1.15), heat: st.heat } });
   }
   const names = new Set<string>();
@@ -118,6 +119,11 @@ export function galaxy(): Sys[] {
   const caps: [string, number, number, number][] = [ // faction, angle, radius, reach
     ['concord', 0, 0, 430], ['hegemony', 0.2, 640, 340], ['combine', 2.2, 560, 300], ['freehold', 1.0, 860, 250],
     ['covenant', 3.6, 620, 250], ['drift', 4.7, 760, 230], ['redwake', 5.5, 520, 150], ['redwake', 2.9, 930, 140], ['ashen', 4.1, 1050, 190],
+    // ISL-22 (A1): the expanded majors get small, deterministic holdings, so their hulls are reachable at their own yards.
+    ['korvane', 0.9, 330, 130], ['helix', 1.6, 250, 120], ['ironvein', 2.6, 760, 120], ['aurelian', 0.5, 480, 120], ['thalassa', 3.2, 360, 120],
+    ['orison', 4.0, 330, 110], ['vesper', 5.1, 280, 110], ['kestrel', 5.9, 400, 120], ['brandt', 1.3, 960, 110], ['quorum', 2.0, 440, 110],
+    ['stellan', 0.0, 980, 120], ['tessera', 3.9, 820, 110], ['longhaul', 4.4, 480, 110], ['rimward', 5.0, 980, 120],
+    ['sable', 1.9, 1000, 100], ['cinder', 3.0, 700, 100], ['gravewind', 5.7, 800, 100],
   ];
   const capSys: [Sys, string, number][] = [];
   for (const [f, a, rad, reach] of caps) {
@@ -145,6 +151,9 @@ export function galaxy(): Sys[] {
     const f = FACTION[s.faction];
     if (f && s.links.some(l => f.enemies.includes(out[l].faction))) s.danger = Math.min(1, s.danger + 0.25);
   }
+  // Minor groups: 2-4 per system from the galaxy seed, leaning toward the system's owner. Registered in FACTION so site
+  // owners, standing and saves can name them; the ids are deterministic, so nothing about them is stored in a save.
+  for (const s of out) s.minors = registerMinors(s.id, FACTION[s.faction]).map(g => g.id);
   systems = out;
   return out;
 }
@@ -302,6 +311,13 @@ export function systemDetail(id: number): SysDetail {
   for (let i = 0; i < nDer; i++) {
     add({ kind: 'derelict', sub: r.pick(['freighter', 'warship', 'probe', 'liner']), name: 'Derelict ' + makeName(r), orbitR: r.range(star.radius * 3 + 2000, orbit), a0: r.range(0, TAU),
       radius: 60, color: 0x666b74, faction: 'none', desc: 'A dead hull, tumbling slowly. No transponder.' });
+  }
+  // Minor groups hold some of the small settlements. A hash of the site id picks them, so no roll shifts the generation above.
+  const holders = sys.minors.filter(m => !FACTION[m].pirate);
+  if (holders.length) for (const b of bodies) for (const s of b.sites) {
+    if (s.kind !== 'colony' && s.kind !== 'outpost' && s.kind !== 'dig') continue;
+    const h = hashStr(s.id + 'minor');
+    if (h % 100 < 45) s.faction = holders[(h >>> 8) % holders.length];
   }
   for (const b of bodies) for (const s of b.sites) s.fee = s.kind === 'city' ? 120 : s.kind === 'station' ? 80 : s.services.includes('market') ? 40 : 0;
 
