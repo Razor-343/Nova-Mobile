@@ -122,5 +122,5 @@ button { font:inherit; color:inherit; cursor:pointer; }
 .cb-state[data-state="ready"] { color:#6fe08a; } .cb-state[data-state="hot"], .cb-state[data-state="empty"] { color:#ff5a4a; }
 #cmb-tracks { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
 .cb-track { position:absolute; left:0; top:0; display:none; font-size:10px; font-weight:700; color:#ffb060; text-shadow:0 1px 3px #000; white-space:nowrap; } .cb-track.lock { color:#ff6a5a; }
-@media (max-width:720px) { #cmb { width:136px; bottom:calc(112px + var(--sb)); } .cb-body { max-height:calc(100vh - 420px); } }
-@media (max-height:480px) { #cmb { bottom:calc(8px + var(--sb)); } .cb-body { max-height:calc(100vh - 290px); } }
+@media (max-width:720px) { #cmb { width:136px; bottom:calc(168px + var(--sb)); max-height:calc(100vh - 468px - var(--sb) - var(--st)); } .cb-body { max-height:calc(100vh - 530px); } }
+@media (max-height:480px) { #cmb { bottom:calc(8px + var(--sb)); max-height:calc(100vh - 192px - var(--sb) - var(--st)); } .cb-body { max-height:calc(100vh - 290px); } }
