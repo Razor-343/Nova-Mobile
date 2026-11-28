@@ -42,6 +42,7 @@ import {
 } from './arenaCombat';
 import { decide, chooseAmmo, engagementOf, fits, worthEngaging, IncomingThreat, TacticalSelf, TacticalTarget } from '../ai/tactics';
 import { detect, IR, RADAR, SensorEvent } from '../ai/sensors';
+import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, payWages, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
 
 export const CRUISE_MULT = 24;
 /** Ammunition mass carried by every hull. Energy weapons recycle it, so it is topped up before each shot. */
@@ -75,6 +76,9 @@ export class SimShip implements Combatant {
   isPlayer = false; dead = false; angry = false; bounty = 0; cruiseF = 0; missionId?: string;
   /** Scripted warships seek out the nearest hostile at any range instead of travelling between ports. */
   hunt = false;
+  /** Wingman state when this ship is one of the player's hired escorts (8.1); null for everyone else. */
+  wing: WingRt | null = null;
+  get ally(): boolean { return this.wing !== null; }
   /** Has been crippled at some point (counted once). */
   wasCrippled = false;
   /** Index in Arena.ships for this step's hostility cache. */
@@ -96,6 +100,9 @@ export class SimShip implements Combatant {
   get vz() { return this.body.vy; } set vz(v: number) { this.body.vy = v; }
   get rot() { return this.body.angle; } set rot(v: number) { this.body.angle = this.body.pAngle = v; }
 }
+
+/** Runtime state of a wingman's ship: which pilot, what it is shooting at, where it was told to hold. */
+export interface WingRt { id: string; tgt: SimShip | null; think: number; hx: number; hz: number; slot: number }
 
 export interface SimRoid { id: number; x: number; z: number; ox: number; oz: number; field: SysBody; r: number; hp: number; type: string; acc: number; spin: number; dead: boolean; body: Body }
 export interface SimPickup { x: number; z: number; vx: number; vz: number; id: string; qty: number; color: number; life: number }
@@ -178,7 +185,7 @@ export class Arena {
   autopilot = false; cruise = false;
   context: { label: string; kind: 'body' | 'jump' | ''; body?: SysBody; hint?: string } = { label: '', kind: '' };
   jumping = 0; jumpTo = -1;
-  on = { toast: (_: string) => { }, dead: () => { }, jumped: (_from: number) => { }, missionDone: (_: Mission) => { }, loaded: (_sys: number, _from: number) => { } };
+  on = { toast: (_: string) => { }, dead: () => { }, jumped: (_from: number) => { }, missionDone: (_: Mission) => { }, loaded: (_sys: number, _from: number) => { }, wingLost: (_w: Wingman) => { } };
   rng = new RNG(1);
   /** Combat-resolution RNG (aim noise, penetration rolls, cook-offs, seekers, countermeasures), seeded per system. */
   crng = new Rng(1);
@@ -240,6 +247,7 @@ export class Arena {
       const d = this.jumpLimit() + 600;
       p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; p.rot = a + Math.PI; p.vx = Math.cos(p.rot) * st.speed; p.vz = Math.sin(p.rot) * st.speed;
     }
+    this.spawnWingmen();
     this.populate();
     this.spawnMissionTargets();
     this.spawnT = 4; this.ambushT = 30;
@@ -476,7 +484,7 @@ export class Arena {
     if (this.sim.tick % SENSOR_INTERVAL === 0) this.sensorSweep();
     this.refreshContacts();
     this.updatePlayer(dt);
-    for (const s of this.ships) if (!s.isPlayer && !s.dead && s.ai) this.updateAI(s, dt);
+    for (const s of this.ships) if (!s.isPlayer && !s.dead) { if (s.wing) this.updateWing(s, dt); else if (s.ai) this.updateAI(s, dt); }
     for (const s of this.ships) if (!s.dead) { this.govern(s, dt); this.shipSystems(s, dt); }
     this.updateRoids(dt);
     this.guideMissiles(dt);
@@ -494,6 +502,7 @@ export class Arena {
     this.updateContext();
     if (P.pos) { P.pos.x = this.player.x; P.pos.z = this.player.z; } else P.pos = { x: this.player.x, z: this.player.z };
     P.hull = this.player.hull;
+    for (const s of this.ships) if (s.wing) { const w = findWing(s.wing.id); if (w && !s.dead) w.hull = Math.max(1, s.hull); }
   }
 
   private pruneBodies(): void {
@@ -719,6 +728,169 @@ export class Arena {
     } else ai.state = 'leave';
   }
 
+  // ------------------------------------------------------------ wingmen (design 8.1)
+
+  /** What a ship is shooting at: the player's lock, a wingman's picked target, or an NPC's. */
+  private tgtOf(s: SimShip): SimShip | null { return (s.wing ? s.wing.tgt : s.ai?.tgt ?? null) as SimShip | null; }
+
+  /** Slot offsets in the player's frame (forward, left), gu: two on the quarters, two further back. */
+  private static readonly SLOTS: readonly (readonly [number, number])[] = [[-140, 150], [-140, -150], [-300, 330], [-300, -330]];
+
+  /** The player's hired escorts join the system with the player, flying the hulls and fits they were hired with. */
+  private spawnWingmen(): void {
+    const p = this.player;
+    P.fleet.forEach((w, i) => {
+      if (this.ships.length >= this.budgets.maxShips - 1) return;
+      if (w.order === 'dock') w.order = 'formation'; // they jumped in with you
+      this.spawnWing(w, i, p.x, p.z, p.rot, p.vx, p.vz);
+    });
+  }
+  private spawnWing(w: Wingman, slot: number, x: number, z: number, rot: number, vx: number, vz: number): SimShip | null {
+    const def = SHIP[w.ship]; if (!def) return null;
+    const s = this.makeShip(def, w.mods, w.faction, w.name, null);
+    s.wing = { id: w.id, tgt: null, think: 0, hx: 0, hz: 0, slot };
+    const [f, l] = Arena.SLOTS[slot % Arena.SLOTS.length], c = Math.cos(rot), sn = Math.sin(rot);
+    s.x = x + c * f - sn * l; s.z = z + sn * f + c * l; s.rot = rot; s.vx = vx; s.vz = vz;
+    s.hull = Math.max(1, Math.min(w.hull, s.st.hullMax)); s.wing.hx = s.x; s.wing.hz = s.z;
+    return s;
+  }
+  /** Reconcile the arena with P.fleet after hiring, dismissing or repairing at a dock. */
+  syncWingmen(): void {
+    for (const s of this.ships.slice()) if (s.wing && !findWing(s.wing.id)) this.removeShip(s);
+    P.fleet.forEach((w, i) => {
+      const s = this.wingShip(w.id);
+      if (s) { if (w.hull > s.hull) s.hull = Math.min(w.hull, s.st.hullMax); s.wing!.slot = i; }
+      else if (w.order !== 'dock' && this.ships.length < this.budgets.maxShips) { const p = this.player; this.spawnWing(w, i, p.x, p.z, p.rot, p.vx, p.vz); }
+    });
+  }
+  wingShip(id: string): SimShip | null { return this.ships.find(s => s.wing?.id === id && !s.dead) ?? null; }
+  /** Issue an order. A docked wingman launches again when given any other order. */
+  orderWing(id: string, order: WingOrder): boolean {
+    if (!setOrder(id, order)) return false;
+    const s = this.wingShip(id), w = findWing(id)!;
+    if (s?.wing) { s.wing.hx = s.x; s.wing.hz = s.z; s.wing.tgt = null; s.wing.think = 0; }
+    else if (order !== 'dock' && this.ships.length < this.budgets.maxShips) {
+      const p = this.player; this.spawnWing(w, Math.max(0, P.fleet.indexOf(w)), p.x, p.z, p.rot, p.vx, p.vz);
+    }
+    return true;
+  }
+  orderAllWings(order: WingOrder): void { for (const w of P.fleet) this.orderWing(w.id, order); }
+
+  /** Hostile worth shooting for this wingman, by order. Never a neutral: a wingman cannot make the player's standing worse. */
+  private wingTarget(s: SimShip, w: Wingman): SimShip | null {
+    const rt = s.wing!, p = this.player;
+    const ok = (t: SimShip | null): t is SimShip => !!t && t !== s && worthEngaging(t) && this.hostileFast(s, t);
+    const nearest = (cx: number, cz: number, range: number): SimShip | null => {
+      let best: SimShip | null = null, bd = range * range;
+      for (const o of this.ships) { if (!ok(o)) continue; const d = (o.x - cx) ** 2 + (o.z - cz) ** 2; if (d < bd) { bd = d; best = o; } }
+      return best;
+    };
+    switch (w.order) {
+      case 'attack': return this.target && isShip(this.target) && ok(this.target) ? this.target : nearest(s.x, s.z, 3500);
+      case 'defend': return nearest(p.x, p.z, 2200);
+      case 'hold': return nearest(rt.hx, rt.hz, Math.max(400, s.combat.reach(m => m.role !== 'pd'))) ;
+      case 'formation': return nearest(s.x, s.z, Math.max(400, s.combat.reach(m => m.role !== 'pd')) * 0.8);
+      case 'mine': return nearest(s.x, s.z, 900);
+      default: return null;
+    }
+  }
+
+  /** One step of a wingman: the same tactics, steering and fire control as any NPC, plus the player's orders. */
+  private updateWing(s: SimShip, dt: number): void {
+    const rt = s.wing!, w = findWing(rt.id), p = this.player;
+    if (!w) { s.dead = true; return; }
+    const st = s.st, fin = s.body.input, c = s.combat;
+    s.shield = Math.min(st.shieldMax, s.shield + st.regen * dt);
+    s.energy = Math.min(st.ecap, s.energy + st.eregen * dt);
+    s.thrust = 0; fin.throttle = 0; fin.strafe = 0; fin.turn = 0; fin.assist = true; fin.targetVx = fin.targetVy = 0;
+    if (c.hull.mobilityKill || c.crew.blackout) {
+      fin.assist = false; s.cruiseF = 0; this.spin(s, s.body.angVel, dt);
+      this.fireWeapons(s, false, false, rt.tgt && !rt.tgt.dead ? rt.tgt : null, dt);
+      return;
+    }
+    rt.think -= dt;
+    if (rt.think <= 0) {
+      rt.think = reactionTime(w.skill);
+      const leash = w.order === 'attack' ? 6000 ** 2 : 3800 ** 2, from = w.order === 'hold' ? { x: rt.hx, z: rt.hz } : p;
+      if (rt.tgt && (!worthEngaging(rt.tgt) || !this.hostileFast(s, rt.tgt) || (rt.tgt.x - from.x) ** 2 + (rt.tgt.z - from.z) ** 2 > leash)) rt.tgt = null;
+      if (!rt.tgt) rt.tgt = this.wingTarget(s, w);
+      else if (w.order === 'attack' && this.target && isShip(this.target) && this.target !== rt.tgt && this.hostileFast(s, this.target) && worthEngaging(this.target)) rt.tgt = this.target;
+      if (rt.tgt) this.chooseLoads(s, rt.tgt);
+    }
+    const t = rt.tgt;
+    const engage = !!t && (w.order === 'attack' || w.order === 'defend' || w.order === 'mine');
+    if (t && engage) {
+      s.cruiseF = Math.max(0, s.cruiseF - 2 * dt);
+      const was = c.intent.evading, th = this.incoming(s), horizon = evadeHorizon(w.skill);
+      let n = 0; for (let i = 0; i < th.length; i++) if (th[i].tti < horizon) th[n++] = th[i];
+      th.length = n;
+      const it = decide(this.tactical(s), this.tacticalTarget(t), th, c.intent);
+      c.preset = it.preset;
+      if (it.evading && !was) c.stats.evasions++;
+      this.steer(s, it.vx, it.vz, it.face, dt);
+      this.fireWeapons(s, it.fireGuns, it.fireLaunchers, t, dt);
+      return;
+    }
+    if (t) { // hold / formation: stand and shoot what comes into reach
+      const a = Math.atan2(t.z - s.z, t.x - s.x);
+      const home = w.order === 'hold' ? { x: rt.hx, z: rt.hz, vx: 0, vz: 0 } : this.slotPoint(rt.slot);
+      this.steer(s, (home.x - s.x) * 0.5 + home.vx, (home.z - s.z) * 0.5 + home.vz, a, dt);
+      this.fireWeapons(s, true, true, t, dt);
+      return;
+    }
+    this.fireWeapons(s, false, false, null, dt);
+    switch (w.order) {
+      case 'hold': {
+        const dx = rt.hx - s.x, dz = rt.hz - s.z, d = Math.hypot(dx, dz) || 1, sp = Math.min(this.maxSpeed(s), d * 0.6);
+        s.cruiseF = Math.max(0, s.cruiseF - 2 * dt);
+        this.steer(s, dx / d * sp, dz / d * sp, d > 60 ? Math.atan2(dz, dx) : s.rot, dt);
+        return;
+      }
+      case 'mine': { if (this.wingMine(s, w, dt)) return; break; }
+      case 'dock': { if (this.wingDock(s, dt)) return; break; }
+    }
+    this.wingFormation(s, dt);
+  }
+
+  /** Where a wingman's formation slot is right now, with the velocity of the slot (the player's). */
+  private slotPoint(slot: number): { x: number; z: number; vx: number; vz: number } {
+    const p = this.player, [f, l] = Arena.SLOTS[slot % Arena.SLOTS.length], c = Math.cos(p.rot), sn = Math.sin(p.rot);
+    return { x: p.x + c * f - sn * l, z: p.z + sn * f + c * l, vx: p.vx, vz: p.vz };
+  }
+  private wingFormation(s: SimShip, dt: number): void {
+    const p = this.player, q = this.slotPoint(s.wing!.slot);
+    const dx = q.x - s.x, dz = q.z - s.z, d = Math.hypot(dx, dz) || 1;
+    // Keep up with a cruising or jumping leader.
+    s.cruiseF = clamp(s.cruiseF + (p.cruiseF > 0.3 && d > 200 ? 0.45 : -2.2) * dt, 0, Math.max(0.0001, p.cruiseF));
+    const sp = Math.min(this.maxSpeed(s), d * 1.2 + Math.hypot(q.vx, q.vz));
+    const toX = d > 40 ? dx / d * Math.min(sp, d * 1.2) : 0, toZ = d > 40 ? dz / d * Math.min(sp, d * 1.2) : 0;
+    this.steer(s, q.vx + toX, q.vz + toZ, d > 300 ? Math.atan2(dz, dx) : p.rot, dt);
+  }
+  /** Nearest live rock: work it. False when there is none (then the wingman keeps formation). */
+  private wingMine(s: SimShip, w: Wingman, dt: number): boolean {
+    let best: SimRoid | null = null, bd = Infinity;
+    for (const o of this.roids) { if (o.dead) continue; const d = (o.x - s.x) ** 2 + (o.z - s.z) ** 2; if (d < bd) { bd = d; best = o; } }
+    if (!best) return false;
+    const dx = best.x - s.x, dz = best.z - s.z, d = Math.hypot(dx, dz) || 1, stop = best.r + 70;
+    s.cruiseF = Math.max(0, s.cruiseF - 2 * dt);
+    if (d > stop + 20) { const sp = Math.min(this.maxSpeed(s), (d - stop) * 0.7 + 15); this.steer(s, dx / d * sp, dz / d * sp, Math.atan2(dz, dx), dt); return true; }
+    this.steer(s, best.body.vx, best.body.vy, Math.atan2(dz, dx), dt);
+    this.hitRoid(best, (6 + w.skill) * dt, s);
+    return true;
+  }
+  /** Fly to the nearest port and leave the arena there; the pilot stays on the payroll. */
+  private wingDock(s: SimShip, dt: number): boolean {
+    let best: SysBody | null = null, bd = Infinity;
+    for (const b of this.det.bodies) { if (b.kind === 'star' || !b.sites.some(x => x.services.includes('fuel') || x.services.includes('market'))) continue; const d = (b.x - s.x) ** 2 + (b.z - s.z) ** 2; if (d < bd) { bd = d; best = b; } }
+    if (!best) return false;
+    const dx = best.x - s.x, dz = best.z - s.z, d = Math.hypot(dx, dz) || 1, stop = best.radius + 120;
+    if (d < stop + 60) { this.on.toast(`${s.name} docked at ${best.name}`); this.removeShip(s); return true; }
+    s.cruiseF = clamp(s.cruiseF + (d > 5000 ? 0.4 : -2) * dt, 0, 0.6);
+    const sp = Math.min(this.maxSpeed(s), (d - stop) * 0.7 + 20);
+    this.steer(s, dx / d * sp, dz / d * sp, Math.atan2(dz, dx), dt);
+    return true;
+  }
+
   // ------------------------------------------------------------ weapons
 
   /** A sensor track on `t`: detected on IR or radar this sweep, or close enough to see. */
@@ -770,6 +942,7 @@ export class Arena {
   private aimNoise(s: SimShip, tgt: SimShip | null, dist: number): number {
     const c = s.combat;
     let k = 1 / Math.max(0.2, c.crew.accuracyFactor);
+    if (s.wing) { const w = findWing(s.wing.id); if (w) k /= aimFactor(w.skill); }
     const bridge = c.hull.zoneEfficiency('bridge');
     k *= 1 + (1 - bridge);
     if (tgt && tgt.combat.jam > 0) k *= Math.min(4, noiseFromQuality(lockQuality(1e6, tgt.contact.radar, dist, tgt.combat.jam, c.eccm)));
@@ -968,7 +1141,7 @@ export class Arena {
    */
   private laserDefence(s: SimShip, th: Body[], dt: number): void {
     const c = s.combat, lasers = c.pdLasers;
-    const off = !th.length || c.hull.firepowerKill || (c.preset === 'alpha' && !!(s.isPlayer ? this.target && isShip(this.target) : s.ai?.tgt));
+    const off = !th.length || c.hull.firepowerKill || (c.preset === 'alpha' && !!(s.isPlayer ? this.target && isShip(this.target) : this.tgtOf(s)));
     for (let i = 0; i < lasers.length; i++) {
       const m = lasers[i], wp = s.weapons[m.legacyIndex];
       m.pdBusy = false;
@@ -1005,7 +1178,7 @@ export class Arena {
 
   /** The ship PDCs may fire on: the current target when hostile and inside PD reach (balanced: inside 70% of it). */
   private pdShipTarget(s: SimShip): SimShip | null {
-    const t = (s.isPlayer ? (this.target && isShip(this.target) ? this.target : null) : s.ai?.tgt) as SimShip | null;
+    const t = (s.isPlayer ? (this.target && isShip(this.target) ? this.target : null) : this.tgtOf(s)) as SimShip | null;
     if (!t || t.dead || !this.hostile(s, t)) return null;
     const reach = s.combat.reach(m => m.role === 'pd') * (s.combat.preset === 'alpha' ? 1 : 0.7);
     return (t.x - s.x) ** 2 + (t.z - s.z) ** 2 < reach * reach ? t : null;
@@ -1298,7 +1471,7 @@ export class Arena {
     if (by && s.ai) {
       if (by.isPlayer && !s.angry) {
         s.angry = true;
-        if (!wasHostile) { adjustRep(s.faction, -6); this.on.toast(`${FACTION[s.faction].short} will remember that`); for (const o of this.ships) if (o.faction === s.faction && (o.x - s.x) ** 2 + (o.z - s.z) ** 2 < 3500 ** 2) o.angry = true; }
+        if (!wasHostile) { adjustRep(s.faction, -6); this.on.toast(`${FACTION[s.faction].short} will remember that`); for (const o of this.ships) if (!o.ally && o.faction === s.faction && (o.x - s.x) ** 2 + (o.z - s.z) ** 2 < 3500 ** 2) o.angry = true; }
       }
       reactToHit(s, by, this.rng.next());
     }
@@ -1376,6 +1549,12 @@ export class Arena {
     this.flash(s.x, s.z, 0xffc070, L * 5, 0.9); this.flash(s.x, s.z, 0xffffff, L * 2.5, 0.4);
     for (let i = 0; i < 4; i++) this.flash(s.x + this.rng.range(-L, L), s.z + this.rng.range(-L, L), 0xff8040, L * this.rng.range(1, 2.5), this.rng.range(0.4, 1));
     if (s.isPlayer) { P.hull = 0; this.on.dead(); return; }
+    if (by?.wing && !s.ally) { if (creditKill(by.wing.id, s.def.size)) this.on.toast(`${by.name} gained a level`); }
+    if (s.wing) {
+      const w = loseWingman(s.wing.id, this.det.sys.name);
+      if (w) { this.on.toast(`Wingman lost: ${w.name}`); this.on.wingLost(w); }
+      return;
+    }
     if (by?.isPlayer) {
       P.kills++;
       const f = FACTION[s.faction];
@@ -1487,7 +1666,10 @@ export class Arena {
     if (this.jumping <= 0) {
       const from = P.sys; P.fuel -= this.jumpCost(); P.sys = this.jumpTo;
       if (!P.visited.includes(P.sys)) P.visited.push(P.sys);
+      const day0 = P.day;
       P.day += 1 + Math.round(Math.hypot(to.x - sys.x, to.y - sys.y) / 90);
+      for (const n of payWages(day0)) this.on.toast(`${n} quit over unpaid wages`);
+      awardSurvival();
       if (P.routeTo === P.sys) P.routeTo = null;
       P.pos = null; this.on.loaded(P.sys, from); bus.emit('jumpArrived', { systemId: P.sys }); this.on.jumped(from);
     }
@@ -1498,7 +1680,7 @@ export class Arena {
   cycleTarget(hostileOnly = false): void {
     const p = this.player;
     const d2 = (o: { x: number; z: number }) => (o.x - p.x) ** 2 + (o.z - p.z) ** 2;
-    const list = this.ships.filter(s => s !== p && !s.dead && d2(s) < 6000 ** 2 && (!hostileOnly || this.hostile(p, s)))
+    const list = this.ships.filter(s => s !== p && !s.dead && !s.ally && d2(s) < 6000 ** 2 && (!hostileOnly || this.hostile(p, s)))
       .sort((a, b) => (Number(this.hostile(p, b)) - Number(this.hostile(p, a))) || d2(a) - d2(b));
     if (!list.length) { // fall back to the nearest asteroid so miners can lock rocks
       const ro = this.roids.filter(o => d2(o) < 1500 ** 2).sort((a, b) => d2(a) - d2(b));

@@ -5,6 +5,13 @@ import type { Combatant } from './types';
 
 export function isHostile(a: Combatant, b: Combatant): boolean {
   if (a === b) return false;
+  if (a.ally || b.ally) {
+    // Wingmen (8.1) share the player's friends and enemies, whatever flag they hire under.
+    const o = a.ally ? b : a;
+    if (o.isPlayer || o.ally) return false;
+    if (o.angry) return true;
+    return FACTION[o.faction].pirate ? rep(o.faction) < 25 : rep(o.faction) <= -30;
+  }
   if (a.isPlayer || b.isPlayer) {
     const o = a.isPlayer ? b : a;
     if (o.angry) return true;
