@@ -68,6 +68,8 @@ fam('cabins', 'Passenger Cabins', 'U', 3000, 5, -1, 1, 'Berths for paying passen
 fam('thermal', 'Thermal Plating', 'U', 5200, 6, 0, 2, 'Allows landing on scorched and toxic worlds, and close star passes.', (k, m) => ({ s: { heat: m } }), [1, 2]);
 fam('drones', 'Repair Drones', 'U', 6200, 4, -5, 2, 'Slowly repair the hull in flight.', (k, m) => ({ s: { repair: 1.5 * k } }));
 fam('smuggler', 'Shielded Hold', 'U', 7000, 3, -1, 2, 'Hides illegal cargo from customs scans.', (k, m) => ({ s: { stealth: 0.35 * m } }), [1, 2], { pirateOnly: true });
+// Hidden compartment (8.5): capacity in tonnes lives in content/data/world.ts LAW.compartments; scans miss what it holds.
+fam('compartment', 'Hidden Compartment', 'U', 5500, 2, 0, 2, 'A false bulkhead that keeps a few tonnes of cargo out of customs scans.', () => ({ s: {} }), [1, 2], { pirateOnly: true });
 fam('probes', 'Probe Launcher', 'U', 5200, 4, -2, 2, 'Surface probes: richer survey data and safer expeditions.', (k, m) => ({ s: { probes: m } }), [1, 2]);
 fam('salvage', 'Salvage Rig', 'U', 4000, 5, -2, 1, 'Cutters and grapples. More from wrecks and derelicts.', (k, m) => ({ s: { salvage: m } }), [1, 2]);
 fam('drill', 'Core Drill', 'U', 5600, 9, -5, 2, 'Deep-core drilling when anchored to a large asteroid or landed at a dig site.', (k, m) => ({ s: { drill: m } }), [1, 2, 3]);
@@ -199,6 +201,7 @@ const LEGACY_REFS: Record<string, [string, string]> = {
   thermal: ['Space Shuttle thermal protection: LI-900 silica tiles (about 1,260 C) and RCC (about 1,650 C)', 'hold-and-utility'],
   drones: ['NASA Astrobee free-flying robots (ISS, 2019; 32 cm cubes)', 'hold-and-utility'],
   smuggler: ['Customs gamma and X-ray container scanners (VACIS) and the shielded containers that defeat them', 'hold-and-utility'],
+  compartment: ['Concealed smuggling compartments in road and sea freight (false walls, double floors) found by customs X-ray and density checks', 'hold-and-utility'],
   probes: ['Huygens probe (Cassini, 2005; 318 kg, about 2.5 h descent through Titan)', 'hold-and-utility'],
   salvage: ['Shuttle-era on-orbit servicing: Solar Max repair (STS-41-C, 1984) and Hubble servicing missions', 'hold-and-utility'],
   drill: ['Apollo Lunar Surface Drill (cores about 2-3 m deep) and Rosetta SD2 drill', 'hold-and-utility'],

@@ -1,6 +1,10 @@
 // Procedural galaxy. Everything is derived from seeds, so saves only store what the player changed.
 import { RNG, TAU, makeName, ROMAN, hashStr } from '../../core/util';
 import { ECON, COMMODITIES, COMMODITY, FACTION, GALAXY_SEED, registerMinors } from '../../content/tables';
+import { ECON_SPREAD } from '../../content/data/commodities';
+import { WAR } from '../../content/data/world';
+import { depthFactor, depthValue, worldPriceFactor } from './market';
+import { claimants, controlOf, systemOwner } from './war';
 
 export { GALAXY_SEED };
 
@@ -181,8 +185,40 @@ export function route(from: number, to: number): number[] {
   return path;
 }
 
+/**
+ * A system's bodies and sites. Generation always uses the seeded owner; the living galaxy (8.4) is laid over the cached
+ * result: when a system changes hands, sites of the seeded owner pass to the new one, pirate holders close the yards
+ * and open a black market, and shipyards stay shut while a siege keeps the owner's control low.
+ */
 export function systemDetail(id: number): SysDetail {
-  const hit = detailCache.get(id); if (hit) return hit;
+  const hit = detailCache.get(id); if (hit) { overlayOwner(hit); return hit; }
+  const det = generateDetail(id); overlayOwner(det); return det;
+}
+
+/** Re-applies the owner overlay to `sysId` if its detail is cached (war.ts calls this whenever control changes). */
+export function refreshOwnership(sysId: number): void { const hit = detailCache.get(sysId); if (hit) overlayOwner(hit); }
+
+const seedSites = new WeakMap<Site, { faction: string; services: string[] }>();
+const overlaid = new Map<number, string>();
+function overlayOwner(det: SysDetail): void {
+  const id = det.sys.id, owner = systemOwner(id);
+  const yards = !claimants(id) || controlOf(id, owner) >= WAR.yardMinControl;
+  const k = owner + (yards ? '' : '!');
+  if ((overlaid.get(id) ?? det.sys.faction) === k) return;
+  overlaid.set(id, k);
+  const taken = owner !== det.sys.faction, pirate = !!FACTION[owner]?.pirate;
+  for (const b of det.bodies) for (const s of b.sites) {
+    let seed = seedSites.get(s); if (!seed) seedSites.set(s, seed = { faction: s.faction, services: s.services.slice() });
+    const mine = seed.faction === det.sys.faction;
+    s.faction = mine && taken ? owner : seed.faction;
+    let sv = seed.services.slice();
+    if (mine && taken && pirate) { sv = sv.filter(x => x !== 'shipyard'); if (sv.includes('market') && !sv.includes('black')) sv.push('black'); }
+    if (mine && !yards) sv = sv.filter(x => x !== 'shipyard');
+    s.services = sv;
+  }
+}
+
+function generateDetail(id: number): SysDetail {
   const sys = galaxy()[id];
   const r = new RNG(sys.seed);
   const bodies: Body[] = [];
@@ -366,14 +402,22 @@ export function findBody(bodyId: string): Body | null {
 
 // ---------------------------------------------------------------- economy
 
-/** Price of a commodity at a site on a given day. */
+/** Price of a commodity at a site on a given day, including market depth, events and owner tariffs (10.2). */
 export function price(site: Site, cid: string, day: number): number {
+  return priceAt(site, cid, day, depthValue(site, cid, day));
+}
+/** Price with the market pushed by `depth` t (market.ts walks this per tonne to price a large trade). */
+export function priceAt(site: Site, cid: string, day: number, depth: number): number {
+  return Math.max(1, Math.round(undisturbedPrice(site, cid, day) * depthFactor(site, cid, depth)));
+}
+/** Price before the player's own trading: the seeded price, its daily swing, events and tariffs. */
+export function undisturbedPrice(site: Site, cid: string, day: number): number {
   const c = COMMODITY[cid]; const e = ECON[site.econ];
   const h = hashStr(site.id + cid);
   let f = 0.9 + (h % 1000) / 5000;
-  if (e.out.includes(cid)) f *= 0.66; else if (e.in.includes(cid)) f *= 1.4;
+  if (e.out.includes(cid)) f *= ECON_SPREAD.out; else if (e.in.includes(cid)) f *= ECON_SPREAD.in;
   f *= 1 + 0.07 * Math.sin(day / 6 + (h % 628) / 100);
-  return Math.max(1, Math.round(c.base * f));
+  return c.base * f * worldPriceFactor(site, cid, day);
 }
 /** Which commodities a site has in stock to sell. */
 export function stock(site: Site): string[] {

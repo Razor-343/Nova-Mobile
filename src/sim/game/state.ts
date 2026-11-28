@@ -4,6 +4,7 @@ import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
 import { bus } from '../../core/events';
 import { LivingState, livingDefaults } from './living';
+import { syncWorld } from './worldTick';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -170,7 +171,8 @@ export function buyShip(id: string, tech: number): { ok: boolean; msg: string } 
   if (st.cabins < paxUsed()) return { ok: false, msg: `The ${d.name}'s standard fit has too few cabins for your passengers.` };
   const old = computeStats(SHIP[P.ship], P.mods);
   const hullF = clamp(P.hull / old.hullMax, 0, 1), fuelF = clamp(P.fuel / old.fuelMax, 0, 1);
-  addCredits(-net); P.ship = id; P.mods = mods; P.hull = Math.max(1, st.hullMax * hullF); P.fuel = st.fuelMax * fuelF;
+  // A policy covers one ship (insurance.ts): the new hull starts uninsured.
+  addCredits(-net); P.ship = id; P.mods = mods; P.insured = false; P.hull = Math.max(1, st.hullMax * hullF); P.fuel = st.fuelMax * fuelF;
   logLine(`Bought a ${d.name}`);
   return { ok: true, msg: `The ${d.name} is yours. Check the outfitter before you launch.` };
 }
@@ -200,7 +202,7 @@ export function callRescue(): { ok: boolean; msg: string } {
   if (P.fuel >= jc) return { ok: false, msg: 'You have enough fuel to jump. No rescue needed.' };
   const units = Math.min(st.fuelMax, jc * 3) - P.fuel;
   const fee = Math.min(P.credits, Math.round(units * 85 * 2));
-  addCredits(-fee); P.fuel += units; P.day += 2; P.rescues++;
+  addCredits(-fee); P.fuel += units; P.day += 2; P.rescues++; syncWorld();
   logLine(`Distress call answered: ${fee.toLocaleString()} cr for ${units.toFixed(1)} fuel`);
   return { ok: true, msg: `A fuel tanker answers your distress call. ${fee ? `Fee ${fee.toLocaleString()} cr` : 'No fee: you had no credits to take'}, ${units.toFixed(1)} fuel delivered, two days lost.` };
 }
@@ -222,6 +224,6 @@ export function skimPass(st: Stats, bodyId: string, r: RNG): { fuel: number; hel
   const helium = eff > 0 ? addCargo('helium', Math.floor(r.int(1, 3) * st.scoop * eff)) : 0;
   const dmg = st.heat ? 0 : Math.round(st.hullMax * r.range(0.02, 0.06)); P.hull = Math.max(1, P.hull - dmg);
   const runs = P.day - (P.looted['s' + bodyId + 'd'] ?? -Infinity) >= SKIM_RESET_DAYS ? 0 : (P.depleted['s' + bodyId] || 0);
-  P.depleted['s' + bodyId] = runs + 1; P.looted['s' + bodyId + 'd'] = P.day; P.day += 1;
+  P.depleted['s' + bodyId] = runs + 1; P.looted['s' + bodyId + 'd'] = P.day; P.day += 1; syncWorld();
   return { fuel, helium, dmg };
 }
