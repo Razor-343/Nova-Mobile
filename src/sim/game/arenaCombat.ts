@@ -6,7 +6,7 @@
 // Saves store module ids, not weapon records, so the legacy weapon modules are bridged to the closest weapon record
 // and ammo (BRIDGE below). Hull and shield points stay the save/HUD unit; 1 point = HULL_MJ megajoules of structure.
 import { AMMO, WEAPONS, kgToMass, metresToUnits, mpsToUnits } from '../../content';
-import type { AmmoRecord, EngagementClass, ModuleDef, ShipDef, WeaponDef, WeaponFamily, WeaponRecord } from '../../content/schema';
+import type { AmmoRecord, EngagementClass, HardpointSize, ModuleDef, ShipDef, WeaponDef, WeaponFamily, WeaponRecord } from '../../content/schema';
 import { MODULE } from '../../content/tables';
 import type { Rng } from '../../core/rng';
 import type { ThrusterSpec } from '../body';
@@ -40,6 +40,13 @@ export const LAUNCHER_RELOADS: Readonly<Partial<Record<WeaponFamily, number>>> =
 export const AMMO_SWAP_S = 2;
 /** Beam energy per second of firing per unit of record power draw (record lasers; bridged beams keep their dps). */
 export const BEAM_MJ_PER_POWER = 0.04;
+/** Laser hardpoints small enough to slew onto missiles: these lasers double as point defence on any bearing. */
+export const PD_LASER_SIZES: readonly HardpointSize[] = ['XS', 'S', 'M'];
+/** Beam energy (MJ) that burns through a missile, per kg of its round mass, and the least any round needs. */
+export const BURN_MJ_PER_KG = 0.04;
+export const MIN_BURN_MJ = 0.2;
+/** Seconds a point-defence laser needs to slew and settle on a new missile. */
+export const LASER_PD_RETARGET = 0.3;
 
 // ------------------------------------------------------------------ records
 
@@ -73,6 +80,17 @@ export interface MountDef {
   /** Projectile family for the renderer (index into WEAPON_FAMILIES). */
   visual: number;
 }
+
+/** Whether a weapon record can shoot down missiles as a point-defence laser. */
+export const laserPdCapable = (w: WeaponRecord): boolean => w.family === 'laser' && PD_LASER_SIZES.includes(w.hardpoint);
+
+/** Beam energy on target per second at full rate (MJ/s): a bridged beam keeps its legacy dps. */
+export const beamMJps = (m: MountDef): number => (m.legacy ? m.legacy.dmg * HULL_MJ : m.weapon.powerDraw * BEAM_MJ_PER_POWER);
+/** Ship energy drawn per second while a beam is on. */
+export const beamEnergyPerS = (m: MountDef): number => (m.legacy ? m.legacy.energy : m.weapon.powerDraw * 0.1);
+
+/** Beam energy (MJ) that kills a missile or torpedo: grows with its round mass (a torpedo takes far longer). */
+export const burnThroughMJ = (w: WeaponRecord, a: AmmoRecord): number => Math.max(MIN_BURN_MJ, BURN_MJ_PER_KG * roundMassKg(a, w.calibreMm));
 
 export function roleOf(f: WeaponFamily): MountRole {
   return f === 'pdc' ? 'pd' : f === 'laser' ? 'beam' : f === 'missile' || f === 'torpedo' ? 'missile' : 'gun';
@@ -110,8 +128,17 @@ export const BRIDGE: Readonly<Record<string, { ids: readonly [string, string, st
 /** Point-defence grid modules: mounts per mark. */
 export const PD_GRID: readonly (readonly string[])[] = [['pdc127', 'pdc127'], ['pdc20', 'pdc20'], ['pdc25', 'pdc25', 'pdc25']];
 
-/** Mounts for one fitted module ([] for non-weapon modules). */
-export function mountsForModule(m: ModuleDef): MountDef[] {
+/** A module that names its weapon record (and optionally its ammo) directly; content sells one per record. */
+export type RecordModule = ModuleDef & { weaponId?: string; ammoId?: string };
+
+/**
+ * Mounts for one fitted module ([] for non-weapon modules). A module with `weaponId` mounts exactly that record
+ * (any family, any hardpoint size) loaded with `ammoId` or the record default; turret slots track. Modules without it
+ * keep the legacy bridge, so old saves load with the same weapons. Player load and refit, saved loadouts and NPC
+ * fits all come through here.
+ */
+export function mountsForModule(m: RecordModule): MountDef[] {
+  if (m.weaponId) return [mountDef(m.weaponId, m.ammoId, { turret: m.slot === 'T', legacy: m.w ?? null })];
   if (m.fam === 'pd') return (PD_GRID[m.size - 1] ?? PD_GRID[0]).map(id => mountDef(id, undefined, { visual: familyOf('flak1') }));
   const b = BRIDGE[m.fam];
   if (!b || !m.w) return [];
@@ -150,6 +177,11 @@ export class CombatMount {
   /** Index into the ship's legacy `weapons` list (beams draw from it), -1 none. */
   legacyIndex = -1;
   fired = 0;
+  /** Point-defence lasers: the missile body being burned (-1 none), seconds left to settle on it, and whether the
+   *  laser spent the last step on missiles (fire control then leaves it to point defence). */
+  pdTarget = -1; pdSettle = 0; pdBusy = false;
+  /** Sim tick of the last beam emission, so one beam never fires twice in a step. */
+  beamTick = -1;
   private trackerSpec: TrackerSpec;
 
   constructor(def: MountDef, maxShotRate: number, heatComponent = -1) {
@@ -258,6 +290,8 @@ export class ShipCombat {
   /** Point-defence controller over the 'pd' mounts (index i of the controller = pdMounts[i]). */
   readonly pd: PointDefence | null;
   readonly pdMounts: CombatMount[];
+  /** Lasers that also shoot down missiles (laserPdCapable). */
+  readonly pdLasers: CombatMount[];
   readonly cm: Record<CountermeasureKind, number>;
   cmCooldown = 0;
   /** Radar jammer strength (0 none) and the ECCM of this ship's own sensors. */
@@ -287,6 +321,7 @@ export class ShipCombat {
       return m;
     });
     this.pdMounts = this.mounts.filter(m => m.role === 'pd');
+    this.pdLasers = this.mounts.filter(m => m.role === 'beam' && laserPdCapable(m.def.weapon));
     this.pd = this.pdMounts.length ? new PointDefence(this.pdMounts.map(pdSpec)) : null;
     this.cm = { chaff: o.countermeasures?.chaff ?? 0, flare: o.countermeasures?.flare ?? 0, decoy: o.countermeasures?.decoy ?? 0 };
     this.jam = o.jam ?? 0;

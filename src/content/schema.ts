@@ -53,6 +53,9 @@ export interface ModuleDef {
   ref?: Ref;
   /** Declared base content: sold by default outfitters, so it is not an orphan even if no hull fits it. */
   core?: boolean;
+  /** Mounts exactly this weapon record (with `ammoId` or the record's defaultAmmo). Absent = legacy bridge behaviour. */
+  weaponId?: string;
+  ammoId?: string;
 }
 
 export interface ShipDef {

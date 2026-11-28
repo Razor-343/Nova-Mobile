@@ -50,6 +50,12 @@ ship('revenant', 'Revenant', 'Ashen Hunter', 2, 'ashen', 600000, 900, 180, 40, 6
 const STOCK: Record<string, string[]> = {
   skiff: ['pulse1', 'shield1', 'reactor1', 'thruster1', 'cargo1', 'scanner1'],
   gnat: ['pulse1', 'auto1', 'shield1', 'reactor1', 'thruster1', 'cargo1'],
+  stiletto: ['wm-pdc127', 'wm-ac25', 'wm-rkt57', 'shield1', 'reactor1', 'reactor1', 'thruster1'],
+  halberd: ['wm-ac30', 'wm-coil20', 'wm-rkt70', 'wm-msl70', 'shield1', 'armor1', 'reactor1', 'reactor1', 'thruster1', 'cargo1'],
+  bulwark: ['wm-ac40', 'wm-rail40', 'wm-rkt127', 'tm-pdc25', 'tm-pdc35', 'shield2', 'shield1', 'armor1', 'reactor2', 'reactor1', 'thruster1', 'cargo1'],
+  tribune: ['wm-rail60', 'wm-ac76', 'wm-rkt220', 'wm-torp400', 'tm-pdc35', 'tm-pdc40', 'tm-pdc35', 'shield3', 'shield2', 'armor2', 'reactor3', 'reactor3', 'reactor2', 'thruster2'],
+  sovereign: ['wm-rail800', 'wm-las1000', 'wm-rail200', 'wm-msl520', 'wm-torp650', 'wm-rkt300', 'tm-pdc35', 'tm-pdc40', 'tm-pdc35', 'tm-pdc40', 'shield3', 'shield3', 'armor3', 'recharger2',
+    'reactor3', 'reactor3', 'reactor3', 'reactor3', 'reactor3', 'thruster3', 'capacitor3'],
 };
 for (const s of SHIPS) if (STOCK[s.id]) s.stdModules = STOCK[s.id];
 

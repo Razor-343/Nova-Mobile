@@ -15,6 +15,7 @@
 //                    each weapon/ammo id appears in backticks in its research document
 //
 // ORPHAN, precisely. An id is an orphan when it is declared but nothing can ever reach it:
+//   - weapon: also an orphan when no module's `weaponId` names it (it could never be bought or fitted).
 //   - module / weapon / ammo: not marked `core: true` (declared base content sold by default outfitters) AND not
 //     referenced (module by a hull's stdModules; weapon by nothing else, so it must be core; ammo by a weapon's
 //     defaultAmmo).  Additionally, every ammo must fit at least one declared weapon, whether core or not.
@@ -82,7 +83,7 @@ const SCHEMA = {
   module: obj({
     id: str, name: str, slot: oneOf(SLOTS), size: int, cost: nonneg, mass: nonneg, power: num, tech: int, desc: str, fam: str,
     w: opt(obj({ kind: oneOf(['bolt', 'beam', 'missile']), dmg: num, shield: num, hull: num, rate: num, speed: num, range: num, energy: num, color: num, mining: opt(num), homing: opt(num) })),
-    s: rec(num), faction: opt(str), pirateOnly: opt(bool), kind: opt(oneOf(['drive', 'armour'])), ref: opt(REF), core: opt(bool),
+    s: rec(num), faction: opt(str), pirateOnly: opt(bool), kind: opt(oneOf(['drive', 'armour'])), ref: opt(REF), core: opt(bool), weaponId: opt(str), ammoId: opt(str),
   }),
   hull: obj({
     id: str, name: str, cls: str, size: int, faction: opt(str), cost: nonneg, hull: pos, mass: pos, cargo: nonneg, fuel: nonneg,
@@ -146,6 +147,18 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   for (const f of pack.factions) for (const en of f.enemies) if (!factionIds.has(en)) e.push(`factions[${f.id}].enemies: unknown faction '${en}'`);
   for (const [k, ec] of Object.entries(pack.economies)) for (const side of ['out', 'in'] as const) for (const c of ec[side]) if (!commodityIds.has(c)) e.push(`economies.${k}.${side}: unknown commodity '${c}'`);
   for (const m of pack.modules) if (m.faction && !factionIds.has(m.faction)) e.push(`modules[${m.id}].faction: unknown faction '${m.faction}'`);
+  const weaponById = new Map(pack.weapons.map(w => [w.id, w]));
+  for (const m of pack.modules) {
+    if (m.ammoId && !m.weaponId) e.push(`modules[${m.id}].ammoId: needs a weaponId`);
+    if (!m.weaponId) continue;
+    const w = weaponById.get(m.weaponId);
+    if (!w) { e.push(`modules[${m.id}].weaponId: unknown weapon '${m.weaponId}'`); continue; }
+    if (m.ammoId) {
+      const a = ammoById.get(m.ammoId);
+      if (!a) e.push(`modules[${m.id}].ammoId: unknown ammo '${m.ammoId}'`);
+      else if (!a.families.includes(w.family) || w.calibreMm < a.calibreMm[0] || w.calibreMm > a.calibreMm[1]) e.push(`modules[${m.id}].ammoId: ammo '${a.id}' does not fit weapon '${w.id}'`);
+    }
+  }
   for (const h of pack.hulls) {
     if (h.faction && !factionIds.has(h.faction)) e.push(`hulls[${h.id}].faction: unknown faction '${h.faction}'`);
     if (!h.stdModules) continue;
@@ -234,6 +247,8 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   const referencedModules = new Set(pack.hulls.flatMap(h => h.stdModules ?? []));
   for (const m of pack.modules) if (!m.core && !referencedModules.has(m.id)) e.push(`orphan: module '${m.id}' is neither core nor in any hull's stdModules`);
   for (const w of pack.weapons) if (!w.core) e.push(`orphan: weapon '${w.id}' is not core (nothing else can reference a weapon)`);
+  const mountedWeapons = new Set(pack.modules.map(m => m.weaponId).filter(Boolean));
+  for (const w of pack.weapons) if (!mountedWeapons.has(w.id)) e.push(`orphan: weapon '${w.id}' has no module that mounts it (a player could never fit it)`);
   const defaultAmmo = new Set(pack.weapons.map(w => w.defaultAmmo).filter(Boolean));
   for (const a of pack.ammo) {
     if (!pack.weapons.some(w => fits(a, w))) e.push(`orphan: ammo '${a.id}' fits no declared weapon`);

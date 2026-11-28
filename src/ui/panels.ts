@@ -1,5 +1,7 @@
 // Full-screen interfaces: orbit, landing sites, stations, market, outfitter, shipyard, missions, maps, ship menu.
 import { app } from './app';
+import { WEAPONS, AMMO } from '../content';
+import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
 import { FACTION, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
 import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
@@ -257,8 +259,16 @@ acts.buy = v => { const [id, q] = v.split('|'); const err = buyCommodity(site, i
 acts.sell = v => { const [id, q] = v.split('|'); if ((P.cargo[id] || 0) <= 0 || +q <= 0) return; sellCommodity(site, id, +q); msgs = []; };
 
 // outfitter
+const WEAPON = Object.fromEntries(WEAPONS.map(w => [w.id, w]));
+const AMMO_BY_ID = Object.fromEntries(AMMO.map(a => [a.id, a]));
 export function modInfo(m: ModuleDef): string {
   const parts: string[] = [];
+  const rec = m.weaponId ? WEAPON[m.weaponId] : undefined;
+  if (rec) {
+    const ammo = AMMO_BY_ID[m.ammoId ?? rec.defaultAmmo ?? ''];
+    parts.push(`${rec.hardpoint} ${rec.family} · ${fmt(rec.calibreMm)} mm`, `range ${fmt(rec.rangeM / 1000)} km`, `${fmt(rec.rpm)} rpm`);
+    if (ammo) parts.push(`loaded ${ammo.name}`);
+  }
   if (m.w) {
     const w = m.w; const dps = w.kind === 'beam' ? w.dmg : w.dmg * w.rate;
     parts.push(`${dps.toFixed(0)} dmg/s`, `range ${fmt(w.range)}`, `shield ×${w.shield} hull ×${w.hull}`);
@@ -287,8 +297,12 @@ function tOutfit(): string {
   const inst = P.mods.map((id, i) => ({ m: MODULE[id], i })).filter(x => x.m.slot === slotTab);
   h += inst.length ? inst.map(({ m, i }) => `<div class="card site"><div><b>${m.name}</b><div class="dim">${modInfo(m)}</div></div>${btn(`Sell · ${cr(m.cost * 0.6)}`, 'unfit', i, 'sm')}</div>`).join('') : '<p class="dim">Empty.</p>';
   h += '<h3>For sale</h3>';
-  const list = MODULES.filter(m => m.slot === slotTab && m.tech <= s.tech + (s.kind === 'station' ? 1 : 0) && (!m.pirateOnly || black));
+  const list = MODULES.filter(m => m.slot === slotTab && m.tech <= s.tech + (s.kind === 'station' ? 1 : 0) && (!m.pirateOnly || black))
+    .sort((a, b) => (a.weaponId && b.weaponId ? a.fam.localeCompare(b.fam) || a.size - b.size || a.cost - b.cost : 0));
+  let lastFam = '';
   for (const m of list) {
+    if (m.weaponId && m.fam !== lastFam) h += `<h3>${m.fam.slice(WEAPON_MODULE_PREFIX.length)}</h3>`;
+    lastFam = m.fam;
     const blk = P.credits < m.cost ? 'Cannot afford' : installBlock(def, P.mods, m);
     h += `<div class="card site"><div><b>${m.name}</b> <span class="dim">size ${m.size}</span><div class="dim">${m.desc}</div><div class="dim">${modInfo(m)}</div></div>${btn(cr(m.cost), 'fit', m.id, 'sm pri', blk)}</div>`;
   }

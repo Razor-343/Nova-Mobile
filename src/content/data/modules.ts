@@ -1,4 +1,5 @@
 import type { Slot, WeaponDef, ModuleDef, Ref } from '../schema';
+import { weaponModules } from './weaponModules';
 
 export const SLOT_NAME: Record<Slot, string> = { W: 'Weapon', T: 'Turret', D: 'Defence', C: 'Core', U: 'Utility' };
 
@@ -71,5 +72,7 @@ fam('probes', 'Probe Launcher', 'U', 5200, 4, -2, 2, 'Surface probes: richer sur
 fam('salvage', 'Salvage Rig', 'U', 4000, 5, -2, 1, 'Cutters and grapples. More from wrecks and derelicts.', (k, m) => ({ s: { salvage: m } }), [1, 2]);
 fam('drill', 'Core Drill', 'U', 5600, 9, -5, 2, 'Deep-core drilling when anchored to a large asteroid or landed at a dig site.', (k, m) => ({ s: { drill: m } }), [1, 2, 3]);
 fam('grav', 'Lift Compensator', 'U', 4800, 5, -4, 2, 'Allows landing on high-gravity worlds.', (k, m) => ({ s: { grav: m } }), [1]);
+
+MODULES.push(...weaponModules());
 
 export const MODULE: Record<string, ModuleDef> = Object.fromEntries(MODULES.map(m => [m.id, m]));
