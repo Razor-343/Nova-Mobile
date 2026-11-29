@@ -1,0 +1,134 @@
+{
+  "profile": "iphone-se2",
+  "tag": "iphone-se2-c4",
+  "complete": true,
+  "failure": null,
+  "emulation": {
+    "engine": "Chromium 159.0.8154.6",
+    "gl": "ANGLE/SwiftShader (software)",
+    "viewport": [
+      375,
+      667
+    ],
+    "dpr": 2,
+    "cpuThrottle": 6,
+    "ua": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+  },
+  "minutes": 6,
+  "seconds": 353,
+  "overall": {
+    "fpsMean": 24.6,
+    "fpsP5": 13.2,
+    "fpsMin": 9.3
+  },
+  "byPhase": {
+    "transit": {
+      "seconds": 59,
+      "fpsMean": 21,
+      "fpsP5": 12.6,
+      "fpsMin": 11.1,
+      "frameP99ms": 83.4,
+      "worstFrameMs": 333,
+      "cpuMsPerFrame": 6.55,
+      "shipsMean": 10.5,
+      "drawCallsMean": 17,
+      "trisMean": 1234
+    },
+    "battle": {
+      "seconds": 206,
+      "fpsMean": 28.9,
+      "fpsP5": 13.5,
+      "fpsMin": 9.3,
+      "frameP99ms": 66.7,
+      "worstFrameMs": 183,
+      "cpuMsPerFrame": 10.33,
+      "shipsMean": 21.8,
+      "drawCallsMean": 31,
+      "trisMean": 1304
+    },
+    "jump": {
+      "seconds": 88,
+      "fpsMean": 16.9,
+      "fpsP5": 14,
+      "fpsMin": 10.5,
+      "frameP99ms": 100,
+      "worstFrameMs": 1033,
+      "cpuMsPerFrame": 4.57,
+      "shipsMean": 7.6,
+      "drawCallsMean": 18,
+      "trisMean": 229
+    }
+  },
+  "jsHeapMB": {
+    "min": 9.7,
+    "median": 14.1,
+    "p95": 20.7,
+    "max": 26.6
+  },
+  "jsHeapAfterGcMB": [
+    {
+      "t": 1,
+      "usedMB": 7.1
+    },
+    {
+      "t": 181,
+      "usedMB": 9.2
+    }
+  ],
+  "gpuResourceCounts": {
+    "first": {
+      "geometries": 28,
+      "textures": 2,
+      "programs": 7
+    },
+    "last": {
+      "geometries": 74,
+      "textures": 2,
+      "programs": 8
+    },
+    "maxGeometries": 170,
+    "maxTextures": 3
+  },
+  "gpuMemoryEstimateMB": {
+    "maxGeometryTex": 4,
+    "drawingBuffer": 34.3,
+    "canvas": [
+      750,
+      1334
+    ],
+    "note": "analytic estimate from scene buffers/textures + MSAA drawing buffer; not a driver measurement"
+  },
+  "end": {
+    "xssFired": false,
+    "injectedImgInHud": false,
+    "name": "img src=x on",
+    "loads": [
+      {
+        "t": 210,
+        "sys": 13,
+        "geometries": 14,
+        "textures": 1,
+        "programs": 6,
+        "disposed": 14818
+      }
+    ],
+    "hudElementNodeChurn": 0,
+    "revives": 4,
+    "maxLiveShips": 27,
+    "battleRespawns": 245,
+    "battlePeakShips": 27,
+    "kills": 0,
+    "systemsVisited": 1
+  },
+  "deathSave": {
+    "onDiskAfterDeath": {
+      "hull": 90,
+      "v": 2
+    },
+    "afterReloadContinue": {
+      "hull": 90,
+      "hullMax": 90
+    }
+  },
+  "errors": []
+}
