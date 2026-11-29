@@ -8,7 +8,7 @@ import { app } from './app';
 import { isOpen } from './panels';
 import { txt, css, attr, cls, el } from './dom';
 import {
-  armourCells, damagedComponents, formatTti, FACING_KEYS, labelledTracks, mountRow, nextAmmo, pct, statusFlags, threatSummary, combatActive, goodLevel, loadLevel, Level,
+  armourCells, damagedComponents, formatTti, FACING_KEYS, labelledTracks, mountRow, nextAmmo, pct, statusFlags, threatSummary, goodLevel, ammoSummary, loadLevel, Level,
 } from './combatModel';
 
 const VIEW_PERIOD_MS = 100;
@@ -23,7 +23,7 @@ interface StatusBlock {
 interface MountRowEls { root: HTMLElement; name: HTMLElement; ammo: HTMLButtonElement; rounds: HTMLElement; heat: HTMLElement; heatFill: HTMLElement; state: HTMLElement }
 
 let w: World;
-let root: HTMLElement, warn: HTMLElement, body: HTMLElement, toggle: HTMLButtonElement, mountsBox: HTMLElement;
+let root: HTMLElement, sum: HTMLElement, warn: HTMLElement, body: HTMLElement, toggle: HTMLButtonElement, mountsBox: HTMLElement;
 let selfBlock: StatusBlock, targetBlock: StatusBlock;
 let presetBtns: HTMLButtonElement[] = [];
 let mountEls: MountRowEls[] = [];
@@ -85,6 +85,7 @@ export function initCombatHud(world: World) {
   selfBlock = statusBlock(body, 'cmb.self', true);
   mountsBox = el('section', 'cb-mounts', '', body); el('h4', '', t('cmb.mounts'), mountsBox);
   targetBlock = statusBlock(body, 'cmb.target', false);
+  sum = el('div', 'cb-sum', '', root); sum.id = 'cmb-sum'; sum.setAttribute('aria-live', 'off');
   toggle = el('button', 'cb-toggle', t('cmb.status'), root); toggle.id = 'cmb-toggle'; toggle.setAttribute('aria-expanded', 'false'); toggle.setAttribute('aria-controls', 'cmb-body');
   const presets = el('div', 'cb-presets', '', root); presets.id = 'cmb-presets'; presets.setAttribute('role', 'group'); presets.setAttribute('aria-label', t('cmb.presets'));
   presetBtns = FIRE_PRESETS.map(id => {
@@ -154,8 +155,11 @@ export function updateCombatHud() {
   const now = performance.now();
   if (!view || now - lastViewAt >= VIEW_PERIOD_MS) {
     lastViewAt = now; view = w.arena.combatView(); w.setCombatView(view, now);
-    const active = combatActive(view) || root.dataset.force === '1';
-    cls(root, 'active', active);
+    // Always up in flight (ISL-49): ammo and power matter before a target is locked.
+    cls(root, 'active', true);
+    const am = ammoSummary(view.self.mounts), pl = w.player, pw = pl.st.ecap ? Math.round(Math.max(0, pl.energy) / pl.st.ecap * 100) : 0;
+    txt(sum, (am ? t('cmb.sum.ammo', { rounds: am.rounds, max: am.max }) : t('cmb.sum.ammoInf')) + '\n' + t('cmb.sum.power', { pct: pw }));
+    css(sum, 'color', am ? LEVEL_COLOR[am.level] : ''); attr(sum, 'title', t('cmb.sum.title'));
     presetBtns.forEach(b => attr(b, 'aria-pressed', String(b.dataset.preset === view!.preset)));
     updateStatus(selfBlock, view.self, view.self.countermeasures);
     updateMounts(view.self.mounts);

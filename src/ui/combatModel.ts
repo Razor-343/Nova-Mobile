@@ -54,6 +54,15 @@ export function mountRow(m: MountView): MountRow {
   };
 }
 
+/** Total rounds across the mounts that carry a finite magazine; null when every mount is unlimited (beams, mass drivers on power). */
+export function ammoSummary(mounts: readonly { rounds: number; maxRounds: number; role: string }[]): { rounds: number; max: number; level: Level } | null {
+  let rounds = 0, max = 0;
+  for (const m of mounts) if (m.role !== 'pd' && m.maxRounds > 0) { rounds += Math.max(0, m.rounds); max += m.maxRounds; }
+  if (max <= 0) return null;
+  const f = rounds / max;
+  return { rounds, max, level: rounds <= 0 ? 'crit' : f < 0.25 ? 'warn' : 'ok' };
+}
+
 /** Next ammo in the list after `currentId`, wrapping; null when there is nothing else to load. */
 export function nextAmmo<T extends { id: string }>(available: readonly T[], currentId: string): T | null {
   if (available.length < 2) return null;

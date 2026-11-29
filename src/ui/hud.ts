@@ -12,6 +12,7 @@ import { initCombatHud, updateCombatHud } from './combatHud';
 import { arcAlpha, avoidRects, combatState, edgePoint, offscreen, popupMotion, screenAngle, Rect } from '../render/hudmath';
 import { initFleetHud, updateFleetHud } from './fleetHud';
 
+const KEY_SEEN = 'driftline.hudkey.seen';
 let w: World;
 const $ = (id: string) => document.getElementById(id)!;
 let radar: CanvasRenderingContext2D;
@@ -23,7 +24,7 @@ const pops: HTMLElement[] = [];
 const EDGE_INSET = { l: 28, t: 76, r: 28, b: 96 };
 
 const icon = (name: string, cls = 'ic') => `<svg class="${cls}" aria-hidden="true" focusable="false"><use href="#i-${name}"/></svg>`;
-const bar = (id: string, ic: string, color: string, title: string) => `<div class="hb" title="${title}">${icon(ic)}<span class="bar"><i id="${id}" style="background:${color}"></i></span></div>`;
+const bar = (id: string, ic: string, color: string, title: string) => `<div class="hb" title="${title}">${icon(ic)}<span class="bl">${i18n('hud.bar.' + ic)}</span><span class="bar"><i id="${id}" style="background:${color}"></i></span></div>`;
 
 export function initHud(world: World) {
   w = world;
@@ -35,7 +36,7 @@ export function initHud(world: World) {
       <div class="bars">
         ${bar('b-sh', 'shield', '#4fb8ff', 'Shield')}${bar('b-hu', 'hull', '#ff9a4a', 'Hull')}${bar('b-en', 'energy', '#b6f04a', 'Energy')}${bar('b-fu', 'fuel', '#c09aff', 'Jump fuel')}${bar('b-dv', 'deltav', '#7de0c0', 'Delta-v: velocity change left in the reaction-mass tank')}
       </div>
-      <div id="info"><b id="i-sys"></b> · Day <span id="i-day"></span><br><span id="i-cr"></span> cr<br><span id="i-sp"></span> u/s <i class="cz" id="i-cz"></i></div>
+      <div id="info"><b id="i-sys"></b><br>Day <span id="i-day"></span> · <span id="i-cr"></span> cr<br><span id="i-sp"></span> u/s <i class="cz" id="i-cz"></i></div>
     </div>
     <div id="menu">
       <button id="menu-btn" aria-label="${i18n('hud.menu')}" aria-expanded="false" aria-controls="radial">${icon('menu', 'ic lg')}</button>
@@ -49,9 +50,9 @@ export function initHud(world: World) {
     </div>
     </div>
     <canvas id="radar" width="240" height="240"></canvas>
-    <div id="tgt"><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
+    <div id="tgt"><button id="t-x" class="tx" data-h="untarget" aria-label="${i18n('hud.untarget')}">✕</button><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
     <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
-    <div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
+    <div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
@@ -74,10 +75,24 @@ export function initHud(world: World) {
     shake: () => { w.setFeel({ shake: !w.feel.shake }); syncToggles(); app.toast(i18n(w.feel.shake ? 'hud.shakeOn' : 'hud.shakeOff')); },
     dmgnum: () => { w.setFeel({ damageNumbers: !w.feel.damageNumbers }); syncToggles(); app.toast(i18n(w.feel.damageNumbers ? 'hud.dmgOn' : 'hud.dmgOff')); },
     zoomin: () => { w.camH = clamp(w.camH * 0.7, 70, 9000); }, zoomout: () => { w.camH = clamp(w.camH * 1.4, 70, 9000); },
-    auto: toggleAuto, cruise: toggleCruise, assist: toggleAssist, target: () => w.cycleTarget(),
+    untarget: tap_untarget, auto: toggleAuto, cruise: toggleCruise, assist: toggleAssist, target: () => w.cycleTarget(),
   };
   $('hud').addEventListener('click', e => { const el = (e.target as HTMLElement).closest('[data-h]') as HTMLElement; if (el) tap[el.dataset.h!](); });
   $('radar').addEventListener('click', systemScreen);
+  // Touch input switches on aim assist (wider gimbal, auto-lock on FIRE, lead marker); the latest mouse or key input switches it off again.
+  window.addEventListener('pointerdown', e => { w.input.touchAim = e.pointerType !== 'mouse'; }, true);
+  window.addEventListener('keydown', () => { w.input.touchAim = false; }, true);
+  $('stat').addEventListener('click', () => app.toast(i18n('hud.key')));
+  // First run: explain the bars once the tutorial coach line is out of the way (they share the same screen area in portrait).
+  if (!localStorage.getItem(KEY_SEEN)) {
+    const wait = setInterval(() => {
+      const c = document.getElementById('coach');
+      if (c && !c.classList.contains('hide')) return;
+      clearInterval(wait);
+      try { localStorage.setItem(KEY_SEEN, '1'); } catch { /* private mode */ }
+      app.toast(i18n('hud.key'));
+    }, 1500);
+  }
   $('menu-btn').addEventListener('click', () => setRadial(!$('menu').classList.contains('open')));
   // Tapping the play field or pressing Escape closes the radial menu.
   $('touch').addEventListener('pointerdown', () => closeRadial());
@@ -85,6 +100,8 @@ export function initHud(world: World) {
   hold($('k-fire'), v => w.input.fire = v); hold($('k-msl'), v => w.input.fire2 = v);
   initTouch(); initKeys(); initCombatHud(w); initFleetHud(w);
 }
+
+function tap_untarget() { if (!w.target) return; w.clearTarget(); app.toast(i18n('hud.untargeted')); }
 
 function hold(el: HTMLElement, set: (v: boolean) => void) {
   el.addEventListener('pointerdown', e => { e.preventDefault(); el.setPointerCapture(e.pointerId); set(true); el.classList.add('down'); });
@@ -154,6 +171,7 @@ function initKeys() {
     const k = map[e.code]; if (k) { (w.input as any)[k] = true; e.preventDefault(); return; }
     if (e.repeat) return;
     if (e.code === 'Tab') { w.cycleTarget(); e.preventDefault(); }
+    else if (e.code === 'KeyX') tap_untarget();
     else if (e.code === 'KeyC') toggleCruise();
     else if (e.code === 'KeyZ') toggleAssist();
     else if (e.code === 'KeyG') toggleAuto();
@@ -304,6 +322,8 @@ function drawMarkers() {
   edge(edges.tgt, t ? t.x : 0, t ? t.z : 0, !!t, t ? fmt(Math.hypot(t.x - p.x, t.z - p.z)) : '', t && isShip(t) ? (w.hostile(p, t) ? '#ff6a5a' : hex(FACTION[t.faction].color)) : '#c0b0a0');
   const inc = w.incoming();
   for (let i = 0; i < 4; i++) { const m = inc[i]; edge(edges['m' + i], m ? m.x : 0, m ? m.z : 0, !!m, m ? '!' : ''); }
+  const ld = $('lead'), lp = w.input.touchAim && t && isShip(t) ? w.leadPoint() : null, ls = lp ? w.project(lp.x, 0, lp.z) : null;
+  if (ls) { css(ld, 'display', 'block'); css(ld, 'transform', `translate(${ls.x.toFixed(0)}px,${ls.y.toFixed(0)}px) translate(-50%,-50%)`); } else css(ld, 'display', 'none');
   const br = $('bracket');
   const ts = t ? w.project(t.x, 0, t.z) : null;
   if (t && ts) {

@@ -53,13 +53,14 @@ export function fitSummary(sel: Slot, site: Site | null): string {
     ${shipDiagram(def, P.mods, sel, accentOf(site ? site.faction : 'none'))}
     <div class="slots">${SLOTS.map(s => `<span>${SLOT_NAME[s]} ${u[s]}/${def.slots[s]}</span>`).join('')}</div>
     ${powerBar(b, label)}
+    <p class="dim">${t('out.slotsHelp')}</p>
     <div class="dim">Hull ${fmt(st.hullMax)} · Shield ${Math.round(st.shieldMax)} · Speed ${Math.round(st.speed)} · Thrust ${Math.round(st.accel)} · Turn ${st.turn.toFixed(1)} · Hold ${st.cargo} t</div></div>`;
 }
 
 export function outfitView(site: Site, slotTab: Slot): string {
   const def = SHIP[P.ship]; const black = site.services.includes('black'); const now = computeStats(def, P.mods);
   const chips = SLOTS.map(x => `<button class="${x === slotTab ? 'on' : ''}" data-a="slot" data-v="${x}">${SLOT_NAME[x]}</button>`).join('');
-  let h = fitSummary(slotTab, site) + `<p class="dim">${t('out.hint')}</p><nav class="chips">${chips}</nav><h3>${t('out.installed')}</h3>`;
+  let h = fitSummary(slotTab, site) + `<p class="dim">${t('out.hint')}</p><nav class="chips">${chips}</nav><p class="dim" id="slot-help"><b>${SLOT_NAME[slotTab]}:</b> ${t('out.slotHelp.' + slotTab)}</p><h3>${t('out.installed')}</h3>`;
   const inst = P.mods.map((id, i) => ({ m: MODULE[id], i })).filter(x => x.m.slot === slotTab);
   h += inst.length ? inst.map(({ m, i }) => `<div class="card site"><div><b>${m.name}</b><div class="dim">${modInfo(m)}</div>${statChips(statRows(now, afterFit(def, P.mods, { removeAt: i })))}</div>${btn(`${t('out.sell')} · ${cr(m.cost * 0.6)}`, 'unfit', i, 'sm')}</div>`).join('') : `<p class="dim">${t('out.empty')}</p>`;
   h += `<h3>${t('out.forSale')}</h3>`;
