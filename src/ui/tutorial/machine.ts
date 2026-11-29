@@ -2,18 +2,18 @@
 // persisted TutProgress forward one step at a time. One step teaches one thing and ends when the player does it.
 import type { TutProgress } from '../../sim/game/state';
 
-export type TutStep = 'steer' | 'thrust' | 'fire' | 'escape' | 'dock' | 'buy' | 'sell' | 'contract' | 'map' | 'jump' | 'deliver' | 'branch' | 'done';
-export type TutEvent = 'steered' | 'thrusted' | 'fired' | 'escaped' | 'docked' | 'bought' | 'sold' | 'accepted' | 'mapOpened' | 'jumped' | 'delivered' | 'picked' | 'skip';
+export type TutStep = 'steer' | 'thrust' | 'drift' | 'fire' | 'pd' | 'escape' | 'dock' | 'buy' | 'sell' | 'contract' | 'map' | 'jump' | 'deliver' | 'branch' | 'done';
+export type TutEvent = 'steered' | 'thrusted' | 'drifted' | 'fired' | 'defended' | 'escaped' | 'docked' | 'bought' | 'sold' | 'accepted' | 'mapOpened' | 'jumped' | 'delivered' | 'picked' | 'skip';
 
 /** The path through the tutorial, in order. 'done' means the sandbox is open. */
-export const STEPS: readonly TutStep[] = ['steer', 'thrust', 'fire', 'escape', 'dock', 'buy', 'sell', 'contract', 'map', 'jump', 'deliver', 'branch', 'done'];
+export const STEPS: readonly TutStep[] = ['steer', 'thrust', 'drift', 'fire', 'pd', 'escape', 'dock', 'buy', 'sell', 'contract', 'map', 'jump', 'deliver', 'branch', 'done'];
 /** The one event that completes each step. */
 export const TRIGGER: Readonly<Record<Exclude<TutStep, 'done'>, TutEvent>> = {
-  steer: 'steered', thrust: 'thrusted', fire: 'fired', escape: 'escaped', dock: 'docked', buy: 'bought', sell: 'sold',
+  steer: 'steered', thrust: 'thrusted', drift: 'drifted', fire: 'fired', pd: 'defended', escape: 'escaped', dock: 'docked', buy: 'bought', sell: 'sold',
   contract: 'accepted', map: 'mapOpened', jump: 'jumped', deliver: 'delivered', branch: 'picked',
 };
 /** Steps flown in the cold open, before the escape jump lands in the mentor's system. */
-export const COLD_STEPS: readonly TutStep[] = ['steer', 'thrust', 'fire', 'escape'];
+export const COLD_STEPS: readonly TutStep[] = ['steer', 'thrust', 'drift', 'fire', 'pd', 'escape'];
 
 export const isStep = (s: string): s is TutStep => (STEPS as readonly string[]).includes(s);
 export const stepIndex = (s: string): number => STEPS.indexOf(s as TutStep);

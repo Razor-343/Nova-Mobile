@@ -47,8 +47,10 @@ test('a fresh profile completes the cold open and the mentor flow without errors
   await holdUntilNext(page, 'ArrowLeft', 'steer');
   await waitStep(page, 'thrust'); expect(await coachText(page)).toContain('thrust');
   await holdUntilNext(page, 'ArrowUp', 'thrust');
-  await waitStep(page, 'fire'); expect(await coachText(page)).toContain('FIRE');
+  await waitStep(page, 'drift'); expect(await coachText(page)).toContain('drifting'); expect(await page.evaluate(() => (window as any).__game.world.assist)).toBe(false);
+  await waitStep(page, 'fire'); expect(await coachText(page)).toContain('FIRE'); expect(await page.evaluate(() => (window as any).__game.world.assist)).toBe(true);
   await holdUntilNext(page, 'Space', 'fire');
+  await waitStep(page, 'pd'); expect(await coachText(page)).toContain('point defence');
   await waitStep(page, 'escape'); expect(await coachText(page)).toContain('jump out');
   // The software renderer is slow, so clear the raiders ourselves rather than waiting out the scripted timer.
   await page.evaluate(() => { const w = (window as any).__game.world; for (const s of w.ships) if (!s.isPlayer && s.faction === 'redwake') w.arena.damage(s, 1e9, null, null); });

@@ -33,7 +33,7 @@ for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landsc
     };
     await check('steer');
     await holdUntilNext(page, 'ArrowLeft', 'steer'); await waitStep(page, 'thrust'); await check('thrust');
-    await holdUntilNext(page, 'ArrowUp', 'thrust'); await waitStep(page, 'fire');
+    await holdUntilNext(page, 'ArrowUp', 'thrust'); await waitStep(page, 'drift'); await waitStep(page, 'fire');
     await page.waitForTimeout(1500); await check('fire'); // raiders are in: target and combat panels are up
     expect(errors).toEqual([]);
   });

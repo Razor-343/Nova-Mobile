@@ -6,6 +6,7 @@ import { bus } from '../../core/events';
 import { t } from '../../core/i18n';
 import { angDiff, esc } from '../../core/util';
 import { FACTION, SHIP, autoFit } from '../../content/tables';
+import { mountDef } from '../../sim/game/arenaCombat';
 import { P, Mission, computeStats, cargoUsed, newTut, cargoFree, stats, paxUsed } from '../../sim/game/state';
 import { findSite, galaxy, Site } from '../../sim/game/galaxy';
 import { accept } from '../../sim/game/missions';
@@ -17,10 +18,13 @@ const player = () => app.world.player;
 const arena = () => app.world.arena;
 const tut = () => P.tut;
 const RAIDERS = 2;
+/** The loaner point-defence grid fitted for the pd lesson, and how long the lesson waits for an interception before moving on. */
+const PD_LOAN = 'pd1', PD_WAIT = 14, PD_VOLLEY = 3.5, DRIFT_HOLD = 1.5;
 
 let coach: HTMLElement | null = null;
 let shownStep = '';
 let rot0 = 0, escapeT = 0, forced = 0, raiders: unknown[] = [];
+let pdT = 0, pdBase = 0, launcher: ReturnType<typeof arena>['ships'][number] | null = null, coastT = 0, coastV = 0;
 
 /** Called by the host to persist after a step change (main wires save()). */
 let persist: () => void = () => { };
@@ -52,7 +56,7 @@ export function initTutorial(): void {
     if ((e.state === 'complete' || e.state === 'failed') && tt.loan && e.id === tt.loan.missionId) returnLoan();
   });
   // A save made mid-cold-open restarts the cold open; the later steps resume where they were.
-  if (inColdOpen(tut())) { tut().step = 'steer'; stageColdOpen(); }
+  if (inColdOpen(tut())) { tut().step = 'steer'; dropPdLoan(); stageColdOpen(); }
   else enterStep();
 }
 
@@ -60,7 +64,7 @@ export function initTutorial(): void {
 export function event(ev: TutEvent): void {
   const tt = tut(); const before = tt.step;
   if (!applyEvent(tt, ev)) return;
-  if (ev === 'skip') arena().ambient = true;
+  if (ev === 'skip') { arena().ambient = true; arena().assist = true; dropPdLoan(); }
   persist(); enterStep(before);
 }
 
@@ -71,8 +75,11 @@ export function skipTutorial(): void {
 
 function enterStep(from = ''): void {
   const tt = tut(); const step = tt.step; shownStep = '';
-  if (step === 'fire') spawnRaiders();
-  if (step === 'escape') { escapeT = 0; forced = 0; }
+  if (step === 'thrust') arena().assist = false; // the Newtonian lesson: no braking until the player lets go and sees the drift
+  if (step === 'drift') { coastT = 0; coastV = 0; }
+  if (step === 'fire') { arena().assist = true; app.toast(t('tut.assistOn')); spawnRaiders(); }
+  if (step === 'pd') startPdLesson();
+  if (step === 'escape') { escapeT = 0; forced = 0; dropPdLoan(); }
   if (step === 'dock') { arena().ambient = true; pointAtStation(); }
   if (step === 'contract' && !tt.first && tt.mentor) { tt.first = firstContract(tt.mentor, P.day)?.id ?? null; }
   if (step === 'branch' && tt.mentor && !tt.intro.length && !tt.picked) tt.intro = introContracts(tt.mentor, P.day);
@@ -86,6 +93,31 @@ function stageColdOpen(): void {
   const a = arena(); a.ambient = false; rot0 = player().rot; escapeT = 0; forced = 0; raiders = [];
   for (const s of a.ships) if (s !== player() && s.ai?.role === 'pirate') s.dead = true;
   renderCoach();
+}
+
+/** Fits a point-defence grid the pilot does not own yet, so the lesson can show it working; it is taken off again before the jump. */
+function startPdLesson(): void {
+  if (!P.mods.includes(PD_LOAN)) { P.mods.push(PD_LOAN); app.world.refit(); }
+  const a = arena(), p = player();
+  const ang = p.rot + Math.PI * 0.5;
+  launcher = a.makeShip(SHIP.cutthroat, [], 'redwake', 'Raider', null, [mountDef('msl127')]);
+  launcher.x = p.x + Math.cos(ang) * 700; launcher.z = p.z + Math.sin(ang) * 700; launcher.vx = launcher.vz = 0; launcher.rot = ang + Math.PI;
+  raiders.push(launcher);
+  pdT = 0; pdBase = a.combatStats.intercepts;
+}
+
+function dropPdLoan(): void {
+  const i = P.mods.indexOf(PD_LOAN);
+  if (i >= 0) { P.mods.splice(i, 1); app.world.refit(); }
+  launcher = null;
+}
+
+/** One practice missile every few seconds from a raider that never shoots anything else; the lesson ends on the first interception (or after PD_WAIT so no one is stuck). */
+function pdTick(dt: number): void {
+  const a = arena(); pdT += dt;
+  if (a.combatStats.intercepts > pdBase || pdT > PD_WAIT) { event('defended'); return; }
+  const m = launcher?.combat.mounts[0];
+  if (launcher && m && !launcher.dead && a.missiles.every(x => !x.m.alive) && pdT > 1 && (pdT - 1) % PD_VOLLEY < dt) { m.cooldown = 0; m.rounds = Math.max(m.rounds, 1); a.fireLauncher(launcher, m, player()); }
 }
 
 function spawnRaiders(): void {
@@ -112,6 +144,8 @@ function coldOpenTick(dt: number): void {
   p.hull = Math.max(p.hull, p.st.hullMax * 0.4); // the opener is a lesson, not a test
   if (tt.step === 'steer' && Math.abs(angDiff(rot0, p.rot)) > 0.5) event('steered');
   else if (tt.step === 'thrust' && Math.hypot(p.vx, p.vz) > 18) event('thrusted');
+  else if (tt.step === 'drift') driftTick(dt);
+  else if (tt.step === 'pd') pdTick(dt);
   else if (tt.step === 'escape') {
     escapeT += dt;
     const alive = (raiders as { dead: boolean }[]).some(r => !r.dead);
@@ -119,6 +153,15 @@ function coldOpenTick(dt: number): void {
     else if (forced === 1) forced = 2; // spool on the next frame, once the dead are pruned
     else if (forced === 2 && !arena().jumping) arena().startJump(); // retried each frame until the drive spools
   }
+}
+
+/** The drift lesson ends once thrust has been released for a moment and the ship is still moving as fast as it was: the player has seen it coast. */
+function driftTick(dt: number): void {
+  const p = player(), v = Math.hypot(p.vx, p.vz);
+  if (p.thrust > 0 || v <= 18) { coastT = 0; coastV = 0; return; }
+  if (coastT === 0) coastV = v;
+  coastT += dt;
+  if (coastT >= DRIFT_HOLD && v >= coastV * 0.9) event('drifted');
 }
 
 /** The forced escape: the station's guns clear the raiders and the ship is carried out to the jump point, clear of the star, so the drive can spool. */

@@ -16,20 +16,22 @@ describe('tutorial state machine', () => {
     for (const step of STEPS.slice(0, -1)) { expect(tt.step).toBe(step); expect(applyEvent(tt, TRIGGER[step as keyof typeof TRIGGER])).toBe(true); seen.push(tt.step); }
     expect(seen).toEqual([...STEPS]); expect(isDone(tt)).toBe(true);
   });
-  it('teaches steer, then thrust, then fire: later inputs do nothing early', () => {
+  it('teaches steer, thrust, drift, fire, then point defence: later inputs do nothing early', () => {
     const tt = newTut(false);
     expect(applyEvent(tt, 'fired')).toBe(false); expect(applyEvent(tt, 'thrusted')).toBe(false); expect(tt.step).toBe('steer');
     run(tt, ['steered']); expect(tt.step).toBe('thrust');
-    expect(applyEvent(tt, 'fired')).toBe(false); run(tt, ['thrusted']); expect(tt.step).toBe('fire');
-    run(tt, ['fired']); expect(tt.step).toBe('escape');
+    expect(applyEvent(tt, 'fired')).toBe(false); run(tt, ['thrusted']); expect(tt.step).toBe('drift');
+    expect(applyEvent(tt, 'fired')).toBe(false); run(tt, ['drifted']); expect(tt.step).toBe('fire');
+    run(tt, ['fired']); expect(tt.step).toBe('pd');
+    expect(applyEvent(tt, 'escaped')).toBe(false); run(tt, ['defended']); expect(tt.step).toBe('escape');
   });
   it('the cold open ends with the forced escape jump, then the mentor steps follow', () => {
-    expect(COLD_STEPS).toEqual(['steer', 'thrust', 'fire', 'escape']);
-    const tt = newTut(false); run(tt, ['steered', 'thrusted', 'fired']); expect(inColdOpen(tt)).toBe(true);
+    expect(COLD_STEPS).toEqual(['steer', 'thrust', 'drift', 'fire', 'pd', 'escape']);
+    const tt = newTut(false); run(tt, ['steered', 'thrusted', 'drifted', 'fired', 'defended']); expect(inColdOpen(tt)).toBe(true);
     run(tt, ['escaped']); expect(inColdOpen(tt)).toBe(false); expect(tt.step).toBe('dock');
   });
   it('an event for another step is ignored and reports no change', () => {
-    const tt = newTut(false); run(tt, ['steered', 'thrusted', 'fired', 'escaped']);
+    const tt = newTut(false); run(tt, ['steered', 'thrusted', 'drifted', 'fired', 'defended', 'escaped']);
     expect(applyEvent(tt, 'sold')).toBe(false); expect(applyEvent(tt, 'jumped')).toBe(false); expect(tt.step).toBe('dock');
   });
   it('skip finishes from any step and is remembered; a finished tutorial ignores everything', () => {
