@@ -71,9 +71,14 @@ test('first-run key toast does not cover the combat HUD at 360x640', async ({ pa
   await page.locator('#coach-skip').click();
   const toast = page.locator('#toast div', { hasText: 'SHLD shield' });
   await expect(toast).toBeVisible({ timeout: 10_000 });
+  // let the tutorial-skip toasts fade, then tapping the bars shows the key toast alone, as a player sees it
+  await expect(page.locator('#toast div')).toHaveCount(0, { timeout: 30_000 });
+  await page.locator('#stat').click();
+  await expect(toast).toBeVisible();
   const tb = (await toast.boundingBox())!;
   await page.screenshot({ path: info.outputPath('after-portrait-flight.png') });
-  for (const s of ['#cmb', '#btns button']) for (const l of await page.locator(s).all()) if (await l.isVisible()) expect(overlaps(tb, (await l.boundingBox())!), `toast overlaps ${s}`).toBe(false);
+  const others = ['#cmb', '#radar', '#navbox', '#menu-btn', '#stat', '#btns button'];
+  for (const s of others) for (const l of await page.locator(s).all()) if (await l.isVisible()) expect(overlaps(tb, (await l.boundingBox())!), `toast overlaps ${s}`).toBe(false);
 });
 
 test('mouse input after touch turns aim assist back off', async ({ page }) => {
