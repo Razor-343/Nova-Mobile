@@ -49,6 +49,8 @@ import { commitCrime, lawSpawns, valueOfSize } from './law';
 import { rearm } from './economy';
 import { syncWorld } from './worldTick';
 import { spawnStory, storyStep, storyShipDestroyed, STORY_TICKS, type StoryTag } from './arenaStory';
+import { crewCasualties } from './assets';
+import { FLAGSHIP } from './holdings';
 import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
 
 export const CRUISE_MULT = 24;
@@ -338,7 +340,7 @@ export class Arena {
     const p = this.player, keep = { x: p.x, z: p.z, rot: p.rot }, preset = p.combat.preset;
     this.removeShip(p);
     const n = this.makeShip(SHIP[P.ship], P.mods, 'player', P.name, null);
-    this.player = n; n.isPlayer = true; n.st = stats(); Object.assign(n, keep);
+    this.player = n; n.isPlayer = true; n.st = stats(); Object.assign(n, keep); this.crewEff = 1;
     this.fit(n, n.st); n.combat.preset = preset;
     n.hull = Math.min(P.hull, n.st.hullMax); n.shield = n.st.shieldMax; n.energy = n.st.ecap;
   }
@@ -1159,9 +1161,17 @@ export class Arena {
 
   // ------------------------------------------------------------ combat systems
 
+  /** Last seen efficiency of the player's `crew` zone. A drop is a casualty roll for the crew aboard (B3), on its own RNG so the arena's state hash is unaffected. */
+  private crewEff = 1; private crewRolls = 0;
+  private watchCrewZone(eff: number): void {
+    if (eff < this.crewEff - 1e-6) crewCasualties(FLAGSHIP, this.crewEff - eff, new RNG(`${P.day}|${this.crewRolls++}|crewhit`));
+    this.crewEff = eff;
+  }
+
   /** Per-ship systems before physics: cooldowns, heat and radiators, damage control, drive damage, point defence, countermeasures. */
   private shipSystems(s: SimShip, dt: number): void {
     const c = s.combat, h = c.hull, b = s.body, rng = this.crng;
+    if (s.isPlayer) this.watchCrewZone(h.zoneEfficiency('crew'));
     for (const m of c.mounts) if (m.cooldown > 0) m.cooldown = Math.max(-1 / Math.max(1, m.shotRate), m.cooldown - dt); else m.cooldown = 0;
     // Radiators by preset: defensive keeps them in (smaller, cooler target), alpha runs them out, balanced as needed.
     const load = c.thermal.load;
