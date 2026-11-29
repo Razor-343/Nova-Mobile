@@ -83,7 +83,16 @@ export function initHud(world: World) {
   window.addEventListener('pointerdown', e => { w.input.touchAim = e.pointerType !== 'mouse'; }, true);
   window.addEventListener('keydown', () => { w.input.touchAim = false; }, true);
   $('stat').addEventListener('click', () => app.toast(i18n('hud.key')));
-  if (!localStorage.getItem(KEY_SEEN)) { try { localStorage.setItem(KEY_SEEN, '1'); } catch { /* private mode */ } setTimeout(() => app.toast(i18n('hud.key')), 1500); }
+  // First run: explain the bars once the tutorial coach line is out of the way (they share the same screen area in portrait).
+  if (!localStorage.getItem(KEY_SEEN)) {
+    const wait = setInterval(() => {
+      const c = document.getElementById('coach');
+      if (c && !c.classList.contains('hide')) return;
+      clearInterval(wait);
+      try { localStorage.setItem(KEY_SEEN, '1'); } catch { /* private mode */ }
+      app.toast(i18n('hud.key'));
+    }, 1500);
+  }
   $('menu-btn').addEventListener('click', () => setRadial(!$('menu').classList.contains('open')));
   // Tapping the play field or pressing Escape closes the radial menu.
   $('touch').addEventListener('pointerdown', () => closeRadial());

@@ -64,6 +64,11 @@ test('first-run key toast does not cover the combat HUD at 360x640', async ({ pa
   await page.addInitScript(() => { try { localStorage.setItem('driftline.settings.quality', 'low'); localStorage.removeItem('driftline.hudkey.seen'); } catch { /* ignore */ } });
   await page.goto('http://localhost:5191/?debug');
   await page.getByText('New game').click();
+  // the key toast waits for the tutorial coach line to clear; first show the overlap-prone state, then skip the tutorial
+  await expect(page.locator('#coach')).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(3500);
+  await expect(page.locator('#toast div', { hasText: 'SHLD shield' })).toHaveCount(0);
+  await page.locator('#coach-skip').click();
   const toast = page.locator('#toast div', { hasText: 'SHLD shield' });
   await expect(toast).toBeVisible({ timeout: 10_000 });
   const tb = (await toast.boundingBox())!;
