@@ -253,6 +253,10 @@ export interface Effects {
   patron?: string; ending?: Ending;
 }
 export type Ending = 'seal' | 'open' | 'faction';
+export const ENDINGS: readonly Ending[] = ['seal', 'open', 'faction'];
+/** Act II patron candidates (design 7.2). `Requires.patron` and `Effects.patron` must name one of these. */
+export const PATRON_FACTIONS: readonly string[] = ['concord', 'hegemony', 'combine', 'freehold'];
+export const RIVAL_EVENTS: readonly RivalEvent[] = ['met', 'spared', 'killed', 'fled', 'robbed', 'helped', 'insulted'];
 export type RivalEvent = 'met' | 'spared' | 'killed' | 'fled' | 'robbed' | 'helped' | 'insulted';
 
 /** A named character. `portrait` indexes the procedural portraits (ui/portraits.ts, taken modulo PORTRAITS). */

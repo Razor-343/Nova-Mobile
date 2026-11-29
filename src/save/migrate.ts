@@ -3,9 +3,15 @@ import { FACTIONS, FACTION, MODULE, SHIP, COMMODITY } from '../content/tables';
 import { clamp } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
 import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, WorldEvent, DepthEntry } from '../sim/game/living';
-import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress } from '../sim/game/state';
+import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp } from '../sim/progression';
+import { storyDefaults, emptyRivalMemory, MISSION_STATUSES, StoryState, ObjectiveProgress, ChainProgress } from '../sim/game/storyState';
+import { grantStartCodex } from '../sim/game/codex';
+import { ENDINGS, PATRON_FACTIONS } from '../content/schema';
+import type { RivalMemory } from '../content/schema';
 
+/** Runs `f` with `p` as the active player (codex helpers act on state.P), then restores the previous one. */
+function withPlayer(p: Player, f: () => void): void { const prev = P; setPlayer(p); try { f(); } finally { if (prev) setPlayer(prev); } }
 const isObj = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown, d: number, lo = -Infinity, hi = Infinity) => (typeof v === 'number' && Number.isFinite(v) ? clamp(v, lo, hi) : d);
 const numRecord = (v: unknown, keep: (k: string) => boolean = () => true): Record<string, number> => {
@@ -47,6 +53,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 3 -> 4 */ o => ({ ...o, v: 4, tut: newTut(true) }), // saves that predate the tutorial never get it
   /* 4 -> 5 */ o => ({ ...o, v: 5, ...progressionDefaults(o) }),
   /* 5 -> 6 */ o => ({ ...o, v: 6, ...livingDefaults(Number.isFinite(o.day) ? o.day : 1) }),
+  /* 6 -> 7 */ o => ({ ...o, v: 7, story: storyDefaults() }), // M5 story state (ISL-50); start codex entries are granted on load
 ];
 
 /**
@@ -132,6 +139,44 @@ function cleanDepth(v: unknown): Record<string, DepthEntry> {
   return out;
 }
 
+const STORY_ID = /^[\w.:|~-]{1,64}$/;
+const idList = (v: unknown, max: number): string[] => (Array.isArray(v) ? [...new Set(v.filter((x: unknown): x is string => typeof x === 'string' && STORY_ID.test(x)))].slice(0, max) : []);
+const idRecord = <T>(v: unknown, max: number, clean: (x: unknown) => T | null): Record<string, T> => {
+  const out: Record<string, T> = {}; let n = 0;
+  if (isObj(v)) for (const k in v) { if (!STORY_ID.test(k) || n >= max) continue; const c = clean(v[k]); if (c !== null) { out[k] = c; n++; } }
+  return out;
+};
+function cleanRival(v: unknown): RivalMemory | null {
+  if (!isObj(v)) return null;
+  const d = emptyRivalMemory(); const cnt = (x: unknown) => Math.floor(num(x, 0, 0, 1e6));
+  return { met: cnt(v.met), spared: cnt(v.spared), fled: cnt(v.fled), robbed: cnt(v.robbed), helped: cnt(v.helped), insulted: cnt(v.insulted),
+    killed: v.killed === true, lastSys: Math.floor(num(v.lastSys, d.lastSys, -1, 1e6)), lastDay: Math.floor(num(v.lastDay, 0, 0, 1e7)), grudge: num(v.grudge, 0, -100, 100) };
+}
+/**
+ * The M5 story slice. Anything that is not an object falls back to defaults; inside it, each field is checked on its
+ * own and a bad one is reset, so one corrupt entry never costs the rest of the campaign.
+ */
+function cleanStory(v: unknown, nSys: number): StoryState {
+  const d = storyDefaults(); if (!isObj(v)) return d;
+  const obj = idRecord<ObjectiveProgress>(v.obj, 64, x => (isObj(x) && Number.isInteger(x.sys) && x.sys >= 0 && x.sys < nSys
+    ? { sys: x.sys, site: typeof x.site === 'string' && x.site.length < 40 ? x.site : null, n: Math.floor(num(x.n, 0, 0, 1e6)), met: x.met === true } : null));
+  const missions = idRecord(v.missions, 400, x => (MISSION_STATUSES.includes(x as never) ? x as StoryState['missions'][string] : null));
+  // An active mission without its objective record cannot progress: put it back on offer.
+  for (const k in missions) if (missions[k] === 'active' && !obj[k]) missions[k] = 'offered';
+  for (const k in obj) if (missions[k] !== 'active') delete obj[k];
+  const t = v.talk;
+  const talk = isObj(t) && typeof t.mission === 'string' && STORY_ID.test(t.mission) && (t.phase === 'brief' || t.phase === 'debrief') && typeof t.node === 'string' && STORY_ID.test(t.node)
+    ? { mission: t.mission, phase: t.phase as 'brief' | 'debrief', node: t.node } : null;
+  return {
+    flags: idList(v.flags, 1000), act: [0, 1, 2, 3].includes(v.act) ? v.act : 0,
+    patron: typeof v.patron === 'string' && PATRON_FACTIONS.includes(v.patron) ? v.patron : null,
+    ending: ENDINGS.includes(v.ending) ? v.ending : null, missions, codex: idList(v.codex, 1000),
+    rivals: idRecord(v.rivals, 200, cleanRival),
+    chains: idRecord<ChainProgress>(v.chains, 64, x => (isObj(x) && typeof x.step === 'string' && STORY_ID.test(x.step) ? { step: x.step, seed: Math.floor(num(x.seed, 1, 0, 4294967295)) } : null)),
+    seen: idList(v.seen, 4000), obj, talk,
+  };
+}
+
 /**
  * Validates and, where possible, repairs a parsed save. Returns null when it cannot be trusted.
  * A destroyed ship (hull <= 0) is repaired to 25% hull rather than loaded dead.
@@ -164,10 +209,12 @@ export function migrateSave(raw: unknown): Player | null {
     xp: cleanXp(o.xp), paid: numRecord(o.paid, k => !!cargo[k]),
     fleet: cleanFleet(o.fleet), bounty: numRecord(o.bounty, k => !!FACTION[k]), news: cleanNews(o.news), worldEvents: cleanWorldEvents(o.worldEvents, nSys),
     depth: cleanDepth(o.depth), lastTick: Math.floor(num(o.lastTick, o.day, 0, 1e7)), insured: o.insured === true, fakeUntil: Math.floor(num(o.fakeUntil, 0, 0, 1e7)),
+    story: cleanStory(o.story, nSys),
   };
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);
   for (const k in p.bounty) if (p.bounty[k] <= 0) delete p.bounty[k];
   if (!p.visited.includes(p.sys)) p.visited.push(p.sys);
+  withPlayer(p, grantStartCodex);
   return p;
 }
 

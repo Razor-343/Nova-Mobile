@@ -10,6 +10,7 @@ import { startCustomsScan, resolveCustomsScan } from './law';
 import { AMMO_COST } from '../../content/data/world';
 import { perkFx, repUnlocks, moduleAccess, addXp } from '../progression';
 import { XP } from '../../content/data/progression';
+import { noteRelicSale, noteScan } from './codex';
 
 /** Multiplier the site faction's reputation tier puts on what the player buys there (1 at unaligned sites). */
 const tierMul = (faction: string) => (FACTION[faction] ? repUnlocks(rep(faction)).priceMul : 1);
@@ -63,6 +64,7 @@ export function sellCommodity(site: Site, id: string, qty: number): void {
   const n = Math.min(Math.floor(qty), P.cargo[id] || 0); if (n <= 0) return;
   const q = tradeQuote(site, id, n, 'sell'); const basis = P.paid[id] ?? COMMODITY[id]?.base ?? q.total / n;
   removeCargo(id, n); addCredits(q.total); recordTrade(site, id, n, 'sell');
+  if (id === 'relics') noteRelicSale(site.faction);
   addXp(P, 'trade', (q.total - basis * n) * XP.tradePerProfit);
 }
 
@@ -85,7 +87,7 @@ export function knownAveragePrice(cid: string): number | null { return perkFx(P)
  */
 export function recordSurvey(bodyId: string, scan: number, value: number): number {
   if (bodyId in P.scanned && P.scanned[bodyId] >= scan) return 0;
-  P.scanned[bodyId] = scan; P.data += value;
+  P.scanned[bodyId] = scan; P.data += value; noteScan(bodyId);
   addXp(P, 'exploration', XP.scan + value * XP.scanPerCredit);
   return value;
 }

@@ -4,10 +4,11 @@
 //   hullVariant / yardVariants   hull variants from a part grammar (armour, drive or bay swaps)
 //   qualityVariant               manufacturer quality tiers and faults for non-weapon modules
 //   minorGroups                  2-4 minor groups (clans, unions, cults, cartels) per system
+//   expandChains                 event chains from authored templates, `{pool}` slots filled from seeded picks (M5)
 
 import { Rng } from '../core/rng';
 import { sizeClassOfHull } from './schema';
-import type { Faction, ModuleDef, QualityTier, ShipDef } from './schema';
+import type { ChainTemplate, EventChain, Faction, ModuleDef, QualityTier, ShipDef } from './schema';
 
 const hashStr = (s: string): number => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 /** Independent stream per (seed, key): inserting or removing other records never changes this one's roll. */
@@ -199,4 +200,47 @@ function hsl(h: number, s: number, l: number): number {
   const a = s * Math.min(l, 1 - l);
   const f = (n: number) => { const k = (n + h * 12) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
   return (f(0) << 16) | (f(8) << 8) | f(4);
+}
+
+// ---------------------------------------------------------------- chain templates (M5)
+
+/** `{name}` slots in template text. */
+export const POOL_SLOT = /\{([A-Za-z][\w-]*)\}/g;
+/** Default number of chains generated per template. */
+export const CHAIN_VARIANTS = 3;
+
+/**
+ * Expands each template into `perTemplate` chains with stable ids `tplId~0..n-1`. Within one chain every `{pool}`
+ * slot takes the same seeded pick, so a name stays consistent from step to step; picks differ between variants where
+ * the pools allow. Text with no slot, ids, links and effects are copied unchanged, so a valid template gives valid chains.
+ */
+export function expandChains(templates: readonly ChainTemplate[], seed: number, perTemplate = CHAIN_VARIANTS): EventChain[] {
+  const out: EventChain[] = [];
+  for (const t of templates) {
+    const names = Object.keys(t.pools).sort();
+    const used = new Set<string>();
+    for (let n = 0; n < perTemplate; n++) {
+      const rng = streamFor(seed, `chain:${t.id}~${n}`);
+      let pick: Record<string, string> = {};
+      for (let tries = 0; tries < 8; tries++) {
+        pick = {};
+        for (const k of names) { const pool = t.pools[k]; pick[k] = pool.length ? pool[rng.int(pool.length)] : ''; }
+        if (!used.has(JSON.stringify(pick))) break;
+      }
+      used.add(JSON.stringify(pick));
+      const fill = (text: string) => text.replace(POOL_SLOT, (m, k: string) => (k in pick ? pick[k] : m));
+      out.push({
+        id: `${t.id}~${n}`, title: fill(t.title), where: t.where, start: t.start,
+        ...(t.tags ? { tags: t.tags.slice() } : {}), ...(t.requires ? { requires: t.requires } : {}),
+        steps: t.steps.map(st => ({
+          id: st.id, title: fill(st.title), text: fill(st.text),
+          choices: st.choices.map(c => ({
+            ...c, label: fill(c.label), ...(c.needLabel ? { needLabel: fill(c.needLabel) } : {}),
+            outcomes: c.outcomes.map(o => ({ ...o, text: fill(o.text) })),
+          })),
+        })),
+      });
+    }
+  }
+  return out;
 }

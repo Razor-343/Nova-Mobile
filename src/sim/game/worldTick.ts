@@ -12,6 +12,7 @@ import { warDay, warBulletin, applyWarEffort, claimants } from './war';
 import { eventsDay } from './worldEvents';
 import { pruneDepth } from './market';
 import { commitCrime, decayBounties, legalStatus, valueOfSize } from './law';
+import { registerCodexHandlers } from './codex';
 
 let ticking = false;
 
@@ -65,11 +66,12 @@ function onArrive(sysId: number): void {
   if (s?.capital && f && !f.pirate && legalStatus(s.faction) === 'wanted') commitCrime('trespass', s.faction, sysId);
 }
 
-/** Subscribes the world's bus handlers (player kills -> war and law, arrivals -> tick). Returns the unsubscribe function. */
+/** Subscribes the world's bus handlers (player kills -> war and law, arrivals -> tick, docking and arrival -> codex). Returns the unsubscribe function. */
 export function registerWorldHandlers(): () => void {
   const offs = [
     bus.on('shipDestroyed', e => { if (e.byPlayer) onPlayerKill(e.faction, e.size); }),
     bus.on('jumpArrived', e => onArrive(e.systemId)),
+    registerCodexHandlers(),
   ];
   return () => { for (const o of offs) o(); };
 }

@@ -8,6 +8,8 @@ import { emptyXp, noteRepChange, perkFx, hullAccess, repUnlocks, addXp } from '.
 import { XP } from '../../content/data/progression';
 import { LivingState, livingDefaults } from './living';
 import { syncWorld } from './worldTick';
+import { StoryState, storyDefaults, repCeiling } from './storyState';
+import { startCodex } from './storyContent';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -57,6 +59,8 @@ export interface Player extends LivingState {
   xp: Record<SkillTrack, number>;
   /** Save v5: average price paid per tonne of cargo held, by commodity, so a sale's profit can earn trade XP. */
   paid: Record<string, number>;
+  /** Save v7 (ISL-50): campaign, codex, rivals and event-chain progress (storyState.ts). */
+  story: StoryState;
 }
 
 export interface Stats {
@@ -111,14 +115,15 @@ export function newPlayer(name: string, startSys: number): Player {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
     day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
-    xp: emptyXp(), paid: {}, ...livingDefaults(1),
+    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(),
   };
+  P.story.codex = startCodex();
   void autoFit;
   return P;
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {
@@ -168,11 +173,18 @@ export function rep(f: string): number { return P.rep[f] ?? 0; }
 export function adjustRep(f: string, d: number) {
   if (!FACTION[f]) return;
   const before = P.rep[f] ?? 0;
-  P.rep[f] = clamp(before + d, -100, 100);
+  P.rep[f] = Math.min(clamp(before + d, -100, 100), repCeiling(P.story, f));
   bus.emit('repChanged', { faction: f, delta: d }); noteRepChange(f, before, P.rep[f]);
   // Hurting a faction pleases its enemies a little, and the reverse.
   for (const e of FACTION[f].enemies) if (FACTION[e] && !FACTION[e].pirate) {
-    const b = P.rep[e] ?? 0; P.rep[e] = clamp(b - d * 0.25, -100, 100); bus.emit('repChanged', { faction: e, delta: -d * 0.25 }); noteRepChange(e, b, P.rep[e]);
+    const b = P.rep[e] ?? 0; P.rep[e] = Math.min(clamp(b - d * 0.25, -100, 100), repCeiling(P.story, e)); bus.emit('repChanged', { faction: e, delta: -d * 0.25 }); noteRepChange(e, b, P.rep[e]);
+  }
+}
+/** Pulls every standing down to its story ceiling (storyState.repCeiling), announcing each change. No knock-on to enemies. */
+export function applyRepCeilings() {
+  for (const f in P.rep) {
+    const cap = repCeiling(P.story, f), before = P.rep[f];
+    if (before > cap) { P.rep[f] = cap; bus.emit('repChanged', { faction: f, delta: cap - before }); noteRepChange(f, before, cap); }
   }
 }
 export function repLabel(v: number): string {
