@@ -1,4 +1,4 @@
-import type { EventChain } from '../schema';
+import type { EventChain } from '../../schema';
 
 // Derelict-boarding chains. `static` is the original authored chain and stays first.
 export const DERELICT_CHAINS: EventChain[] = [
