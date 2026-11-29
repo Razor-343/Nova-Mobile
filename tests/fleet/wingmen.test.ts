@@ -138,6 +138,14 @@ describe('budget and determinism with a full fleet', () => {
     }
     const a = full(5); expect(a.ships.length).toBe(MAX_SHIPS);
   });
+  it('no body goes non-finite in the full fleet battle, even once a ship\'s RCS is shot away', () => {
+    // A NaN body hashes by its raw bits, whose sign V8 doesn't keep stable between tiers: the same seed then hashed differently in CI.
+    const a = full(7); a.orderAllWings('attack');
+    const bad = () => a.ships.filter(s => s.body.alive && ![s.body.x, s.body.y, s.body.vx, s.body.vy, s.body.angle, s.body.angVel, s.body.reactionMass, s.body.input.turn].every(Number.isFinite));
+    let rcsLost = false;
+    for (let t = 0; t < 600; t++) { run(a, 1); expect(bad()).toEqual([]); rcsLost ||= a.ships.some(s => s.body.alive && s.body.thrusters?.rcs === 0); }
+    expect(rcsLost).toBe(true);
+  });
   it('same seed and inputs give the same hash with a 4-wingman fleet', () => {
     const h = (seed: number) => { const a = full(seed); a.orderAllWings('attack'); run(a, 600); return a.stateHash(); };
     expect(h(7)).toBe(h(7)); expect(h(7)).not.toBe(h(8));

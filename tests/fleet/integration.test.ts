@@ -8,6 +8,7 @@ vi.mock('../../src/sim/game/war', async orig => { const m = await orig<typeof im
 vi.mock('../../src/sim/game/worldTick', () => ({ syncWorld: () => { hooks.synced++; }, registerWorldHandlers: () => () => { } }));
 
 import { P } from '../../src/sim/game/state';
+import type { SimShip } from '../../src/sim/game/arena';
 import { SIM_DT } from '../../src/sim/units';
 import { PARKED } from '../combat/scenarios';
 import { fleetArena, run, wings, dist } from './helpers';
@@ -28,9 +29,11 @@ describe('law spawns', () => {
   it('wingmen do not start a fight with the law but defend themselves against it', () => {
     const a = fleetArena(2); a.orderAllWings('attack');
     const cop = a.spawn('patrol', 'concord', PARKED.x + 900, PARKED.z); cop.law = true; cop.angry = true; cop.hull = 1e6; a.target = cop;
-    cop.ai!.tgt = a.player; run(a, 60 * 10);
+    // Pin the cop's target each step: left alone its AI soon retargets a wingman, which they rightly answer.
+    const chase = (t: SimShip, steps: number) => { for (let i = 0; i < steps; i++) { cop.ai!.tgt = t; run(a, 1); } };
+    chase(a.player, 60 * 10);
     expect(wings(a).every(s => s.wing!.tgt !== cop)).toBe(true);
-    cop.ai!.tgt = wings(a)[0]; run(a, 60 * 2); // it turns on a wingman: now they return fire
+    chase(wings(a)[0], 60 * 2); // it turns on a wingman: now they return fire
     expect(wings(a).some(s => s.wing!.tgt === cop)).toBe(true);
   });
   it('summonPolice drops hunting police near the player', () => {

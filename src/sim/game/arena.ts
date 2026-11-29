@@ -624,6 +624,8 @@ export class Arena {
   /** Rotate toward an angular rate using RCS torque (the sim's `turn` axis), within the available torque. */
   private spin(s: SimShip, wantW: number, dt: number): void {
     const b = s.body, t = b.thrusters!; const torqueMax = t.rcs * b.radius;
+    // RCS shot away: no torque to command (and 0/0 would feed NaN into the body, breaking determinism hashes).
+    if (!(torqueMax > 0)) { b.input.turn = 0; return; }
     b.input.turn = clamp((wantW - b.angVel) * b.inertia / (dt * torqueMax), -1, 1);
   }
   private turnTo(s: SimShip, face: number, rate: number, dt: number): number {
