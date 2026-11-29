@@ -215,15 +215,110 @@ export interface Choice { label: string; need?: string; needLabel?: string; cost
 export interface GameEvent { id: string; where: 'ruins' | 'wild' | 'derelict'; title: string; text: string; choices: Choice[]; }
 
 /** An outcome that may lead on to another step of the chain. No `next` ends the chain. */
-export interface ChainOutcome extends Outcome { next?: string; }
-export interface ChainChoice { label: string; need?: string; needLabel?: string; cost?: number; outcomes: ChainOutcome[]; }
+export interface ChainOutcome extends Outcome { next?: string; effects?: Effects; }
+export interface ChainChoice { label: string; need?: string; needLabel?: string; cost?: number; requires?: Requires; outcomes: ChainOutcome[]; }
 export interface ChainStep { id: string; title: string; text: string; choices: ChainChoice[]; }
 export interface EventChain {
   id: string; title: string;
   where: 'ruins' | 'wild' | 'derelict' | 'any';
+  /** M5: gate for the chain being offered at all, and a tag list the generator and codex can match on. */
+  requires?: Requires; tags?: string[];
   /** Step id where the chain begins. Every other step must be reachable from here (else it is an orphan). */
   start: string;
   steps: ChainStep[];
+}
+
+// ---------------------------------------------------------------- M5: campaign, codex, rivals, chain templates (ISL-26)
+// Design 7.2-7.3 and Addendum A1. All of it is data; the engine lives in src/sim/game/campaign.ts. Original writing only.
+
+/** Condition on the player's state. Every present key must hold (AND). Flags are plain strings stored in Player.story.flags. */
+export interface Requires {
+  rep?: Record<string, number>;      // faction id -> minimum reputation
+  repBelow?: Record<string, number>; // faction id -> reputation must be below
+  flags?: string[]; notFlags?: string[];
+  rank?: number;                     // minimum pilot rank (sim/progression.ts)
+  act?: 1 | 2 | 3;                   // campaign act currently reached or passed
+  patron?: string;                   // Act II patron faction id chosen
+  ending?: Ending;
+  credits?: number;
+}
+/** Consequences, applied once, in a fixed order: flags, rep, credits, codex, rivals. */
+export interface Effects {
+  setFlags?: string[]; clearFlags?: string[];
+  rep?: Record<string, number>;      // faction id -> delta
+  credits?: number;
+  codex?: string[];                  // codex entry ids to unlock
+  rival?: { id: string; event: RivalEvent };  // feeds rival memory (see RivalDef)
+  /** Campaign only: set the Act II patron or the ending. */
+  patron?: string; ending?: Ending;
+}
+export type Ending = 'seal' | 'open' | 'faction';
+export type RivalEvent = 'met' | 'spared' | 'killed' | 'fled' | 'robbed' | 'helped' | 'insulted';
+
+/** A named character. `portrait` indexes the procedural portraits (ui/portraits.ts, taken modulo PORTRAITS). */
+export interface Character {
+  id: string; name: string; title: string; faction: string; portrait: number;
+  /** One sentence that sums the character up (design 7.2: speakable in one sentence). */
+  oneLine: string;
+}
+
+export interface DialogueChoice { label: string; requires?: Requires; effects?: Effects; /** node id; omitted = the conversation ends */ next?: string; }
+export interface DialogueNode { id: string; speaker: string; /** Character id, or 'narrator' */ text: string; choices: DialogueChoice[]; }
+
+/** What the player must do after the briefing. `dialogue` missions have no objective: finishing the conversation completes them. */
+export type CampaignObjective =
+  | { kind: 'dialogue' }
+  | { kind: 'deliver'; cargo: string; qty: number; to: SiteRef }
+  | { kind: 'go'; to: SiteRef }
+  | { kind: 'bounty'; target: string /** rival id or generated name */; ship: string; sys: SysRef }
+  | { kind: 'escort'; sys: SysRef; ships: number }
+  | { kind: 'expedition'; sys: SysRef; stages: number; chain?: string }
+  | { kind: 'blockade'; sys: SysRef }
+  | { kind: 'board'; sys: SysRef; ship: string }
+  | { kind: 'battle'; sys: SysRef; waves: number };
+/** Systems and sites are seeded, so missions name a rule instead of an id: `near` the giver, in a `faction`'s space, or the `gate` region. */
+export type SysRef = { rule: 'near' | 'faction' | 'frontier' | 'gate'; faction?: string; jumps?: number };
+export type SiteRef = { rule: 'giver' | 'faction' | 'frontier' | 'gate'; faction?: string };
+
+export interface CampaignMission {
+  id: string; act: 1 | 2 | 3; order: number; title: string; summary: string; giver: string;
+  requires: Requires;
+  /** Dialogue shown when offered/accepted (`brief`) and when the objective is met (`debrief`). Node ids are unique across the mission. */
+  brief: { start: string; nodes: DialogueNode[] };
+  debrief: { start: string; nodes: DialogueNode[] };
+  objective: CampaignObjective;
+  reward: { credits: number; rep?: Record<string, number>; xp?: number };
+  /** Applied when the debrief ends. Choice effects inside the dialogue apply immediately. */
+  onComplete?: Effects;
+  /** Failing (timeout, dying, abandoning) is allowed; the mission becomes offerable again unless `noRetry`. */
+  noRetry?: boolean;
+}
+
+export type CodexCategory = 'faction' | 'maker' | 'precursor' | 'star' | 'commodity' | 'character' | 'place';
+export interface CodexEntry {
+  id: string; category: CodexCategory; title: string; text: string;
+  /** How it unlocks: `scan` (a star class or body kind id), `relic`, `campaign` (by Effects.codex), `faction` (first dealing) or `start`. */
+  unlock: { by: 'start' | 'scan' | 'relic' | 'campaign' | 'faction' | 'visit'; key?: string };
+}
+
+/** A named rival pilot template. Instances are seeded from the galaxy seed + id; memory is stored per rival in Player.story.rivals. */
+export interface RivalDef {
+  id: string; name: string; callsign?: string; faction: string; portrait: number; ship: string; mods?: string[];
+  oneLine: string;
+  /** Lines chosen by memory state; every list needs >= 2 lines so repeat meetings do not repeat. */
+  lines: { first: string[]; spared: string[]; killedAlly?: string[]; robbed: string[]; helped: string[]; fled: string[]; beaten: string[] };
+  /** Home regions: faction ids whose space they patrol. */
+  patrols: string[];
+}
+/** Per-rival memory stored in the save. */
+export interface RivalMemory { met: number; spared: number; fled: number; robbed: number; helped: number; insulted: number; killed: boolean; lastSys: number; lastDay: number; grudge: number /* -100..100 */; }
+
+/** An authored chain template the generator reassembles: slots are filled from seeded pools so one template yields many valid chains. */
+export interface ChainTemplate {
+  id: string; title: string; where: 'ruins' | 'wild' | 'derelict' | 'any'; tags?: string[]; requires?: Requires;
+  /** Named pools; `{pool}` in any text is replaced from the seeded pick. */
+  pools: Record<string, string[]>;
+  start: string; steps: ChainStep[];
 }
 
 // ---------------------------------------------------------------- the pack
@@ -238,4 +333,10 @@ export interface ContentPack {
   ammo: AmmoRecord[];
   events: GameEvent[];
   chains: EventChain[];
+  /** M5 (ISL-26). */
+  characters: Character[];
+  campaign: CampaignMission[];
+  codex: CodexEntry[];
+  rivals: RivalDef[];
+  chainTemplates: ChainTemplate[];
 }
