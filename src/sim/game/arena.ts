@@ -188,6 +188,8 @@ export class Arena {
   input = { jx: 0, jy: 0, jmag: 0, left: false, right: false, up: false, fire: false, fire2: false, touchAim: false };
   /** Flight assist (player). Off = pure Newtonian drift. */
   assist = true;
+  /** Fraction of max hull the player cannot be pushed below (the tutorial opener is a lesson, not a test); 0 = off. Enforced per hit, so a slow frame cannot let a volley through. */
+  hullFloor = 0;
   /** Ambient traffic and ambushes; scripted engagements switch it off. */
   ambient = true;
   target: SimShip | SimRoid | null = null;
@@ -1567,6 +1569,7 @@ export class Arena {
       }
       reactToHit(s, by, this.rng.next());
     }
+    if (s.isPlayer && this.hullFloor > 0) s.hull = Math.max(s.hull, s.st.hullMax * this.hullFloor);
     if (s.hull <= 0) this.kill(s, by);
   }
 

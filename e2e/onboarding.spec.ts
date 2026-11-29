@@ -51,7 +51,7 @@ test('a fresh profile completes the cold open and the mentor flow without errors
   await waitStep(page, 'fire'); expect(await coachText(page)).toContain('FIRE'); expect(await page.evaluate(() => (window as any).__game.world.assist)).toBe(true);
   await holdUntilNext(page, 'Space', 'fire');
   await waitStep(page, 'pd'); expect(await coachText(page)).toContain('point defence');
-  await waitStep(page, 'escape', 90000); expect(await coachText(page)).toContain('jump out');
+  await waitStep(page, 'escape'); expect(await coachText(page)).toContain('jump out');
   // The software renderer is slow, so clear the raiders ourselves rather than waiting out the scripted timer.
   await page.evaluate(() => { const w = (window as any).__game.world; for (const s of w.ships) if (!s.isPlayer && s.faction === 'redwake') w.arena.damage(s, 1e9, null, null); });
   // The forced escape jump lands in the mentor's system.

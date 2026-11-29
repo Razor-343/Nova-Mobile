@@ -75,6 +75,7 @@ export function skipTutorial(): void {
 
 function enterStep(from = ''): void {
   const tt = tut(); const step = tt.step; shownStep = '';
+  if (arena()) arena().hullFloor = inColdOpen(tt) ? 0.4 : 0;
   if (step === 'thrust') arena().assist = false; // the Newtonian lesson: no braking until the player lets go and sees the drift
   if (step === 'drift') { coastT = 0; coastV = 0; }
   if (step === 'fire') { arena().assist = true; app.toast(t('tut.assistOn')); spawnRaiders(); }

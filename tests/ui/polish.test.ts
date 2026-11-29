@@ -70,3 +70,12 @@ describe('touch aim assist', () => {
     expect(fresh().input.touchAim).toBe(false);
   });
 });
+
+describe('tutorial hull floor', () => {
+  it('a single heavy hit cannot kill the player while the floor is on, and can once it is off', () => {
+    const a = fresh(); const p = a.player; const max = p.st.hullMax;
+    a.hullFloor = 0.4; a.damage(p, max * 10, null, null);
+    expect(p.dead).toBe(false); expect(p.hull).toBeGreaterThanOrEqual(max * 0.4);
+    a.hullFloor = 0; a.damage(p, max * 10, null, null); expect(p.dead).toBe(true);
+  });
+});
