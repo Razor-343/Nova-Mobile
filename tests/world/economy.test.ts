@@ -16,9 +16,9 @@ let site: ReturnType<typeof lawfulMarket>;
 beforeEach(() => { fresh(); site = lawfulMarket(); P.credits = 1e7; });
 
 describe('market depth', () => {
-  it('selling 200 t of ferrous ore crashes the local price; it recovers over days', () => {
-    const p0 = price(site, 'ferrous', P.day);
-    P.cargo.ferrous = 200; sellCommodity(site, 'ferrous', 200);
+  it('selling a market\'s depth of ferrous ore crashes the local price; it recovers over days', () => {
+    const p0 = price(site, 'ferrous', P.day), q = Math.ceil(depthScale(site, 'ferrous'));
+    P.cargo.ferrous = q; sellCommodity(site, 'ferrous', q);
     const crashed = price(site, 'ferrous', P.day);
     expect(crashed).toBeLessThan(p0 * 0.45);
     expect(price(site, 'ferrous', P.day + DEPTH.halfLife)).toBeGreaterThan(crashed);
@@ -28,11 +28,17 @@ describe('market depth', () => {
     recordTrade(site, 'ferrous', 1e6, 'sell'); expect(price(site, 'ferrous', P.day) / undisturbedPrice(site, 'ferrous', P.day)).toBeCloseTo(DEPTH.min, 1);
     recordTrade(site, 'food', 1e6, 'buy'); expect(price(site, 'food', P.day) / undisturbedPrice(site, 'food', P.day)).toBeCloseTo(DEPTH.max, 1);
   });
-  it('big trades are priced tonne by tonne: 200 t earn less than 200 x the first tonne, buying raises the price', () => {
-    const one = tradeQuote(site, 'ferrous', 1, 'sell').total, all = tradeQuote(site, 'ferrous', 200, 'sell').total;
-    expect(all).toBeLessThan(one * 200 * 0.8);
-    const p0 = price(site, 'food', P.day); buyCommodity(site, 'food', 20); expect(price(site, 'food', P.day)).toBeGreaterThan(p0);
+  it('big trades are priced tonne by tonne: a depth\'s worth earns less than that many x the first tonne, buying raises the price', () => {
+    const q = Math.ceil(depthScale(site, 'ferrous'));
+    const one = tradeQuote(site, 'ferrous', 1, 'sell').total, all = tradeQuote(site, 'ferrous', q, 'sell').total;
+    expect(all).toBeLessThan(one * q * 0.8);
+    const p0 = price(site, 'food', P.day); buyCommodity(site, 'food', Math.ceil(depthScale(site, 'food') / 10)); expect(price(site, 'food', P.day)).toBeGreaterThan(p0);
     expect(P.depth[`${site.id}|food`].v).toBeLessThan(0);
+  });
+  it('dear goods have thinner markets than bulk goods, and big ports are deeper than small settlements', () => {
+    expect(depthScale(site, 'luxuries')).toBeLessThan(depthScale(site, 'ferrous') / 5);
+    const at = (kind: string) => depthScale({ ...site, kind } as typeof site, 'food');
+    expect(at('city')).toBeGreaterThan(at('station')); expect(at('station')).toBeGreaterThan(at('colony')); expect(at('colony')).toBeGreaterThan(at('outpost'));
   });
   it('a buy-then-sell round trip at one market never makes money', () => {
     for (const c of ['food', 'ferrous', 'electronics']) {

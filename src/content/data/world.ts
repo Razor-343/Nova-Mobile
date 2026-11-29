@@ -37,13 +37,15 @@ export const EVENTS: { chance: number; maxActive: number; kinds: Record<WorldEve
 
 /**
  * Market depth (10.2): a market absorbs `scale` t of a commodity worth `refBase` before its price moves by a factor of e;
- * dearer goods have thinner markets (scale x (refBase / base)^valueExp). Selling 200 t of ferrous ore at a station
- * takes its price to exp(-200/200) = 37%; luxuries move as far after ~65 t.
+ * dearer goods have thinner markets (scale x (refBase / base)^valueExp). Selling ~1900 t of ferrous ore at a station
+ * takes its price to 37%; luxuries move as far after ~130 t. Big ports are deep enough to fill a bulk hauler with cheap
+ * goods, while dear goods in a small hold saturate quickly (ISL-43: the trader ladder pays off with the hull size, and
+ * the starter hold no longer doubles its money per run).
  */
 export const DEPTH = {
-  scale: 180, refBase: 55, valueExp: 0,
-  siteScale: { city: 2.8, station: 1, colony: 0.6, outpost: 0.45, dig: 0.5 } as Record<string, number>,
-  halfLife: 2.5,             // days for a pushed market to recover half way
+  scale: 180, refBase: 160, valueExp: 1.2,
+  siteScale: { city: 8.4, station: 3, colony: 0.6, outpost: 0.45, dig: 0.5 } as Record<string, number>,
+  halfLife: 3,               // days for a pushed market to recover half way
   min: 0.35, max: 2.5,       // price never leaves 35%..250% of the undisturbed price
   pruneBelow: 0.5,           // t; the tick drops entries that have recovered to within this
   maxEntries: 400,
