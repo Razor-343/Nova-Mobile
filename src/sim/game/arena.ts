@@ -1784,7 +1784,7 @@ export class Arena {
   private acquireHostile(): void {
     const p = this.player; let best: SimShip | null = null, bd = 6000 ** 2;
     for (const s of this.ships) {
-      if (s === p || s.dead || s.ally || !this.hostile(p, s)) continue;
+      if (s === p || s.dead || s.ally || !this.hostile(p, s) || !this.tracked(p, s)) continue;
       const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < bd) { bd = d; best = s; }
     }
     if (best) { this.target = best; bus.emit('lockOn', { targetId: String(best.id), kind: 'ship', hostile: true }); }

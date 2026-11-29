@@ -57,3 +57,23 @@ for (const vp of [{ name: 'portrait', width: 360, height: 640 }, { name: 'deskto
     expect(errors).toEqual([]);
   });
 }
+
+test('first-run key toast does not cover the combat HUD at 360x640', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.addInitScript(() => { try { localStorage.setItem('driftline.settings.quality', 'low'); localStorage.removeItem('driftline.hudkey.seen'); } catch { /* ignore */ } });
+  await page.goto('http://localhost:5191/?debug');
+  await page.getByText('New game').click();
+  const toast = page.locator('#toast div', { hasText: 'SHLD shield' });
+  await expect(toast).toBeVisible({ timeout: 10_000 });
+  const tb = (await toast.boundingBox())!;
+  for (const s of ['#cmb', '#btns button']) for (const l of await page.locator(s).all()) if (await l.isVisible()) expect(overlaps(tb, (await l.boundingBox())!), `toast overlaps ${s}`).toBe(false);
+});
+
+test('mouse input after touch turns aim assist back off', async ({ page }) => {
+  test.setTimeout(240_000);
+  await start(page, { width: 1280, height: 720 }, true);
+  expect(await page.evaluate(() => (window as any).__game.world.input.touchAim)).toBe(true);
+  await page.mouse.move(600, 300); await page.mouse.down(); await page.mouse.up();
+  expect(await page.evaluate(() => (window as any).__game.world.input.touchAim)).toBe(false);
+});

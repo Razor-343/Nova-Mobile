@@ -54,6 +54,12 @@ describe('touch aim assist', () => {
       expect(a.target === near, `touch=${touch}`).toBe(touch);
     }
   });
+  it('auto-lock skips contacts fire control cannot track: unseen-near loses to visible-far', () => {
+    const a = fresh(); const unseen = addRaider(a, a.player.x + 1500, a.player.z), seen = addRaider(a, a.player.x + 2500, a.player.z);
+    a.player.combat.seen.set(seen.id, 1e9); expect(a.tracked(a.player, unseen)).toBe(false);
+    a.input.touchAim = true; a.input.fire = true; a.step(SIM_DT);
+    expect(a.target === seen).toBe(true);
+  });
   it('the touch gimbal is wider than the keyboard one, and the lead point leads a crossing target', () => {
     expect(TOUCH_GIMBAL).toBeGreaterThan(GIMBAL);
     const a = fresh(); a.player.vx = a.player.vz = 0; const r = addRaider(a, a.player.x + 600, a.player.z); r.vz = 40; a.target = r;

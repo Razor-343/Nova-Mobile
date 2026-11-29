@@ -122,7 +122,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .ginfo { display:flex; justify-content:space-between; gap:10px; padding:10px 14px; border-top:1px solid var(--line); }
 .ginfo .col.r { flex-direction:row; flex-wrap:wrap; justify-content:flex-end; max-width:170px; }
 @media (max-height:480px) { #btns .fire { width:70px; height:70px; } #btns .mid { width:52px; height:52px; } #radar { width:92px; height:92px; } #lcol { width:150px; } .hb { margin-bottom:2px; } }
-@media (max-width:720px) { #toast { left:50%; transform:translateX(-50%); bottom:calc(252px + var(--sb)); width:92vw; align-items:center; } #lcol { width:128px; } #radar { width:96px; height:96px; }
+@media (max-width:720px) { #toast { left:50%; transform:translateX(-50%); bottom:calc(284px + var(--sb)); width:92vw; align-items:center; } #lcol { width:128px; } #radar { width:96px; height:96px; }
   #tgt, #navbox { left:auto; right:calc(8px + var(--sr)); transform:none; text-align:right; min-width:120px; max-width:60vw; } #tgt { top:calc(112px + var(--st)); } #navbox { top:calc(176px + var(--st)); } .mkt td { padding:5px 2px; } .mkt .acts .b { padding:6px 7px; margin:2px 0 2px 2px; font-size:11px; } }
 
 /* ---------- Combat HUD (ISL-34) ---------- */

@@ -79,8 +79,8 @@ export function initHud(world: World) {
   };
   $('hud').addEventListener('click', e => { const el = (e.target as HTMLElement).closest('[data-h]') as HTMLElement; if (el) tap[el.dataset.h!](); });
   $('radar').addEventListener('click', systemScreen);
-  // Touch input switches on aim assist (wider gimbal, auto-lock on FIRE, lead marker); mouse and keyboard play is unchanged.
-  window.addEventListener('pointerdown', e => { if (e.pointerType !== 'mouse') w.input.touchAim = true; }, true);
+  // Touch input switches on aim assist (wider gimbal, auto-lock on FIRE, lead marker); the latest mouse or key input switches it off again.
+  window.addEventListener('pointerdown', e => { w.input.touchAim = e.pointerType !== 'mouse'; }, true);
   window.addEventListener('keydown', () => { w.input.touchAim = false; }, true);
   $('stat').addEventListener('click', () => app.toast(i18n('hud.key')));
   if (!localStorage.getItem(KEY_SEEN)) { try { localStorage.setItem(KEY_SEEN, '1'); } catch { /* private mode */ } setTimeout(() => app.toast(i18n('hud.key')), 1500); }
