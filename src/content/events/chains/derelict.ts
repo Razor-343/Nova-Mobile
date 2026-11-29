@@ -1,8 +1,7 @@
 import type { EventChain } from '../schema';
 
-// Authored multi-step event chains. A chain is a graph of steps; an outcome's `next` names the step it leads to,
-// and an outcome without `next` ends the chain. The validator checks links resolve and every step is reachable.
-export const CHAINS: EventChain[] = [
+// Derelict-boarding chains. `static` is the original authored chain and stays first.
+export const DERELICT_CHAINS: EventChain[] = [
   { id: 'static', title: 'A Voice in the Static', where: 'derelict', start: 'hail',
     steps: [
       { id: 'hail', title: 'A Voice in the Static',
