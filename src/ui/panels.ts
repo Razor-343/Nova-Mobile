@@ -4,13 +4,13 @@ import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
 import { FACTION, YARD_VARIANTS, MAKER_MODULES, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
-import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
+import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, flagCrewFx, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
 import { save, hasSave, wipeSave, saveManual, loadManual, saveManager } from '../save/store';
 import { setPlayer } from '../sim/game/state';
 import { bus } from '../core/events';
 import { t } from '../core/i18n';
 import { QUALITIES, getQuality, setQuality } from '../core/quality';
-import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, sellModule, payLandingFee, customsCheck } from '../sim/game/economy';
+import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, payLandingFee, customsCheck } from '../sim/game/economy';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import { nextChain, startChain, chooseChain, chainView, OutcomeReport, ChainView } from '../sim/game/chains';
@@ -28,6 +28,10 @@ import { RNG, cr, fmt, hex, hashStr, clamp, esc } from '../core/util';
 import { btn, bar, facTag, accentOf, tabIcon } from './widgets';
 import { marketView, noteMarketVisit } from './market';
 import { outfitView, modInfo, fitSummary } from './outfitter';
+import { storageView } from './storagePanel';
+import { crewView } from './crewPanel';
+import { assetsView } from './assetsPanel';
+import { initHoldingsActs } from './holdingsActs';
 import { shipyardView, syncTurntable, disposeTurntable } from './shipyard';
 import { rankCard, skillsView, standingView, unlockList } from './progressView';
 import { repTier, REP_TIER_NAME } from '../sim/progression';
@@ -195,7 +199,7 @@ const SITE_KIND = new Proxy({} as Record<string, string>, { get: (_, k) => t('si
 acts.close = () => { save(); close(); };
 acts.scan = () => {
   const st = stats(); const b = body; const sys = galaxy()[b.sysId];
-  const val = Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * (sys.faction === 'none' ? 2.2 : 1));
+  const val = Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * flagCrewFx().scan * (sys.faction === 'none' ? 2.2 : 1));
   P.scanned[b.id] = st.scan; P.data += val;
   bus.emit('scannerPing', { x: app.world.player.x, z: app.world.player.z });
   msgs = [`Survey complete. Data worth about ${cr(val)} to a cartographer.`];
@@ -244,10 +248,12 @@ function land(s: Site) {
 function siteScreen(): string {
   const s = site; const tabsAvail = ['overview', ...['market', 'outfit', 'shipyard', 'missions', 'bar', 'explore'].filter(t => s.services.includes(t) || (t === 'market' && s.services.includes('black')))];
   if (s.services.some(x => ['repair', 'fuel', 'carto', 'refine', 'drill'].includes(x))) tabsAvail.splice(1, 0, 'services');
+  if (s.services.some(x => ['market', 'outfit', 'shipyard', 'bar', 'repair'].includes(x))) tabsAvail.push('storage'); // ISL-55: storage, parked ships
+  if (s.services.includes('bar')) tabsAvail.push('crew');                                                         // ISL-55: crew and fleet roles
   const names = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.tab.' + String(k)) });
   const hint = hintTab();
   const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${tabIcon(t)}<span>${names[t]}</span></button>`).join('')}</nav>`;
-  const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore };
+  const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore, storage: () => storageView(s), crew: () => crewView(s) };
   const sys = galaxy()[s.sysId];
   return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${P.day}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
 }
@@ -354,10 +360,8 @@ acts.sell = v => { const [id, q] = v.split('|'); if ((P.cargo[id] || 0) <= 0 || 
 // outfitter: see outfitter.ts
 acts.slot = v => { slotTab = v as Slot; };
 acts.fit = id => { if (!installModule(id)) return; app.world.refit(); msgs = []; };
-acts.unfit = i => {
-  const why = sellModule(+i); if (why) { msgs = [why]; return; }
-  app.world.refit(); msgs = [];
-};
+// unfit, sellfit, storage, crew and assets actions: see holdingsActs.ts (unfit now moves the module to storage; selling is explicit)
+initHoldingsActs(acts, { site: () => site, say: m => { msgs = [m]; }, refit: () => app.world.refit(), wingsChanged: () => crewChanged(), save });
 
 // shipyard: see shipyard.ts
 function tShipyard(): string { const y = shipyardView(site, yardPreview?.id ?? null); yardPreview = y.preview; return y.html; }
@@ -536,7 +540,7 @@ acts.evdone = () => { msgs = []; cv = null; cvDone = false; open(evBack); };
 let mtab = 'ship';
 export function menuScreen(t = 'ship') { mtab = t; if (t === 'codex') openCodex(); open(menuRender); }
 function menuRender(): string {
-  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'missions', 'factions', 'codex', 'log', 'game'].map(k => [k, t('menu.tab.' + k) + (k === 'codex' && newCodexCount() ? ` (${t('codex.newN', { n: newCodexCount() })})` : '')]));
+  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'assets', 'missions', 'factions', 'codex', 'log', 'game'].map(k => [k, t('menu.tab.' + k) + (k === 'codex' && newCodexCount() ? ` (${t('codex.newN', { n: newCodexCount() })})` : '')]));
   const tabs = `<nav class="tabs">${Object.keys(names).map(t => `<button class="${t === mtab ? 'on' : ''}" data-a="mtab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
   let h = '';
   const st = stats();
@@ -551,6 +555,8 @@ function menuRender(): string {
     h = (ids.length ? ids.map(id => `<div class="card site"><div><b>${COMMODITY[id].name}</b><div class="dim">${P.cargo[id]} t · base value ${cr(COMMODITY[id].base * P.cargo[id])}</div></div>${btn('Jettison', 'jett', id, 'sm')}</div>`).join('') : '<p class="dim">The hold is empty.</p>')
       + P.missions.filter(m => m.cargo && m.type !== 'mining').map(m => `<div class="card"><b>${COMMODITY[m.cargo!.id].name}</b><div class="dim">${m.cargo!.qty} t · contract cargo for ${m.destName}</div></div>`).join('')
       + (st.refine >= 0 ? refineCard(0) : '');
+  } else if (mtab === 'assets') {
+    h = assetsView();
   } else if (mtab === 'missions') {
     h = campaignLog() + (P.missions.length ? P.missions.map(m => missionCard(m, btn('Plot route', 'plot', m.destSys, 'sm pri', m.destSys === P.sys ? 'In this system' : '') + btn('Abandon', 'abandon', m.id, 'sm'))).join('') : '<p class="dim">No active contracts. Mission boards are at cities and stations.</p>');
   } else if (mtab === 'factions') {
