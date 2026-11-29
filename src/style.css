@@ -14,7 +14,11 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .ic { width:14px; height:14px; flex:none; vertical-align:-2px; } .ic.lg { width:22px; height:22px; }
 #touch { position:absolute; inset:0; touch-action:none; }
 #lcol { position:absolute; left:calc(8px + var(--sl)); top:calc(8px + var(--st)); width:156px; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
-#stat { text-shadow:0 1px 3px #000; }
+#stat { text-shadow:0 1px 3px #000; pointer-events:auto; cursor:help; }
+.hb .bl { width:34px; font-size:9px; font-weight:700; letter-spacing:.4px; flex:none; }
+#tgt .tx { position:absolute; left:-12px; top:-12px; width:36px; height:36px; border-radius:50%; pointer-events:auto; background:rgba(12,22,40,.88); border:1px solid rgba(110,160,230,.6); color:#dbe6f7; font-size:14px; line-height:1; touch-action:manipulation; }
+#lead { position:absolute; left:0; top:0; width:22px; height:22px; border:2px solid #ffd24a; border-radius:50%; pointer-events:none; display:none; opacity:.9; box-shadow:0 0 6px #000; }
+#lead::after { content:''; position:absolute; left:50%; top:50%; width:4px; height:4px; margin:-2px; background:#ffd24a; border-radius:50%; }
 .hb { display:flex; align-items:center; gap:5px; margin-bottom:3px; color:var(--dim); }
 .hb .ic { width:12px; height:12px; }
 .hb .bar { flex:1; height:7px; background:rgba(20,30,50,.75); border:1px solid rgba(120,150,200,.35); border-radius:4px; overflow:hidden; }
@@ -125,6 +129,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 #cmb { position:absolute; left:calc(8px + var(--sl)); bottom:calc(14px + var(--sb)); width:176px; display:none; flex-direction:column-reverse; gap:5px; text-shadow:0 1px 3px #000; }
 #cmb.active { display:flex; }
 .cb-presets { display:flex; gap:4px; }
+.cb-sum { font-size:11px; font-weight:700; letter-spacing:.3px; white-space:pre-line; line-height:1.25; }
 .cb-presets button, .cb-toggle, .cb-ammo { background:rgba(12,22,40,.78); border:1px solid rgba(110,160,230,.45); border-radius:8px; color:#dbe6f7; font-weight:600; letter-spacing:.4px; touch-action:manipulation; }
 .cb-presets button { flex:1; height:40px; font-size:11px; padding:0 2px; }
 .cb-presets button[aria-pressed="true"] { background:rgba(30,110,140,.85); border-color:var(--acc); color:#fff; }

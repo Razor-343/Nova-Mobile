@@ -138,6 +138,8 @@ export const MISSILE_ID_BASE = 1 << 24;
 const GHOST_OWNER = -7;
 /** Fixed mounts can gimbal this far off the nose to follow a lead solution. */
 export const GIMBAL = 0.25;
+/** Touch aim assist (ISL-49): the player's fixed mounts follow the lead solution from this far off the nose. */
+export const TOUCH_GIMBAL = 0.6;
 /** Hull radius (gu) with radar cross-section 1. */
 export const RCS_RADIUS = 8;
 /** Steps between sensor sweeps. */
@@ -183,7 +185,7 @@ export class Arena {
   /** Visual effects requested by the simulation; the renderer drains this. */
   fx: FxEvent[] = [];
   player!: SimShip;
-  input = { jx: 0, jy: 0, jmag: 0, left: false, right: false, up: false, fire: false, fire2: false };
+  input = { jx: 0, jy: 0, jmag: 0, left: false, right: false, up: false, fire: false, fire2: false, touchAim: false };
   /** Flight assist (player). Off = pure Newtonian drift. */
   assist = true;
   /** Ambient traffic and ambushes; scripted engagements switch it off. */
@@ -722,6 +724,7 @@ export class Arena {
         const k = Math.exp(-0.22 * dt); fin.targetVx = p.vx * k; fin.targetVy = p.vz * k;
       }
     }
+    if (inp.touchAim && (inp.fire || inp.fire2) && !this.target) this.acquireHostile();
     this.fireWeapons(p, inp.fire, inp.fire2, this.target && isShip(this.target) ? this.target : null, dt);
   }
 
@@ -991,7 +994,7 @@ export class Arena {
         const a = speed === Infinity ? Math.atan2(aimAt.z - s.z, aimAt.x - s.x)
           : leadSolution(s.x, s.z, s.vx, s.vz, aimAt.x, aimAt.z, aimAt.vx ?? 0, aimAt.vz ?? 0, 0, 0, speed, this.sol).angle;
         if (m.def.turret) dir = a;
-        else if (Math.abs(angDiff(s.rot, a)) < GIMBAL) dir = a;
+        else if (Math.abs(angDiff(s.rot, a)) < (s.isPlayer && this.input.touchAim ? TOUCH_GIMBAL : GIMBAL)) dir = a;
         else if (!s.isPlayer) continue; // AI trigger discipline: fixed guns hold until the nose is on
         if (m.tracker.target !== aimAt.id) m.tracker.acquire(aimAt.id, this.crng);
         m.tracker.noise = this.aimNoise(s, tgt, dist);
@@ -1773,6 +1776,28 @@ export class Arena {
   }
 
   // ------------------------------------------------------------ targeting
+
+  /** Drop the current target (ISL-49). */
+  clearTarget(): void { this.target = null; }
+
+  /** Touch aim assist: pulling the trigger with nothing targeted locks the nearest tracked hostile in gun range. */
+  private acquireHostile(): void {
+    const p = this.player; let best: SimShip | null = null, bd = 6000 ** 2;
+    for (const s of this.ships) {
+      if (s === p || s.dead || s.ally || !this.hostile(p, s)) continue;
+      const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < bd) { bd = d; best = s; }
+    }
+    if (best) { this.target = best; bus.emit('lockOn', { targetId: String(best.id), kind: 'ship', hostile: true }); }
+  }
+
+  /** Where the player's first gun must aim to hit the target (world x, z), or null with no ship target or no gun. Drives the touch lead marker. */
+  leadPoint(): { x: number; z: number } | null {
+    const p = this.player, t = this.target; if (!t || !isShip(t) || t.dead) return null;
+    const m = p.combat.mounts.find(q => q.role === 'gun' || q.role === 'beam'); if (!m) return null;
+    if (m.role === 'beam') return { x: t.x, z: t.z };
+    const sol = leadSolution(p.x, p.z, p.vx, p.vz, t.x, t.z, t.vx, t.vz, 0, 0, m.spec.muzzleSpeed, this.sol);
+    return sol.t < 0 ? null : { x: sol.x, z: sol.y };
+  }
 
   cycleTarget(hostileOnly = false): void {
     const p = this.player;

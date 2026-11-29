@@ -93,6 +93,8 @@ export class World {
   jumpCost() { return this.arena.jumpCost(); }
   startJump() { this.arena.startJump(); }
   cycleTarget(hostileOnly = false) { this.arena.cycleTarget(hostileOnly); }
+  clearTarget() { this.arena.clearTarget(); }
+  leadPoint() { return this.arena.leadPoint(); }
   refit() { this.arena.refit(); }
   refuel() { this.arena.refuel(); }
   /** Delta-v left in the player's tank (gu/s). */
