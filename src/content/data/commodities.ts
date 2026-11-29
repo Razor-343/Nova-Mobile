@@ -23,6 +23,9 @@ export const COMMODITIES: Commodity[] = [
 ];
 export const COMMODITY: Record<string, Commodity> = Object.fromEntries(COMMODITIES.map(c => [c.id, c]));
 
+/** Price multipliers where a settlement makes a commodity (out) and where it needs it (in): the trade spread (10.2). */
+export const ECON_SPREAD = { out: 0.8, in: 1.4 };
+
 /** What each kind of settlement makes cheaply (out) and pays extra for (in). */
 export const ECON: Record<string, Economy> = {
   agri: { name: 'Agricultural', out: ['food', 'water', 'biologics', 'textiles'], in: ['machinery', 'medicine', 'electronics', 'polymers'] },

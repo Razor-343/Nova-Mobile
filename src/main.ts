@@ -13,6 +13,7 @@ import { finish } from './sim/game/missions';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
 import { tickRoute } from './ui/routeAuto';
+import { registerWorldHandlers } from './sim/game/worldTick';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -38,6 +39,7 @@ app.startGame = async (name: string | null, skipTutorial = false) => {
   world.on.dead = () => setTimeout(deathScreen, 1400);
   world.on.jumped = () => { save(); app.toast(t('start.arrived', { system: galaxy()[P.sys].name })); };
   world.on.missionDone = m => app.toast(finish(m));
+  registerWorldHandlers();
   world.load(P.sys);
   initHud(world);
   setPersist(save); initTutorial();

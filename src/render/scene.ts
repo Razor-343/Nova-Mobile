@@ -257,7 +257,7 @@ export class World {
     // ships: two merged meshes each (hull, lights)
     for (const s of arena.ships) {
       let m = this.shipMesh.get(s);
-      if (!m) { m = shipMesh(s.def, s.isPlayer ? 'player' : s.faction, this.kit); this.scene.add(m); this.shipMesh.set(s, m); }
+      if (!m) { m = shipMesh(s.def, s.isPlayer ? 'player' : s.ally ? 'ally' : s.faction, this.kit); this.scene.add(m); this.shipMesh.set(s, m); }
       m.userData.f = f;
       const [x, z, rot] = this.interp(s), k = (kick?.get(s) ?? 0) * (m.userData.len as number) * 0.04; // recoil kick: the hull jerks back along its heading
       m.position.set(x - Math.cos(rot) * k, 0, z - Math.sin(rot) * k); m.rotation.y = -rot; m.rotation.x = s.bank;

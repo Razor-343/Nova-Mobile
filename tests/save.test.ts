@@ -19,8 +19,9 @@ describe('migrations', () => {
     expect(p.missions).toHaveLength(1); expect(p.missions[0].destSite).toBe('13:2/0'); expect(p.visited).toEqual([160, 13]); expect(p.sys).toBe(160);
     expect(p.pos).toEqual({ x: 1200, z: -340 }); expect(p.routeTo).toBe(13);
   });
-  it('a v2 save gains the galaxy diff and (as an old save) a finished tutorial', () => {
+  it('a v2 save gains the galaxy diff, (as an old save) a finished tutorial, and the M4 living-galaxy fields', () => {
     const o = migrateRaw({ ...v1(), v: 2, rescues: 3 })!; expect(o.v).toBe(SAVE_VERSION); expect(o.tut.step).toBe('done'); expect(o.rescues).toBe(3); expect(o.diff).toBeTruthy();
+    expect(o.fleet).toEqual([]); expect(o.lastTick).toBe(o.day);
   });
   it('rejects unknown or future versions and survives a throwing migration input', () => {
     expect(migrateRaw({ v: SAVE_VERSION + 1 })).toBeNull(); expect(migrateRaw({ v: 0 })).toBeNull(); expect(migrateRaw(null)).toBeNull();

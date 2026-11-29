@@ -6,6 +6,8 @@ import { bus } from '../../core/events';
 import type { SkillTrack, RepTier } from '../../content/data/progression';
 import { emptyXp, noteRepChange, perkFx, hullAccess, repUnlocks, addXp } from '../progression';
 import { XP } from '../../content/data/progression';
+import { LivingState, livingDefaults } from './living';
+import { syncWorld } from './worldTick';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -17,12 +19,14 @@ export interface Mission {
   minRank?: number;
   /** Faction contract: only offered, and only accepted, at this standing with `faction` or better. */
   exclusive?: RepTier;
+  /** Faction-war contract (design 8.4): completing it moves `faction`'s control in system `sys` by `amount` (see war.ts). */
+  war?: { sys: number; faction: string; amount: number };
 }
 
 /** The player's effect on the seeded galaxy (design 3.5). Small by construction: only changes are stored. */
 export interface GalaxyDiff {
   owner: Record<string, string>;      // system id -> faction that now holds it
-  strength: Record<string, number>;   // system id -> faction strength offset
+  strength: Record<string, number>;   // `${sysId}|${faction}` -> control 0..100 (see living.controlKey)
   destroyed: string[];                // ids of stations that no longer exist
   outposts: { sys: number; body: string; kind: string }[];
 }
@@ -40,7 +44,8 @@ export interface TutProgress {
 }
 export const newTut = (skipped = false): TutProgress => ({ step: skipped ? 'done' : 'steer', skipped, tips: true, seen: [], mentor: null, first: null, intro: [], picked: null, loan: null });
 
-export interface Player {
+/** The save payload. Includes the M4 living-galaxy fields (ISL-25, src/sim/game/living.ts). */
+export interface Player extends LivingState {
   v: number; name: string; credits: number; ship: string; mods: string[];
   cargo: Record<string, number>; hull: number; fuel: number; sys: number;
   rep: Record<string, number>; missions: Mission[]; visited: number[];
@@ -106,14 +111,14 @@ export function newPlayer(name: string, startSys: number): Player {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
     day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
-    xp: emptyXp(), paid: {},
+    xp: emptyXp(), paid: {}, ...livingDefaults(1),
   };
   void autoFit;
   return P;
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {
@@ -204,7 +209,8 @@ export function buyShip(id: string, tech: number): { ok: boolean; msg: string } 
   if (st.cabins < paxUsed()) return { ok: false, msg: `The ${d.name}'s standard fit has too few cabins for your passengers.` };
   const old = computeStats(SHIP[P.ship], P.mods);
   const hullF = clamp(P.hull / old.hullMax, 0, 1), fuelF = clamp(P.fuel / old.fuelMax, 0, 1);
-  addCredits(-net); P.ship = id; P.mods = mods; P.hull = Math.max(1, st.hullMax * hullF); P.fuel = st.fuelMax * fuelF;
+  // A policy covers one ship (insurance.ts): the new hull starts uninsured.
+  addCredits(-net); P.ship = id; P.mods = mods; P.insured = false; P.hull = Math.max(1, st.hullMax * hullF); P.fuel = st.fuelMax * fuelF;
   logLine(`Bought a ${d.name}`);
   return { ok: true, msg: `The ${d.name} is yours. Check the outfitter before you launch.` };
 }
@@ -235,7 +241,7 @@ export function callRescue(): { ok: boolean; msg: string } {
   if (P.fuel >= jc) return { ok: false, msg: 'You have enough fuel to jump. No rescue needed.' };
   const units = Math.min(st.fuelMax, jc * 3) - P.fuel;
   const fee = Math.min(P.credits, Math.round(units * 85 * 2 * perkFx(P).rescueFee));
-  addCredits(-fee); P.fuel += units; P.day += 2; P.rescues++;
+  addCredits(-fee); P.fuel += units; P.day += 2; P.rescues++; syncWorld();
   logLine(`Distress call answered: ${fee.toLocaleString()} cr for ${units.toFixed(1)} fuel`);
   return { ok: true, msg: `A fuel tanker answers your distress call. ${fee ? `Fee ${fee.toLocaleString()} cr` : 'No fee: you had no credits to take'}, ${units.toFixed(1)} fuel delivered, two days lost.` };
 }
@@ -258,6 +264,6 @@ export function skimPass(st: Stats, bodyId: string, r: RNG): { fuel: number; hel
   addXp(P, 'mining', helium * XP.skimPerTonne);
   const dmg = st.heat ? 0 : Math.round(st.hullMax * r.range(0.02, 0.06)); P.hull = Math.max(1, P.hull - dmg);
   const runs = P.day - (P.looted['s' + bodyId + 'd'] ?? -Infinity) >= SKIM_RESET_DAYS ? 0 : (P.depleted['s' + bodyId] || 0);
-  P.depleted['s' + bodyId] = runs + 1; P.looted['s' + bodyId + 'd'] = P.day; P.day += 1;
+  P.depleted['s' + bodyId] = runs + 1; P.looted['s' + bodyId + 'd'] = P.day; P.day += 1; syncWorld();
   return { fuel, helium, dmg };
 }

@@ -1,8 +1,8 @@
 // Full-screen interfaces: orbit, landing sites, stations, market, outfitter, shipyard, missions, maps, ship menu.
 import { app } from './app';
-import { WEAPONS, AMMO } from '../content';
+import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
-import { FACTION, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
+import { FACTION, YARD_VARIANTS, MAKER_MODULES, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
 import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
 import { save, hasSave, wipeSave, saveManual, loadManual, saveManager } from '../save/store';
@@ -14,6 +14,14 @@ import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, 
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import type { GameEvent, Outcome } from '../content/schema';
+import { systemOwner, controlOf } from '../sim/game/war';
+import { legalStatus, payFine, bribe, buyFakeTransponder, startCustomsScan, resolveCustomsScan, CustomsScan, ScanOption } from '../sim/game/law';
+import { newsFor } from '../sim/game/news';
+import { insureShip, deathPayout, settleInsurance } from '../sim/game/insurance';
+import { syncWorld } from '../sim/game/worldTick';
+import { candidates, hire, dismiss, hireBlock, repairWingman, repairCost, hullMaxOf, maxFleetNow, xpForLevel } from '../sim/game/fleet';
+import { ORDER_LABEL } from './fleetHud';
+import { portraitSvg } from './portraits';
 import { RNG, cr, fmt, hex, hashStr, clamp, esc } from '../core/util';
 import { btn, bar, facTag, accentOf, tabIcon } from './widgets';
 import { marketView, noteMarketVisit } from './market';
@@ -101,14 +109,22 @@ acts.new = () => newGame(false);
 acts.newskip = () => newGame(true);
 
 export function deathScreen() {
+  const payout = deathPayout();
   open(() => `<div class="panel title"><div class="logo dead">${t('death.title')}</div><p class="tagline">${t('death.body', { system: galaxy()[P.sys].name })}</p>
-    <div class="col">${hasSave() ? btn(t('death.reload'), 'reload', '', 'big') : ''}${btn(t('death.new'), 'restart')}</div></div>`);
+    ${payout > 0 ? `<p class="tagline">Your policy pays ${fmt(payout)} cr.</p>` : ''}
+    <div class="col">${payout > 0 ? btn('Collect and respawn', 'respawn', '', 'big') : ''}${hasSave() ? btn(t('death.reload'), 'reload', '', 'big') : ''}${btn(t('death.new'), 'restart')}</div></div>`);
 }
+acts.respawn = () => {
+  settleInsurance(); // pays out and ends the policy; the cargo went down with the ship
+  P.hull = stats().hullMax; P.cargo = {}; P.pos = null; P.fuel = Math.max(P.fuel, Math.min(stats().fuelMax, 3));
+  logLine('Ship lost; insurance paid out'); save(); location.reload();
+};
 acts.reload = () => location.reload();
 acts.restart = () => { wipeSave(); location.reload(); };
 
 // ------------------------------------------------------------------ orbit / approach
 
+let scan: CustomsScan | null = null; let chase = '';
 let body: Body; let site: Site; let tab = 'overview'; let msgs: string[] = []; let slotTab: Slot = 'W';
 
 const RES_NAME: Record<string, string> = { ferrous: 'Ferrous ore', rareearth: 'Rare earths', ice: 'Volatile ice', crystal: 'Lattice crystal', helium: 'Helium-3' };
@@ -164,6 +180,9 @@ function orbitScreen(): string {
   } else if (giant) h += '<p class="dim">No surface. Look for stations in orbit.</p>';
   return frame(b.name, kind, h, btn('Break orbit', 'close', '', 'big'));
 }
+/** Day ticks from the UI: every place the calendar moves pays the wingmen for the days that passed. */
+function wages(_from: number) { syncWorld(); }
+function advance(days: number) { const d0 = P.day; P.day += days; wages(d0); }
 const SVC = new Proxy({} as Record<string, string>, { get: (_, k) => t('svc.' + String(k)) });
 const SITE_KIND = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.kind.' + String(k)) });
 
@@ -178,7 +197,7 @@ acts.scan = () => {
 };
 acts.skim = () => {
   bus.emit('skimStarted', {});
-  const st = stats(); const out = skimPass(st, body.id, new RNG(Date.now()));
+  const st = stats(); const d0 = P.day; const out = skimPass(st, body.id, new RNG(Date.now())); wages(d0);
   app.world.player.hull = P.hull;
   const dry = skimEfficiency(body.id) <= 0 && !out.helium ? ' The upper atmosphere is stripped of Helium-3 for now.' : '';
   msgs = [`Skimming pass complete (one day): +${out.fuel.toFixed(1)} fuel${out.helium ? `, +${out.helium} t Helium-3` : ''}${out.dmg ? `. Atmospheric heating cost ${out.dmg} hull.` : '.'}${dry}`];
@@ -192,7 +211,7 @@ acts.drill = () => {
     if (id === 'helium' || rich < 0.05) continue;
     const q = addCargo(id, Math.round(r.range(4, 9) * st.drill * rich * eff)); if (q) got.push(`${q} t ${COMMODITY[id].name}`);
   }
-  P.depleted['d' + key] = runs + 1; P.day += 1;
+  P.depleted['d' + key] = runs + 1; advance(1);
   msgs = [got.length ? `A day of drilling yields ${got.join(', ')}.${eff < 0.5 ? ' The deposit is thinning out.' : ''}` : 'The bore comes up empty.'];
 };
 acts.land = (id: string) => { const s = body.sites.find(x => x.id === id)!; land(s); };
@@ -201,9 +220,11 @@ function land(s: Site) {
   site = s; tab = 'overview'; msgs = [];
   const p = app.world.player; p.vx = p.vz = 0; app.world.refuel();
   if (s.fee) payLandingFee(s.fee);
-  P.day += 1;
+  advance(1);
   bus.emit('docked', { stationId: s.id });
-  const customs = customsCheck(s, Math.random()); if (customs) { msgs.push(customs); showTip({ customs: true }); }
+  scan = startCustomsScan(s, new RNG(`${s.id}|scan|${P.day}|${P.kills}|${Math.round(P.credits)}`).next()); chase = '';
+  if (scan.scanned) { showTip({ customs: true }); if (!scan.options.length) { msgs.push(scan.text); scan = null; } } // else the scan card takes over until resolved
+  else { scan = null; const customs = customsCheck(s, Math.random()); if (customs) { msgs.push(customs); showTip({ customs: true }); } } // law module not scanning: the old check
   if (s.kind === 'ruins') showTip({ ruins: true });
   msgs.push(...arriveAt(s));
   logLine(`Landed at ${s.name}, ${galaxy()[s.sysId].name}`);
@@ -222,7 +243,7 @@ function siteScreen(): string {
   const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${tabIcon(t)}<span>${names[t]}</span></button>`).join('')}</nav>`;
   const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore };
   const sys = galaxy()[s.sysId];
-  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${P.day}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + fn[tab](), btn(t('site.depart'), 'depart', '', 'big'), tabs, accentOf(s.faction));
+  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${P.day}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
 }
 /** After each render of the station screen: keep the shipyard turntable alive on its tab and free it everywhere else. */
 function siteAfter() { if (tab === 'shipyard') syncTurntable(yardPreview, site); else disposeTurntable(); }
@@ -232,6 +253,7 @@ acts.depart = () => {
   const st = stats();
   if (st.powerFree < 0) { msgs = ['Reactor output is below demand. Remove a module or add power before launch.']; return; }
   save(); disposeTurntable();
+  if (chase) { app.world.arena.summonPolice(chase); chase = ''; app.toast('Police are on your tail'); }
   if (body.kind === 'station') close(); else { msgs = []; open(orbitScreen); }
 };
 
@@ -243,7 +265,50 @@ function tOverview(): string {
     ${s.services.includes('market') ? `<div class="row"><span>Economy</span><b>${ECON[s.econ].name}</b></div><div class="row"><span>Exports</span><b>${ECON[s.econ].out.map(c => COMMODITY[c].name).join(', ')}</b></div><div class="row"><span>Pays extra for</span><b>${ECON[s.econ].in.map(c => COMMODITY[c].name).join(', ')}</b></div>` : ''}
     <div class="row"><span>Tech level</span><b>${s.tech}</b></div>
     <div class="row"><span>Facilities</span><b>${s.services.map(x => SVC[x]).join(', ')}</b></div></div>
-    ${f ? `<p class="dim">${f.desc}</p>` : ''}`;
+    ${f ? `<p class="dim">${f.desc}</p>` : ''}${legalCard()}${insuranceCard()}${newsCard()}`;
+}
+
+/** Customs scan minigame (8.5): what the scan found, and the four ways out. */
+function scanCard(): string {
+  if (!scan || !scan.options.length) return '';
+  const o = scan.options, lbl: Record<ScanOption, string> = { comply: `Comply · fine ${fmt(scan.fine)} cr`, bribe: `Bribe · ${fmt(scan.bribeCost)} cr (${Math.round(scan.bribeChance * 100)}%)`, run: 'Run for it', dump: 'Dump the cargo' };
+  return `<div class="card"><h3>Customs scan · ${facTag(scan.faction)}</h3><p>${scan.text}</p>
+    <div class="row"><span>Contraband found</span><b>${scan.illegal} t</b></div>${scan.hidden ? `<div class="row"><span>Kept out of the scan</span><b>${scan.hidden} t</b></div>` : ''}
+    <div class="btns">${o.map(k => btn(lbl[k], 'scanpick', k, k === 'comply' ? 'pri sm' : 'sm', k === 'bribe' && P.credits < scan!.bribeCost ? 'Broke' : '')).join('')}</div></div>`;
+}
+acts.scanpick = v => {
+  const r = resolveCustomsScan(v as ScanOption, new RNG(`${site.id}|scanpick|${P.day}|${v}|${Math.round(P.credits)}`).next());
+  msgs = [r.text]; if (r.hostile) chase = site.faction; scan = null; app.world.arena.syncWingmen();
+};
+
+/** Legal standing with the site's authority (8.5): status, bounty, and the ways to clear it. */
+function legalCard(): string {
+  const f = site.faction; if (!FACTION[f] || FACTION[f].pirate) return '';
+  const st = legalStatus(f), bounty = P.bounty[f] || 0, fake = P.fakeUntil > P.day;
+  const tag = st === 'clean' ? '<span class="tag">Clean</span>' : `<span class="tag warn">${st === 'kos' ? 'Kill on sight' : st[0].toUpperCase() + st.slice(1)}</span>`;
+  const acts_ = [
+    bounty > 0 ? btn(`Pay fine · ${fmt(bounty)} cr`, 'payfine', f, 'pri sm', P.credits < bounty ? 'Broke' : '') : '',
+    st !== 'clean' ? btn('Bribe an official', 'bribe', f, 'sm', P.credits < 1 ? 'Broke' : '') : '',
+    site.services.includes('black') || site.services.includes('bar') ? btn(fake ? `Transponder active to day ${P.fakeUntil}` : 'Buy fake transponder', 'fake', '', 'sm', fake ? ' ' : '') : '',
+  ].join('');
+  return `<div class="card"><h3>Legal standing</h3><div class="row"><span>${FACTION[f].short}</span>${tag}</div>${bounty ? `<div class="row"><span>Bounty</span><b>${fmt(bounty)} cr</b></div>` : ''}${acts_ ? `<div class="btns">${acts_}</div>` : ''}</div>`;
+}
+acts.payfine = f => { msgs = [payFine(f)]; };
+acts.bribe = f => { msgs = [bribe(f, site)]; };
+acts.fake = () => { msgs = [buyFakeTransponder(site)]; };
+
+/** Ship insurance (10.2): offered wherever ships are repaired or sold. */
+function insuranceCard(): string {
+  if (!site.services.includes('repair') && !site.services.includes('shipyard')) return '';
+  const pay = deathPayout();
+  return `<div class="card site"><div><b>Ship insurance</b><div class="dim">${P.insured ? `Policy active: pays ${fmt(pay)} cr if the ship is lost.` : 'No policy. Losing your ship costs you the whole ship.'}</div></div>${btn(P.insured ? 'Insured' : 'Insure ship', 'insure', '', 'sm pri', P.insured ? ' ' : '')}</div>`;
+}
+acts.insure = () => { msgs = [insureShip(site)]; };
+
+/** The station news board: the last week of procedural headlines about here and the galaxy (8.4). */
+function newsCard(): string {
+  const items = newsFor(site.sysId).filter(n => n.day >= P.day - 7).slice(0, 6);
+  return `<div class="card"><h3>This week's news</h3>${items.length ? items.map(n => `<div class="row"><span class="dim">Day ${n.day}</span><span>${esc(n.text)}</span></div>`).join('') : '<p class="dim">A quiet week. Nothing worth a headline.</p>'}</div>`;
 }
 
 function tServices(): string {
@@ -339,8 +404,37 @@ function tBar(): string {
     '"Crystal belts are where the money is. Lock a rock, use a mining laser, and bring a tractor beam."', '"The Hegemony and the Free Holds shoot each other on sight. Pick a side or stay off the border."',
     '"A core drill turns any dead moon into a pay cheque. Land on unclaimed ground and bore."']));
   return `<p>Low light, recycled air, and a dozen conversations that stop when you sit down and start again when you buy a round.</p>${tips.map(t => `<div class="card"><p>${t}</p></div>`).join('')}
+    ${crewSection(s)}
     <div class="card site"><div><b>Buy a round</b><div class="dim">People here remember who is generous.</div></div>${btn('50 cr', 'round', '', 'sm', P.credits < 50 ? 'Broke' : (P.looted['bar' + s.id] === P.day ? 'Already did' : ''))}</div>`;
 }
+/** Wingmen (8.1): the current crew with repair and dismiss, then the pilots on offer this 3-day epoch. */
+function crewSection(s: Site): string {
+  const cap = maxFleetNow();
+  let h = `<h3>Your wingmen · ${P.fleet.length}/${cap}</h3>`;
+  if (!P.fleet.length) h += '<p class="dim">Nobody flies with you yet. Hire a pilot below and they bring their own ship.</p>';
+  for (const w of P.fleet) {
+    const max = hullMaxOf(w), rc = repairCost(w), ship = SHIP[w.ship];
+    h += `<div class="card"><div class="crew">${portraitSvg(w.portrait)}<div class="who"><b>${esc(w.name)}</b> <span class="tag">Lvl ${w.level}</span> <span class="tag">${ORDER_LABEL[w.order]}</span>
+      <div class="dim">${esc(ship.name)} · skill ${w.skill}/10 · ${w.kills} kills · ${fmt(w.wage)} cr/day</div>
+      <div class="row"><span>Hull</span>${bar(w.hull / max, w.hull / max > 0.6 ? '#6fe08a' : w.hull / max > 0.3 ? '#ffc04a' : '#ff5a4a')}</div>
+      <div class="dim">XP ${Math.floor(w.xp)}/${xpForLevel(w.level)}</div></div></div>
+      <div class="btns">${btn(rc ? `Repair · ${fmt(rc)} cr` : 'Repaired', 'wrepair', w.id, 'sm', rc ? (P.credits < rc ? 'Broke' : '') : ' ')}${btn('Dismiss', 'wdismiss', w.id, 'sm')}</div></div>`;
+  }
+  const pool = candidates(s).filter(c => !P.fleet.some(w => w.id === c.id));
+  h += '<h3>Pilots for hire</h3>';
+  if (!pool.length) h += '<p class="dim">Nobody here is looking for work today.</p>';
+  for (const c of pool) {
+    const ship = SHIP[c.ship], blk = hireBlock(c);
+    h += `<div class="card"><div class="crew">${portraitSvg(c.portrait)}<div class="who"><b>${esc(c.name)}</b> <span class="tag">Skill ${c.skill}</span>
+      <div class="dim">${esc(ship.name)} (${ship.cls}) · ${fmt(c.wage)} cr/day · ${fmt(c.hullMax)} hull</div><p>${esc(c.line)}</p></div></div>
+      <div class="btns">${btn(`Hire · ${fmt(c.fee)} cr`, 'whire', c.id, 'pri sm', blk)}</div></div>`;
+  }
+  return h;
+}
+const crewChanged = () => app.world?.arena.syncWingmen();
+acts.whire = id => { const c = candidates(site).find(x => x.id === id); if (!c) return; const r = hire(c); msgs = [r.msg]; if (r.ok) crewChanged(); };
+acts.wdismiss = id => { msgs = [dismiss(id).msg]; crewChanged(); };
+acts.wrepair = id => { msgs = [repairWingman(id).msg]; crewChanged(); };
 acts.round = () => { addCredits(-50); P.looted['bar' + site.id] = P.day; if (FACTION[site.faction]) adjustRep(site.faction, 0.5); msgs = ['The room warms to you a little.']; };
 
 // expeditions
@@ -383,11 +477,11 @@ acts.choose = i => {
   if (o.hull) { const d = Math.round(st.hullMax * o.hull * (st.probes ? 0.7 : 1)); P.hull = Math.max(1, P.hull - d); app.world.player.hull = P.hull; fx.push(`-${d} hull`); }
   if (o.data) { const v = Math.round(r.int(o.data[0], o.data[1]) * (1 + st.probes * 0.25)); P.data += v; fx.push(`+${cr(v)} of survey data`); }
   if (o.rep) { const f = o.rep[0] === 'local' ? galaxy()[P.sys].faction : o.rep[0]; if (FACTION[f]) { adjustRep(f, o.rep[1]); fx.push(`${FACTION[f].short} standing ${o.rep[1] > 0 ? '+' : ''}${o.rep[1]}`); } }
-  if (o.days) { P.day += o.days; fx.push(`${o.days} day${o.days > 1 ? 's' : ''} pass`); }
+  if (o.days) { advance(o.days); fx.push(`${o.days} day${o.days > 1 ? 's' : ''} pass`); }
   if (o.fuel) { P.fuel = Math.min(st.fuelMax, P.fuel + o.fuel); fx.push(`+${o.fuel} fuel`); }
   if (c.need === 'probes') bus.emit('probeLaunched', { x: app.world.player.x, z: app.world.player.z });
   bus.emit('expeditionOutcome', { outcome: o.hull ? 'injury' : o.data ? 'discovery' : o.credits && o.credits[1] < 0 ? 'loss' : 'success' });
-  P.looted[evKey] = (P.looted[evKey] || 0) + 1; P.looted[evKey + 'd'] = P.day; P.day += 1;
+  P.looted[evKey] = (P.looted[evKey] || 0) + 1; P.looted[evKey + 'd'] = P.day; advance(1);
   evResult = o.text + (fx.length ? `<br><b class="pay">${fx.join(' · ')}</b>` : '');
   save();
 };
@@ -432,7 +526,7 @@ function menuRender(): string {
   }
   return frame(esc(P.name), `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn(t('menu.resume'), 'close', '', 'big'), tabs);
 }
-acts.rescue = () => { msgs = [callRescue().msg]; };
+acts.rescue = () => { const d0 = P.day; msgs = [callRescue().msg]; wages(d0); };
 acts.mtab = t => { mtab = t; msgs = []; refresh(true); };
 acts.jett = id => { delete P.cargo[id]; bus.emit('cargoChanged', {}); };
 acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) abandon(m); };
@@ -459,12 +553,19 @@ acts.quit = () => { save(); location.reload(); };
 // ------------------------------------------------------------------ system map
 
 export function systemScreen() { openMap(systemRender); }
+/** Faction war (8.4): the owner's hold on a system, 0..100, with the original owner when it has changed hands. */
+function controlRow(id: number): string {
+  const owner = systemOwner(id), c = controlOf(id, owner), orig = galaxy()[id].faction;
+  if (owner === 'none') return '';
+  const col = FACTION[owner] ? hex(FACTION[owner].color) : '#566070';
+  return `<div class="row"><span>Control</span>${bar(c / 100, col)}<b>${Math.round(c)}%</b></div>${orig !== owner ? `<div class="row"><span>Formerly held by</span>${facTag(orig)}</div>` : ''}`;
+}
 function systemRender(): string {
   const w = app.world, det = w.det, p = w.player, sys = det.sys;
   const dist = (b: Body) => Math.hypot(b.x - p.x, b.z - p.z);
   const kindName = (b: Body) => b.kind === 'star' ? sys.star.cls : b.kind === 'station' ? STATION_TYPES[b.sub].name : b.kind === 'field' ? `Asteroid cluster (${b.sub})` : b.kind === 'derelict' ? 'Derelict' : PLANET_TYPES[b.sub].name;
   const rowFor = (b: Body, indent: boolean) => `<div class="card site ${indent ? 'ind' : ''} ${w.nav === b ? 'sel' : ''}"><div><b>${b.name}</b> ${b.sites.some(s => s.faction !== 'none') ? facTag(b.faction) : ''}<div class="dim">${kindName(b)} · ${fmt(dist(b))} u${b.sites.length ? ' · ' + b.sites.filter(s => s.kind !== 'wild').map(s => SITE_KIND[s.kind]).filter((v, i, a) => a.indexOf(v) === i).join(', ') : ''}</div></div>${b.kind === 'star' ? '' : btn('Set course', 'course', b.idx, 'sm pri')}</div>`;
-  let h = `<div class="card"><div class="row"><span>Star</span><b>${sys.star.cls}</b></div><div class="row"><span>Controlled by</span>${facTag(sys.faction)}</div><div class="row"><span>Threat</span>${bar(sys.danger, sys.danger > 0.6 ? '#e04040' : sys.danger > 0.3 ? '#e0a040' : '#50c070')}</div><div class="row"><span>Ships on scope</span><b>${w.ships.length - 1}</b></div></div>`;
+  let h = `<div class="card"><div class="row"><span>Star</span><b>${sys.star.cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Threat</span>${bar(sys.danger, sys.danger > 0.6 ? '#e04040' : sys.danger > 0.3 ? '#e0a040' : '#50c070')}</div><div class="row"><span>Ships on scope</span><b>${w.ships.length - 1}</b></div></div>`;
   for (const b of det.bodies) { if (b.parent >= 0) continue; if (b.kind === 'star') continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx) h += rowFor(c, true); }
   return frame(`${sys.name} system`, 'Setting a course engages the autopilot, which uses cruise drive on long legs.', h, btn('Close', 'close', '', 'big'));
 }
@@ -487,7 +588,7 @@ function galaxyRender(): string {
   const bm = gopt.trade ? bestMargin(P.sys, P.day, 3, new Set(reachable(P.sys, cost, P.fuel).keys())) : null;
   const trade = gopt.trade ? `<div class="dim">${bm ? t('map.bestTrade', { good: esc(COMMODITY[bm.commodity].name), dest: esc(g[bm.toSys].name), gain: Math.round(bm.gain) }) : t('map.noTrade')}</div>` : '';
   const tog = (k: keyof typeof gopt, label: string) => `<button class="tg${gopt[k] ? ' on' : ''}" data-a="gopt" data-v="${k}" aria-pressed="${gopt[k]}">${label}</button>`;
-  const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(s.name)}</b> ${facTag(s.faction)} ${s.capital ? '<span class="tag">Capital</span>' : ''}</div>
+  const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(s.name)}</b> ${facTag(systemOwner(s.id))} ${s.capital ? '<span class="tag">Capital</span>' : ''}${known ? `<span class="tag">Control ${Math.round(controlOf(s.id, systemOwner(s.id)))}%</span>` : ''}</div>
     <div class="dim">${known ? `${s.star.cls} · tech ${s.tech} · threat ${s.danger > 0.6 ? 'high' : s.danger > 0.3 ? 'moderate' : 'low'}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
     <div class="dim">${fuelLine}</div>${short}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
     <div class="col r">${btn(P.routeTo === s.id ? t('map.routeSet') : t('map.plot'), 'plot', s.id, 'sm pri', here || P.routeTo === s.id ? ' ' : '')}${btn(t('map.autopilot'), 'autoroute', s.id, 'sm pri', plan.jumps ? (P.fuel < cost ? t('route.noFuel') : '') : ' ')}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>
@@ -511,7 +612,7 @@ function galaxyDraw() {
   const bm = gopt.trade ? bestMargin(P.sys, P.day, 3, new Set(reach.keys())) : null;
   const draw = () => {
     x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H);
-    if (gopt.terr) for (const s of g) if (FACTION[s.faction]) { const px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.globalAlpha = 0.13; x.fillStyle = hex(FACTION[s.faction].color); x.beginPath(); x.arc(px, py, 30 * gv.k + 12, 0, 7); x.fill(); }
+    if (gopt.terr) for (const s of g) { const o = systemOwner(s.id); if (!FACTION[o]) continue; const px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.globalAlpha = 0.13; x.fillStyle = hex(FACTION[o].color); x.beginPath(); x.arc(px, py, 30 * gv.k + 12, 0, 7); x.fill(); }
     x.globalAlpha = 1;
     if (gopt.range) for (const id of reach.keys()) { const s = g[id], px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.fillStyle = 'rgba(64,224,255,0.13)'; x.beginPath(); x.arc(px, py, 26 * gv.k + 10, 0, 7); x.fill(); }
     const plan = P.routeTo !== null && P.routeTo !== P.sys ? planRoute(P.sys, P.routeTo, cost, P.fuel) : null;
@@ -523,8 +624,9 @@ function galaxyDraw() {
     x.font = '11px system-ui'; x.textAlign = 'center';
     for (const s of g) {
       const px = tx(s), py = ty(s); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
-      const col = FACTION[s.faction] ? hex(FACTION[s.faction].color) : '#566070';
+      const owner = systemOwner(s.id), col = FACTION[owner] ? hex(FACTION[owner].color) : '#566070';
       x.fillStyle = col; x.globalAlpha = (P.visited.includes(s.id) ? 1 : 0.55) * (gopt.range && !reach.has(s.id) ? 0.6 : 1); x.beginPath(); x.arc(px, py, s.capital ? 6 : 4, 0, 7); x.fill(); x.globalAlpha = 1;
+      if (FACTION[owner]) { const c = controlOf(s.id, owner); if (c < 100) { x.strokeStyle = col; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * c / 100); x.stroke(); } } // war: control below 100% shows as a partial ring
       if (dests.has(s.id)) { x.strokeStyle = '#ffd24a'; x.lineWidth = 2; x.strokeRect(px - 8, py - 8, 16, 16); }
       if (s.id === P.sys) { x.strokeStyle = '#fff'; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 10, 0, 7); x.stroke(); }
       if (s.id === gsel) { x.strokeStyle = '#40e0ff'; x.lineWidth = 1.5; x.beginPath(); x.arc(px, py, 14, 0, 7); x.stroke(); }

@@ -1,0 +1,75 @@
+// The world tick (ISL-25 M4). The living galaxy changes only here, one game day at a time: faction war, market events,
+// the weekly bulletin, wingman wages, bounty decay and market-depth recovery. syncWorld() catches up from P.lastTick to
+// P.day (at most TICK.catchUpCap days) and is idempotent, so every code path that moves P.day just calls it.
+import { FACTION } from '../../content/tables';
+import { TICK, WAGES, WAR } from '../../content/data/world';
+import { cr } from '../../core/util';
+import { bus } from '../../core/events';
+import { galaxy } from './galaxy';
+import { P, addCredits, logLine } from './state';
+import { pushNews } from './news';
+import { warDay, warBulletin, applyWarEffort, claimants } from './war';
+import { eventsDay } from './worldEvents';
+import { pruneDepth } from './market';
+import { commitCrime, decayBounties, legalStatus, valueOfSize } from './law';
+
+let ticking = false;
+
+/** Processes every day from P.lastTick+1 to P.day. Idempotent; call after any change to P.day. */
+export function syncWorld(): void {
+  if (!P || ticking || !(P.day > P.lastTick)) return;
+  ticking = true;
+  try {
+    for (let d = Math.max(P.lastTick + 1, P.day - TICK.catchUpCap + 1); d <= P.day; d++) tickDay(d);
+    P.lastTick = P.day;
+  } finally { ticking = false; }
+}
+
+function tickDay(day: number): void {
+  warDay(day);
+  eventsDay(day);
+  if (day % 7 === 0) warBulletin(day);
+  payWages(day);
+  decayBounties();
+  pruneDepth(day);
+}
+
+const unpaidKey = (id: string) => `unpaid|${id}`;
+/** Unpaid days owed to a wingman (kept in P.looted: the Wingman record has no field for it). */
+export const unpaidDays = (id: string) => P.looted[unpaidKey(id)] ?? 0;
+
+/** Pays each wingman's daily wage in fleet order. Credits never go below 0; three unpaid days and the pilot walks. */
+export function payWages(day: number): void {
+  for (const w of P.fleet.slice()) {
+    if (w.wage <= 0) continue;
+    if (P.credits >= w.wage) { addCredits(-w.wage); delete P.looted[unpaidKey(w.id)]; continue; }
+    const n = unpaidDays(w.id) + 1;
+    if (n < WAGES.dismissAfter) { P.looted[unpaidKey(w.id)] = n; continue; }
+    P.fleet = P.fleet.filter(x => x !== w); delete P.looted[unpaidKey(w.id)];
+    logLine(`${w.name} left the wing after ${n} unpaid days`);
+    pushNews({ day, kind: 'player', text: `${w.name} quits ${P.name}'s wing after ${n} days without pay (${cr(w.wage)} a day owed).` });
+  }
+}
+
+/** A player kill: the victim's faction loses control in the current system, and a lawful victim is a crime. */
+export function onPlayerKill(faction: string, size: number): void {
+  if (!P || !FACTION[faction]) return;
+  if (claimants(P.sys)?.includes(faction)) applyWarEffort(P.sys, faction, -WAR.killShift * Math.max(1, size));
+  if (!FACTION[faction].pirate) commitCrime('murder', faction, P.sys, valueOfSize(size));
+}
+
+/** Arrival in a system: catch the world up, and entering a capital while wanted there is trespass. */
+function onArrive(sysId: number): void {
+  syncWorld();
+  const s = galaxy()[sysId]; const f = s && FACTION[s.faction];
+  if (s?.capital && f && !f.pirate && legalStatus(s.faction) === 'wanted') commitCrime('trespass', s.faction, sysId);
+}
+
+/** Subscribes the world's bus handlers (player kills -> war and law, arrivals -> tick). Returns the unsubscribe function. */
+export function registerWorldHandlers(): () => void {
+  const offs = [
+    bus.on('shipDestroyed', e => { if (e.byPlayer) onPlayerKill(e.faction, e.size); }),
+    bus.on('jumpArrived', e => onArrive(e.systemId)),
+  ];
+  return () => { for (const o of offs) o(); };
+}

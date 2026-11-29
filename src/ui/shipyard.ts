@@ -1,6 +1,6 @@
 // The Shipyard tab (design 6.3): a 3D turntable of the hull in its faction livery, its stats against the ship you fly, and a
 // plain trade-in sum. The maths lives in stationModel.ts; the purchase itself in the sim (buyShip).
-import { FACTION, SHIP, SHIPS, SLOT_NAME, Slot, ShipDef } from '../content/tables';
+import { FACTION, SHIP, SHIPS, YARD_VARIANTS, SLOT_NAME, Slot, ShipDef } from '../content/tables';
 import { Site } from '../sim/game/galaxy';
 import { P, computeStats, shipQuote, shipValue } from '../sim/game/state';
 import { hullAccess } from '../sim/progression';
@@ -15,7 +15,7 @@ const SLOTS: Slot[] = ['W', 'T', 'D', 'C', 'U'];
 /** Hulls this yard will sell the player (not the one they fly): tech level, the yard's faction, and pirate yards' faction hulls. */
 export function yardList(site: Site): ShipDef[] {
   const pirateYard = site.services.includes('black');
-  return SHIPS.filter(d => d.id !== P.ship && d.tech <= site.tech && (!d.faction || d.faction === site.faction || (pirateYard && !!FACTION[d.faction]?.pirate))).sort((a, b) => a.cost - b.cost);
+  return [...SHIPS, ...YARD_VARIANTS].filter(d => d.id !== P.ship && d.tech <= site.tech && (!d.faction || d.faction === site.faction || (pirateYard && !!FACTION[d.faction]?.pirate))).sort((a, b) => a.cost - b.cost);
 }
 /** The livery a hull is shown in: its own faction's, else the yard's. */
 export const liveryOf = (d: ShipDef, site: Site): string => d.faction || (FACTION[site.faction] ? site.faction : 'independent');

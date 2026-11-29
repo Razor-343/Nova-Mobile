@@ -33,6 +33,11 @@ export function marketRows(site: Site, ref: Site | null = last): Row[] {
   }));
 }
 
+/** Market depth (10.2): what the player has pushed into (+) or out of (-) this market lately moves its price the other way. */
+function depthTag(siteId: string, cid: string): string {
+  const d = P.depth[`${siteId}|${cid}`]; if (!d || Math.abs(d.v) < 0.5) return '';
+  return d.v > 0 ? ` <i class="lo" title="You have been selling here: the price is pushed down">▼ ${Math.round(d.v)} t sold</i>` : ` <i class="hi" title="You have been buying here: the price is pushed up">▲ ${Math.round(-d.v)} t bought</i>`;
+}
 /** Attribute that makes a button act on press-and-hold: `lpv` is the value the long press sends instead of `data-v`. */
 const hold = (v: string) => `data-lpv="${v}"`;
 
@@ -45,7 +50,7 @@ function rowHtml(r: Row, site: Site): string {
   const arrows = r.inStock ? arrowTag(r.vsLast, 'buy', t('mkt.vsLast', { site: lastName }), 'pct', t('mkt.vsLast', { site: lastName })) + arrowTag(r.vsAvg, 'buy', t('mkt.vsAvg'), 'pct', t('mkt.vsAvg')) : '';
   const paid = r.have > 0 && r.paid !== null
     ? `<div class="dim">${t('mkt.paid', { price: Math.round(r.paid) })} · ${t('mkt.sellsFor', { price: r.sell })} ${arrowTag(r.profit, 'sell', t('mkt.perTonne'), 'diff', t('mkt.profit'))}</div>` : '';
-  return `<div class="card mrow"><div class="mmain"><div class="mname"><b>${esc(r.name)}</b>${r.econ ? `<i class="${r.econ === 'low' ? 'lo' : 'hi'}">${t('mkt.' + r.econ)}</i>` : ''}${r.illegal ? ` <i class="warn">${t('mkt.illegal')}</i>` : ''}${r.have ? ` <span class="dim">${t('mkt.hold', { n: r.have })}</span>` : ''}</div>
+  return `<div class="card mrow"><div class="mmain"><div class="mname"><b>${esc(r.name)}</b>${r.econ ? `<i class="${r.econ === 'low' ? 'lo' : 'hi'}">${t('mkt.' + r.econ)}</i>` : ''}${r.illegal ? ` <i class="warn">${t('mkt.illegal')}</i>` : ''}${r.have ? ` <span class="dim">${t('mkt.hold', { n: r.have })}</span>` : ''}${depthTag(site.id, r.id)}</div>
     ${r.inStock ? `<div class="mprice"><span class="pv">${fmt(r.buy)}</span> cr ${arrows}</div>` : ''}${paid}</div><div class="mact">${buy}${sell}</div></div>`;
 }
 

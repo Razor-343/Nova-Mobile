@@ -1,4 +1,4 @@
-# Runs typecheck, content validation, the unit suites (including determinism and swept collision), a production build and the browser checks on every pull request.
+# Runs typecheck, content validation, the unit suites (including determinism, swept collision and the balance sim), a production build and the browser checks on every pull request.
 name: CI
 on:
   pull_request:
@@ -23,6 +23,7 @@ jobs:
       - run: npm run test:coverage   # runs every Vitest file and enforces >=80% line coverage over src/sim
       - run: npm run test:determinism
       - run: npm run test:swept
+      - run: npm run balance   # balance sim gate (design 10.3): every strategy on the 10.1 curve; prints the table
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e

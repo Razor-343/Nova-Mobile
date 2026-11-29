@@ -6,6 +6,9 @@ import { P, Mission, adjustRep, addCredits, removeCargo, cargoFree, stats, paxUs
 import { bus } from '../../core/events';
 import { perkFx, addXp, missionAccess, factionTier, tierIndex } from '../progression';
 import { XP, MISSION_TRACK, PerkFx } from '../../content/data/progression';
+import { WAR } from '../../content/data/world';
+import { applyWarEffort, atWar, claimants, systemOwner } from './war';
+import { syncWorld } from './worldTick';
 
 function nearbySystems(from: number, maxJumps: number): { id: number; jumps: number }[] {
   const g = galaxy(); const seen = new Map<number, number>([[from, 0]]); const q = [from];
@@ -56,6 +59,7 @@ export function offers(site: Site): Mission[] {
     }
   }
   if (lawful) out.push(...factionContracts(site, epoch, ports, near));
+  out.push(...warOffers(site, epoch, near));
   return out.filter(m => !P.taken[m.id]);
 }
 
@@ -89,6 +93,50 @@ const PAY_FX: Record<Mission['type'], keyof PerkFx> = { delivery: 'deliveryPay',
 /** What mission `m` pays on completion after the player's perks (UI: show this rather than `m.reward`). */
 export function missionPay(m: Mission): number { return Math.round(m.reward * (perkFx(P)[PAY_FX[m.type]] as number)); }
 
+/**
+ * Faction-war contracts (8.4) from a lawful site whose faction fights in a contested system within three jumps. Drawn
+ * from their own seed after the ordinary offers, so the board above is unchanged. Supply runs and patrols back the
+ * site's faction where it holds the system; convoy strikes and sieges hit the enemy where the enemy holds it.
+ */
+function warOffers(site: Site, epoch: number, near: { id: number; jumps: number }[]): Mission[] {
+  const f = site.faction; if (!FACTION[f] || FACTION[f].pirate || site.services.includes('black')) return [];
+  const g = galaxy(); const r = new RNG(`${site.id}|${epoch}|war`);
+  const fronts = near.filter(n => n.jumps <= 3 && claimants(n.id)?.includes(f));
+  if (claimants(site.sysId)?.includes(f)) fronts.unshift({ id: site.sysId, jumps: 0 });
+  const out: Mission[] = [];
+  const [lo, hi] = WAR.missionShift;
+  for (let i = 0; i < Math.min(2, fronts.length); i++) {
+    const d = r.pick(fronts); const owner = systemOwner(d.id); const name = g[d.id].name;
+    const enemy = owner === f ? claimants(d.id)!.find(c => c !== f && atWar(c, f)) : atWar(owner, f) ? owner : undefined;
+    const amount = Math.round(r.range(lo, hi));
+    const base = { id: `${site.id}|${epoch}|w${i}`, faction: f, title: '', desc: '', destSys: d.id, destName: name, deadline: P.day + 12 + d.jumps * 5 };
+    if (owner === f) {
+      const ports = allSites(d.id).filter(s => s.faction === f && s.services.includes('market'));
+      if (ports.length && r.chance(0.6)) {
+        const s = r.pick(ports), id = r.pick(['arms', 'medicine', 'alloys', 'food']), qty = r.pick([6, 10, 16, 24]);
+        out.push({ ...base, type: 'delivery', title: `War supply: ${COMMODITY[id].name} to ${name}`, desc: `The ${FACTION[f].short} front at ${name} needs ${qty} t of ${COMMODITY[id].name}. Deliver it to ${s.name} to strengthen their hold.`,
+          destSite: s.id, destName: `${s.name}, ${name}`, cargo: { id, qty }, reward: Math.round((900 + d.jumps * 500) * (1 + qty / 12)), war: { sys: d.id, faction: f, amount } });
+        continue;
+      }
+      if (!enemy) continue;
+      const hull = warHull(r, enemy, site.tech);
+      out.push({ ...base, type: 'bounty', title: `Patrol: ${name}`, desc: `${FACTION[enemy].short} raiders probe the ${name} border in a ${hull.name}. Destroy it to keep the system ${FACTION[f].short}.`,
+        targetName: `${FACTION[enemy].short} raider`, targetShip: hull.id, reward: Math.round(hull.cost * 0.06 + 2200 + d.jumps * 600), war: { sys: d.id, faction: enemy, amount: -amount } });
+    } else if (enemy) {
+      const siege = r.chance(0.3); const hull = warHull(r, enemy, siege ? 5 : site.tech);
+      out.push({ ...base, type: 'bounty', title: `${siege ? 'Siege' : 'Convoy strike'}: ${name}`, desc: siege ? `Break the ${FACTION[enemy].short} hold on ${name}: destroy the flagship, a ${hull.name}.` : `Hit a ${FACTION[enemy].short} supply convoy in ${name}. Its escort flies a ${hull.name}.`,
+        targetName: `${FACTION[enemy].short} ${siege ? 'flagship' : 'convoy escort'}`, targetShip: hull.id, reward: Math.round(hull.cost * (siege ? 0.08 : 0.06) + 3000 + d.jumps * 700),
+        deadline: P.day + 20 + d.jumps * 5, war: { sys: d.id, faction: enemy, amount: -(siege ? hi : amount) } });
+    }
+  }
+  return out;
+}
+function warHull(r: RNG, faction: string, tech: number) {
+  const max = tech >= 4 ? 3 : tech >= 2 ? 2 : 1;
+  const pool = SHIPS.filter(s => s.role === 'war' && !s.variantOf && s.size <= max && (s.faction === faction || !s.faction));
+  return r.pick(pool.length ? pool : SHIPS.filter(s => s.role === 'war' && s.size === 1));
+}
+
 /** Returns '' if the mission can be accepted, otherwise the reason. */
 export function acceptBlock(m: Mission): string {
   if (P.missions.length >= 8) return 'Mission log full';
@@ -112,6 +160,7 @@ export function finish(m: Mission): string {
   }
   const pay = missionPay(m);
   addCredits(pay); adjustRep(m.faction, (m.type === 'bounty' ? 4 : 2) * perkFx(P).repGain);
+  if (m.war) applyWarEffort(m.war.sys, m.war.faction, m.war.amount);
   P.missions = P.missions.filter(x => x.id !== m.id);
   bus.emit('missionUpdated', { id: m.id, state: 'complete' });
   addXp(P, MISSION_TRACK[m.type], XP.mission + m.reward * XP.missionPerCredit);
@@ -121,6 +170,7 @@ export function finish(m: Mission): string {
 
 /** Called on arrival at a site. Completes and expires missions; returns messages for the player. */
 export function arriveAt(site: Site): string[] {
+  syncWorld();
   const msgs: string[] = [];
   for (const m of P.missions.slice()) {
     if (m.deadline < P.day) {

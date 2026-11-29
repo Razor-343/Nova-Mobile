@@ -1,13 +1,13 @@
 // The Outfitter tab (design 6.3): a ship diagram with tappable slots, green and red stat deltas before buying, and the power
 // budget as a bar. The maths lives in stationModel.ts; the transactions in the sim.
-import { WEAPONS, AMMO } from '../content';
+import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
-import { MODULES, MODULE, SHIP, SLOT_NAME, Slot, ModuleDef } from '../content/tables';
+import { MODULES, MAKER_MODULES, MODULE, SHIP, SLOT_NAME, Slot, ModuleDef } from '../content/tables';
 import { Site } from '../sim/game/galaxy';
 import { P, stats, computeStats, slotsUsed } from '../sim/game/state';
 import { buyModuleBlock, moduleCost } from '../sim/game/economy';
 import { t } from '../core/i18n';
-import { cr, fmt } from '../core/util';
+import { cr, fmt, hashStr } from '../core/util';
 import { btn, accentOf, shipDiagram, statChips, powerBar, powerBudget } from './widgets';
 import { statRows, afterFit } from './stationModel';
 
@@ -38,6 +38,11 @@ export function modInfo(m: ModuleDef): string {
   return parts.join(' · ');
 }
 
+/** Manufacturer variants are stocked by about a third of the outfitters (fixed per site); a maker tied to a faction sells only at that faction's sites. */
+const MAKER_FACTION: Record<string, string | undefined> = Object.fromEntries(MANUFACTURERS.map(mk => [mk.id, mk.faction]));
+const makerStocks = (m: ModuleDef, s: { id: string; faction: string }): boolean =>
+  (!MAKER_FACTION[m.maker ?? ''] || MAKER_FACTION[m.maker!] === s.faction) && hashStr(s.id + m.id) % 100 < 35;
+
 const SLOTS: Slot[] = ['W', 'T', 'D', 'C', 'U'];
 
 /** The ship card: the diagram (tap a slot to list what fits it), the slot counts and the power budget bar. */
@@ -58,7 +63,7 @@ export function outfitView(site: Site, slotTab: Slot): string {
   const inst = P.mods.map((id, i) => ({ m: MODULE[id], i })).filter(x => x.m.slot === slotTab);
   h += inst.length ? inst.map(({ m, i }) => `<div class="card site"><div><b>${m.name}</b><div class="dim">${modInfo(m)}</div>${statChips(statRows(now, afterFit(def, P.mods, { removeAt: i })))}</div>${btn(`${t('out.sell')} · ${cr(m.cost * 0.6)}`, 'unfit', i, 'sm')}</div>`).join('') : `<p class="dim">${t('out.empty')}</p>`;
   h += `<h3>${t('out.forSale')}</h3>`;
-  const list = MODULES.filter(m => m.slot === slotTab && m.tech <= site.tech + (site.kind === 'station' ? 1 : 0) && (!m.pirateOnly || black))
+  const list = [...MODULES, ...MAKER_MODULES.filter(m => makerStocks(m, site))].filter(m => m.slot === slotTab && m.tech <= site.tech + (site.kind === 'station' ? 1 : 0) && (!m.pirateOnly || black))
     .sort((a, b) => (a.weaponId && b.weaponId ? a.fam.localeCompare(b.fam) || a.size - b.size || a.cost - b.cost : 0));
   let lastFam = '';
   for (const m of list) {

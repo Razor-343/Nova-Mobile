@@ -133,6 +133,14 @@ export function qualityVariant(base: ModuleDef, maker: Manufacturer, seed = 0): 
   };
 }
 
+/** The makers that stock a module: `n` distinct picks from the seed, independent of every other module's roll. */
+export function makersFor(baseId: string, seed: number, n = 2): Manufacturer[] {
+  const rng = streamFor(seed, `makers:${baseId}`);
+  const pool = MANUFACTURERS.slice(); const out: Manufacturer[] = [];
+  for (let i = 0; i < n && pool.length; i++) out.push(pool.splice(rng.int(pool.length), 1)[0]);
+  return out;
+}
+
 // ---------------------------------------------------------------- minor groups
 
 export type MinorKind = 'clan' | 'union' | 'cult' | 'cartel';

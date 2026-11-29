@@ -96,6 +96,16 @@ Game use: Hides illegal cargo from customs scans. Slot U. Marks (balance figures
 - `smuggler2` Shielded Hold II: tech 3, size 2, mass 7, power -2, cost 23800; stealth +0.7.
 In-game name: Shielded Hold (original).
 
+## Hidden Compartment (family `compartment`)
+Real analogue: Concealed smuggling compartments in road and sea freight (false walls, double floors) found by customs X-ray and density checks.
+
+Customs services routinely find false walls, double floors and modified fuel tanks in freight. The tools are density meters, X-ray and gamma imaging, and fibre-optic scopes; a well-built compartment still passes a quick inspection, which is what the game models.
+
+Game use: Keeps a few tonnes of cargo out of customs scans (ISL-39, design 8.5). Slot U. Marks (balance figures, not derived from the analogue; capacity in `content/data/world.ts` `LAW.compartments`, a scan finds it with chance `LAW.hiddenDetect`):
+- `compartment1` Hidden Compartment I: tech 2, size 1, mass 2, power 0, cost 5500; hides 6 t.
+- `compartment2` Hidden Compartment II: tech 3, size 2, mass 4, power 0, cost 18700; hides 18 t.
+In-game name: Hidden Compartment (original).
+
 ## Probe Launcher (family `probes`)
 Real analogue: Huygens probe (Cassini, 2005; 318 kg, about 2.5 h descent through Titan).
 

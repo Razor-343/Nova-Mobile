@@ -43,6 +43,8 @@ export const HULL_SETS: Record<string, HullSet> = {
   gravewind:   { paint: 0x5a2a3a, secondary: 0xb0a090, dark: 0x1e1014, emissive: 0xff3060, livery: 'rust',     metal: 0.55, rough: 0.75 },
   independent: { paint: 0xaab4c4, secondary: 0x5a6a86, dark: 0x3d4452, emissive: 0xd8e4ff, livery: 'plain',    metal: 0.45, rough: 0.5 },
   player:      { paint: 0xc4ccd8, secondary: 0x20c8ee, dark: 0x3a4250, emissive: 0x40e0ff, livery: 'clean',    metal: 0.5,  rough: 0.38 },
+  // M4 wingmen: the player's livery with the friendly-green trim and lights the HUD uses for allies
+  ally:        { paint: 0xc4ccd8, secondary: 0x4fae6a, dark: 0x3a4250, emissive: 0x6fe08a, livery: 'clean',    metal: 0.5,  rough: 0.38 },
 };
 export const hullSetFor = (faction: string): HullSet => HULL_SETS[faction] ?? HULL_SETS.independent;
 export const missingHullSets = (): string[] => FACTIONS.map(f => f.id).filter(id => !HULL_SETS[id]);

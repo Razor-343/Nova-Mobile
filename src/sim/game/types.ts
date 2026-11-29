@@ -13,4 +13,6 @@ export interface Combatant {
   x: number; z: number; vx: number; vz: number; rot: number;
   hull: number; shield: number; energy: number; faction: string; isPlayer: boolean;
   ai: AI | null; radius: number; dead: boolean; angry: boolean; bounty: number; missionId?: string; cruiseF: number;
+  /** A hired wingman: never hostile to the player or other allies, hostile to whoever the player's enemies are. */
+  ally?: boolean;
 }

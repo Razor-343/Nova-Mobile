@@ -4,7 +4,7 @@ import { bus, type GameEvents } from '../src/core/events';
 import { P, newPlayer, addCargo, adjustRep, Mission, buyShip, shipQuote, jumpCostOf, stats, callRescue, skimPass, localFaction, computeStats, SAVE_VERSION } from '../src/sim/game/state';
 import { accept, acceptBlock, finish, missionPay, offers } from '../src/sim/game/missions';
 import {
-  buyPrice, sellPrice, sellCommodity, buyCommodity, knownAveragePrice, averagePrice, payLandingFee, refine, sellData, repairHull,
+  buyPrice, sellPrice, sellCommodity, buyCommodity, tradeQuote, sellUnit, knownAveragePrice, averagePrice, payLandingFee, refine, sellData, repairHull,
   recordSurvey, installModule, buyModuleBlock, moduleCost,
 } from '../src/sim/game/economy';
 import { allSites, galaxy, price, stock } from '../src/sim/game/galaxy';
@@ -230,11 +230,11 @@ describe('XP sources', () => {
   });
   it('trade: profit over the price paid earns XP; selling at a loss earns none', () => {
     const s = market(); const c = stock(s).find(x => !COMMODITY[x].illegal)!;
-    buyCommodity(s, c, 10); expect(P.paid[c]).toBe(buyPrice(s, c));
+    const q = tradeQuote(s, c, 10, 'buy'); buyCommodity(s, c, 10); expect(P.paid[c]).toBeCloseTo(q.total / q.n); // the depth-walked mean of the purchase
     sellCommodity(s, c, 10); expect(P.xp.trade).toBe(0); expect(P.paid[c]).toBeUndefined(); // sold back at a loss
-    addCargo('electronics', 10, 1); const pr = sellPrice(s, 'electronics'); sellCommodity(s, 'electronics', 10);
-    expect(P.xp.trade).toBeCloseTo((pr - 1) * 10 * XP.tradePerProfit);
-    expect(hasPerk(P, 'trade1')).toBe(true); expect(sellPrice(s, 'electronics')).toBeGreaterThanOrEqual(pr); // that sale earned Haggler
+    addCargo('electronics', 10, 1); const pr = sellPrice(s, 'electronics'), got = tradeQuote(s, 'electronics', 10, 'sell').total; sellCommodity(s, 'electronics', 10);
+    expect(P.xp.trade).toBeCloseTo((got - 10) * XP.tradePerProfit);
+    expect(hasPerk(P, 'trade1')).toBe(true); expect(sellUnit(s, 'electronics', 0)).toBeGreaterThan(pr); // that sale earned Haggler (same depth)
   });
   it('trade: the average price paid blends purchases', () => {
     addCargo('food', 10, 10); addCargo('food', 10, 30); expect(P.paid.food).toBe(20);
@@ -315,6 +315,14 @@ describe('reputation tiers', () => {
   it('no discount or perk makes buy-and-sell-back at one site profitable', () => {
     const s = market(); P.rep[s.faction] = 100; for (const t of SKILL_TRACKS) P.xp[t] = 1e6;
     for (const c of stock(s)) expect(sellPrice(s, c), c).toBeLessThan(buyPrice(s, c));
+  });
+  it('nor does a large round trip through market depth (M3 perks x M4 depth)', () => {
+    const s = market(); P.rep[s.faction] = 100; for (const t of SKILL_TRACKS) P.xp[t] = 1e6; P.credits = 1e9;
+    for (const c of stock(s).filter(x => !COMMODITY[x].illegal)) {
+      for (const k of Object.keys(P.cargo)) delete P.cargo[k];
+      const c0 = P.credits; expect(buyCommodity(s, c, 40), c).toBe(''); sellCommodity(s, c, P.cargo[c]);
+      expect(P.credits, c).toBeLessThan(c0);
+    }
   });
   it('discount on hulls and modules in the faction\'s space', () => {
     const f = localFaction(); expect(FACTION[f]).toBeTruthy(); P.xp.trade = 1e6;

@@ -10,6 +10,7 @@ import { t as i18n } from '../core/i18n';
 import { txt, css } from './dom';
 import { initCombatHud, updateCombatHud } from './combatHud';
 import { arcAlpha, avoidRects, combatState, edgePoint, offscreen, popupMotion, screenAngle, Rect } from '../render/hudmath';
+import { initFleetHud, updateFleetHud } from './fleetHud';
 
 let w: World;
 const $ = (id: string) => document.getElementById(id)!;
@@ -82,7 +83,7 @@ export function initHud(world: World) {
   $('touch').addEventListener('pointerdown', () => closeRadial());
   $('k-ctx').addEventListener('click', contextAction);
   hold($('k-fire'), v => w.input.fire = v); hold($('k-msl'), v => w.input.fire2 = v);
-  initTouch(); initKeys(); initCombatHud(w);
+  initTouch(); initKeys(); initCombatHud(w); initFleetHud(w);
 }
 
 function hold(el: HTMLElement, set: (v: boolean) => void) {
@@ -194,7 +195,7 @@ function slowUpdate() {
   const sp = Math.hypot(p.vx, p.vz);
   txt($('i-sys'), sys.name); txt($('i-day'), String(P.day)); txt($('i-cr'), fmt(P.credits)); txt($('i-sp'), fmt(sp));
   txt($('i-cz'), w.jumping > 0 ? 'JUMP' : p.cruiseF > 0.1 ? 'CRUISE' : '');
-  $('k-assist').classList.toggle('on', w.assist); $('k-auto').classList.toggle('on', w.autopilot); $('k-cruise').classList.toggle('on', w.cruise);
+  $('k-assist').classList.toggle('on', w.assist); $('b-dv').parentElement!.parentElement!.title = `Delta-v ${fmt(w.deltaV())} u/s`; $('k-auto').classList.toggle('on', w.autopilot); $('k-cruise').classList.toggle('on', w.cruise);
   // Combat declutter: AUTO, CRUISE and zoom hide while hostiles are near and return when the area is clear.
   const c2 = combatState(combat, w.nearestHostile()); if (c2 !== combat) { combat = c2; $('hud').classList.toggle('combat', combat); }
   // context button
@@ -206,8 +207,8 @@ function slowUpdate() {
     const d = Math.hypot(t.x - p.x, t.z - p.z), hl = $('t-hl'), ship = isShip(t);
     if (ship) {
       const host = w.hostile(p, t);
-      css($('t-name'), 'color', host ? '#ff6a5a' : hex(FACTION[t.faction].color)); txt($('t-name'), t.name);
-      txt($('t-sub'), `${t.def.cls} · ${host ? 'HOSTILE' : FACTION[t.faction].short} · ${fmt(d)} u`);
+      css($('t-name'), 'color', host ? '#ff6a5a' : t.ally ? '#6fe08a' : hex(FACTION[t.faction].color)); txt($('t-name'), t.name);
+      txt($('t-sub'), `${t.def.cls} · ${host ? 'HOSTILE' : t.ally ? 'WINGMAN' : FACTION[t.faction].short} · ${fmt(d)} u`);
       css($('t-sh'), 'width', (t.st.shieldMax ? t.shield / t.st.shieldMax * 100 : 0).toFixed(0) + '%');
       css(hl, 'width', Math.max(0, t.hull / t.st.hullMax * 100).toFixed(0) + '%'); css(hl, 'background', '#ff9a4a');
     } else {
@@ -222,7 +223,7 @@ function slowUpdate() {
   else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
   else css($('navbox'), 'display', 'none');
   if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(), s = w.stats, v = w.vfxCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed} · ${s.calls} calls ${(s.triangles / 1000).toFixed(0)}k tri ${s.frameMs.toFixed(1)} ms · fx ${v.particles}/${v.cap}`; })());
-  updateCombatHud();
+  updateCombatHud(); updateFleetHud();
 }
 const debugOn = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
 
@@ -251,7 +252,7 @@ function drawRadar() {
   x.globalAlpha = 1;
   for (const s of w.ships) {
     if (s === p) continue; const [sx, sz, out] = pt(s.x, s.z); if (out) continue;
-    x.fillStyle = w.hostile(p, s) ? '#ff5040' : hex(FACTION[s.faction].color); x.beginPath(); x.arc(sx, sz, s === w.target ? 5 : 3.2, 0, 7); x.fill();
+    x.fillStyle = w.hostile(p, s) ? '#ff5040' : s.ally ? '#6fe08a' : hex(FACTION[s.faction].color); x.beginPath(); x.arc(sx, sz, s === w.target ? 5 : 3.2, 0, 7); x.fill();
   }
   // own ship heading
   x.translate(S / 2, S / 2); x.rotate(p.rot); x.fillStyle = '#fff'; x.beginPath(); x.moveTo(8, 0); x.lineTo(-5, -5); x.lineTo(-5, 5); x.fill();

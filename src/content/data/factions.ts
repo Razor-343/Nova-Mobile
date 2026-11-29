@@ -19,8 +19,8 @@ export const FACTIONS: Faction[] = [
     desc: 'A death cult flying salvaged warships out of dead systems. They do not negotiate.' },
   { id: 'independent', name: 'Independent Worlds', short: 'Independent', color: 0xc9d2e0, style: 'wedge', startRep: 5, enemies: ['redwake', 'ashen'],
     desc: 'Unaligned colonies, free ports and company towns.' },
-  // ISL-22 (A1): extra major factions. Data-only for now: galaxy generation places just the nine capitals above, so these
-  // appear in hull records, rep tables and the validator but not yet on the map. Enemies point at existing ids (one-directional).
+  // ISL-22 (A1): extra major factions. Placed on the map by galaxy.ts (small holdings); they
+  // also appear in hull records, rep tables and the validator. Enemies point at existing ids (one-directional).
   { id: 'korvane', name: 'Korvane Directorate', short: 'Korvane', color: 0x2a6f97, style: 'box', startRep: 0, enemies: ['redwake', 'ashen', 'sable', 'gravewind'],
     desc: 'A technocratic state run by engineers and auditors. Efficient, humourless, always on schedule.' },
   { id: 'helix', name: 'Helix Biosciences', short: 'Helix', color: 0x7ee08f, style: 'ring', startRep: 8, enemies: ['redwake', 'ashen', 'cinder'],
