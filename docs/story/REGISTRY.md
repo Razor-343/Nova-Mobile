@@ -3,7 +3,7 @@
 Canonical ids for the M5 content. If you add an id, add it here. Conventions first.
 
 ## Conventions
-- Faction ids: concord hegemony combine freehold covenant drift redwake ashen independent korvane helix ironvein aurelian thalassa orison vesper kestrel brandt quorum stellan tessera longhaul rimward sable cinder gravewind (25, from `src/content/data/factions.ts`). `cinder` the faction (Cinder Front) is NOT the character `cinder`.
+- Faction ids: concord hegemony combine freehold covenant drift redwake ashen independent korvane helix ironvein aurelian thalassa orison vesper kestrel brandt quorum stellan tessera longhaul rimward sable cinder gravewind (26, from `src/content/data/factions.ts`). `cinder` the faction (Cinder Front) is NOT the character `cinder`.
 - Chain outcome `rep` may use `'local'` (the system's owner) as the existing events do, or a real faction id.
 - `requires.act` is not used; acts are sequenced with flags (`act1_done`, `act2_done`).
 - Flag rule: every flag that content sets must be read by some `requires.flags/notFlags` in campaign or chains, EXCEPT flags starting `fleet_`, `end_`, `lock_`, `tip_` (the engine reads those). Never set a flag nothing reads.
@@ -15,7 +15,7 @@ Canonical ids for the M5 content. If you add an id, add it here. Conventions fir
 
 ## Characters (id: name, faction, portrait)
 ilse: Ilse Varga, concord, 0 | teodor: Brother Teodor Ashe, covenant, 1 | korvath: Marshal Dane Korvath, hegemony, 2 | cinder: "Cinder", ashen, 3 | oyelaran: Mother Oyelaran, drift, 4 | pell: Auditor Pell, combine, 5
-dray: Commissioner Rhea Dray, concord (customs), 6 | hale: Delegate Anselm Hale, concord (diplomat), 7 | tamsin: Captain Ruvi Tamsin, hegemony (Korvath's flag captain), 8 | wick: Odalys Wick, combine (Pell's junior, runs digs), 9 | brannock: Mace Brannock, freehold (smuggler boss), 10 | sorrel: Wen Sorrel, freehold (navigator), 11 | ines: Sister Ines Calloway, covenant (Teodor's novice), 12 | kesh: Tolliver Kesh, drift (Oyelaran's grandson), 13 | marrow: Deacon Marrow, ashen (Cinder's second), 14 | odo: "Skip" Odo, redwake (broker), 15 | lindqvist: Harbourmaster Bea Lindqvist, independent, 16 | achterberg: Dr Noor Achterberg, vesper (astronomer), 17
+dray: Commissioner Rhea Dray, concord (customs), 6 | hale: Delegate Anselm Hale, concord (diplomat), 7 | tamsin: Captain Ruvi Tamsin, hegemony (Korvath's flag captain), 8 | wick: Odalys Wick, combine (Pell's junior, runs digs), 9 | brannock: Mace Brannock, freehold (smuggler boss), 10 | sorrel: Wen Sorrel, freehold (pathfinder), 11 | ines: Sister Ines Calloway, covenant (Teodor's novice), 12 | kesh: Tolliver Kesh, drift (Oyelaran's grandson), 13 | marrow: Deacon Marrow, ashen (Cinder's second), 14 | odo: "Skip" Odo, redwake (broker), 15 | lindqvist: Harbourmaster Bea Lindqvist, independent, 16 | achterberg: Dr Noor Achterberg, vesper (astronomer), 17
 
 ## Campaign (28 missions). Files: act1.ts (8), act2.ts (13), act3.ts (7); missions.ts concatenates.
 Mission ids, giver, objective, requires, flags set `onComplete` (codex ids unlocked in the same `onComplete`). Every `reward.credits` per the bands above. `done` flags are `<mission id>_done`.
@@ -63,12 +63,12 @@ q_wreck (derelict), q_first_descent (ruins), q_bought_dig (ruins), q_hollow_reed
 ## Rivals (ids: callsign, faction, ship)
 cinder "Cinder" ashen revenant | gutter "Gutter" (Dessa Rook) redwake marauder | longshot "Longshot" (Imre Vask) hegemony talon | tally "Tally" (Kessa Moir) combine dividend | halo "Halo" (Yara Quint) freehold minuteman | sexton "Sexton" (Thaddeus Voll) ashen mourner | needle "Needle" (Pim Arkwright) sable wasp | fathom "Fathom" (Brenna Tull) drift windjammer | gloss "Gloss" (Citrine Auberon) aurelian carrack | spark "Spark" (Lio Farran) cinder ember | maw "Maw" (Hesper Dunn) gravewind ravager
 
-## Codex ids (98)
-- Factions `f_<factionid>` x25: unlock by 'faction' key factionid ('start' for concord, independent).
+## Codex ids (103)
+- Factions `f_<factionid>` x26: unlock by 'faction' key factionid ('start' for concord, independent).
 - Makers `m_<id>` x10 (scrapline, dunmark, harbour-gear, kestrel-fab, orrin-ind, vael-dyn, meridian-eng, ostrava-house, lumen-atelier, aurelian-lab): unlock 'visit' key maker id.
 - Stars `s_<slug>` x8: s_red_dwarf, s_orange, s_yellow, s_white, s_blue_giant, s_red_giant, s_white_dwarf, s_neutron: unlock 'scan' key = class string ('Red dwarf','Orange star','Yellow star','White star','Blue giant','Red giant','White dwarf','Neutron star').
 - Commodities `c_<id>` x19 (food water biologics textiles medicine ferrous rareearth ice crystal alloys helium polymers machinery electronics luxuries arms relics glint blackice): food, water, ferrous, ice, textiles = 'start'; relics = 'relic'; the rest 'visit' key commodity id.
 - Characters `p_<id>` x18: 'campaign' (setters in the tables above).
 - Precursor `pre_*` x11: pre_antecedents, pre_relic_hum, pre_quiet_signal, pre_choir, pre_hollow_reed, pre_long_throat, pre_lectern, pre_translation, pre_silence_rumour, pre_gate, pre_lee: all 'campaign'. Extra sandbox precursor entries `pre_glyphs`, `pre_vaults`, `pre_echo`: 'relic' (3 more, total 14).
 - Places `pl_*` x8: pl_lantern_house, pl_halden_hall, pl_vantar_muster, pl_ostrava_exchange, pl_dark_lane, pl_hearthwheel, pl_sill, pl_lee: 'campaign'.
-Total 25+10+8+19+18+14+8 = 102.
+Total 26+10+8+19+18+14+8 = 103.
