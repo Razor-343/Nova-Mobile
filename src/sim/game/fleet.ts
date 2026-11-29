@@ -18,8 +18,8 @@ export const EPOCH_DAYS = 3;
 /** A pilot offering their services, with the ship that comes with them. Not yet on the payroll. */
 export interface Candidate extends Omit<Wingman, 'hull' | 'xp' | 'kills' | 'level' | 'order' | 'hiredDay'> { fee: number; hullMax: number }
 
-const NAMES = ['Ines', 'Tobias', 'Kaito', 'Marisol', 'Dagny', 'Oren', 'Sunniva', 'Bashir', 'Leocadia', 'Teodor', 'Anouk', 'Rafferty', 'Imara', 'Joss', 'Valdis', 'Perrin', 'Nkechi', 'Halloran', 'Yuki', 'Cormac', 'Zelda', 'Matthias', 'Odalys', 'Fenn'];
-const SURNAMES = ['Vance', 'Okoro', 'Lindqvist', 'Marek', 'Ashdown', 'Rios', 'Tanaka', 'Hale', 'Brandt', 'Quill', 'Sorensen', 'Adeyemi', 'Kovac', 'Mercer', 'Ibarra', 'Strand'];
+export const NAMES = ['Ines', 'Tobias', 'Kaito', 'Marisol', 'Dagny', 'Oren', 'Sunniva', 'Bashir', 'Leocadia', 'Teodor', 'Anouk', 'Rafferty', 'Imara', 'Joss', 'Valdis', 'Perrin', 'Nkechi', 'Halloran', 'Yuki', 'Cormac', 'Zelda', 'Matthias', 'Odalys', 'Fenn'];
+export const SURNAMES = ['Vance', 'Okoro', 'Lindqvist', 'Marek', 'Ashdown', 'Rios', 'Tanaka', 'Hale', 'Brandt', 'Quill', 'Sorensen', 'Adeyemi', 'Kovac', 'Mercer', 'Ibarra', 'Strand'];
 const LINES: Record<string, string[]> = {
   low: ['"I fly where it pays and I do not ask why."', '"Never lost a ship. Lost a few friends\' ships."', '"I can follow orders. Mostly."', '"Cheap rates, honest effort."'],
   mid: ['"Point me at them and keep the credits coming."', '"I read a sensor plume like other people read a menu."', '"Twelve years in the patrol. Not a scratch I did not earn."', '"Fly steady and I will cover your six."'],

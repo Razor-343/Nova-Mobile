@@ -4,6 +4,8 @@ import { clamp } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
 import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, WorldEvent, DepthEntry } from '../sim/game/living';
 import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
+import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, Impound } from '../sim/game/holdings';
+import { CREW_ROLES, CREW_TRAITS, FLEET_LIMITS } from '../content/data/crew';
 import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp } from '../sim/progression';
 import { storyDefaults, emptyRivalMemory, MISSION_STATUSES, StoryState, ObjectiveProgress, ChainProgress } from '../sim/game/storyState';
 import { grantStartCodex } from '../sim/game/codex';
@@ -54,6 +56,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 4 -> 5 */ o => ({ ...o, v: 5, ...progressionDefaults(o) }),
   /* 5 -> 6 */ o => ({ ...o, v: 6, ...livingDefaults(Number.isFinite(o.day) ? o.day : 1) }),
   /* 6 -> 7 */ o => ({ ...o, v: 7, story: storyDefaults() }), // M5 story state (ISL-50); start codex entries are granted on load
+  /* 7 -> 8 */ o => ({ ...o, v: 8, assets: isObj(o.assets) ? o.assets : assetsDefaults(Number.isFinite(o.day) ? o.day : 1) }), // storage, owned ships, crews (ISL-55)
 ];
 
 /**
@@ -176,6 +179,80 @@ function cleanStory(v: unknown, nSys: number): StoryState {
     seen: idList(v.seen, 4000), obj, talk,
   };
 }
+// ---- assets section (v8)
+const ID = /^[\w|:./-]{1,40}$/;
+const strList = (v: unknown, keep: (s: string) => boolean, max: number): string[] => (Array.isArray(v) ? v.filter((x: unknown): x is string => typeof x === 'string' && keep(x)).slice(0, max) : []);
+const goods = (v: unknown): Record<string, number> => {
+  const out = numRecord(v, k => !!COMMODITY[k]);
+  for (const k in out) { out[k] = Math.floor(out[k]); if (out[k] <= 0) delete out[k]; }
+  return out;
+};
+const siteKnown = (id: unknown, nSys: number): id is string => {
+  if (typeof id !== 'string' || !ID.test(id)) return false;
+  const s = Number(id.split(':')[0]); return Number.isInteger(s) && s >= 0 && s < nSys;
+};
+function cleanCrew(v: unknown, nSys: number, shipIds: Set<string>): CrewMember[] {
+  if (!Array.isArray(v)) return [];
+  const out: CrewMember[] = [], seen = new Set<string>();
+  for (const c of v) {
+    if (!isObj(c) || typeof c.id !== 'string' || !ID.test(c.id) || seen.has(c.id) || !CREW_ROLES.includes(c.role)) continue;
+    const ship = c.ship === FLAGSHIP ? FLAGSHIP : typeof c.ship === 'string' && shipIds.has(c.ship) ? c.ship : null;
+    seen.add(c.id);
+    out.push({
+      id: c.id, name: cleanName(c.name), portrait: Math.floor(num(c.portrait, 0, 0, 999)), role: c.role, skill: Math.floor(num(c.skill, 1, 1, 10)),
+      xp: num(c.xp, 0, 0, 1e6), wage: Math.floor(num(c.wage, 0, 0, 1e5)), morale: num(c.morale, 70, 0, 100),
+      traits: strList(c.traits, x => CREW_TRAITS.some(t => t.id === x), 3), ship, at: siteKnown(c.at, nSys) ? c.at : '', hiredDay: Math.floor(num(c.hiredDay, 1, 1, 1e7)), unpaid: Math.floor(num(c.unpaid, 0, 0, 10)),
+    });
+  }
+  return out.slice(0, FLEET_LIMITS.crewMax);
+}
+function cleanJob(j: unknown, nSys: number): FleetJob | null {
+  if (!isObj(j) || !JOB_ROLES.includes(j.role) || !Number.isInteger(j.sys) || j.sys < 0 || j.sys >= nSys) return null;
+  return {
+    role: j.role, sys: j.sys, ...(siteKnown(j.from, nSys) ? { from: j.from } : {}), ...(siteKnown(j.to, nSys) ? { to: j.to } : {}),
+    ...(typeof j.commodity === 'string' && COMMODITY[j.commodity] ? { commodity: j.commodity } : {}),
+    next: Math.floor(num(j.next, 1, 0, 1e7)), done: Math.floor(num(j.done, 0, 0, 1e7)), earned: Math.floor(num(j.earned, 0, 0, 1e12)), last: String(j.last ?? '').slice(0, 160),
+  };
+}
+function cleanAssets(v: unknown, nSys: number, day: number): AssetsState {
+  const out = assetsDefaults(day); if (!isObj(v)) return out;
+  out.nextId = Math.floor(num(v.nextId, 1, 1, 1e9)); out.jobsDay = Math.floor(num(v.jobsDay, day, 0, 1e7));
+  if (isObj(v.digest)) out.digest = { cycles: Math.floor(num(v.digest.cycles, 0, 0, 1e6)), credits: Math.floor(num(v.digest.credits, 0, 0, 1e12)), goods: Math.floor(num(v.digest.goods, 0, 0, 1e9)) };
+  const ids = new Set<string>();
+  if (Array.isArray(v.ships)) for (const s of v.ships) {
+    if (!isObj(s) || typeof s.id !== 'string' || !ID.test(s.id) || ids.has(s.id) || !SHIP[s.ship] || !siteKnown(s.site, nSys) || !Number.isInteger(s.sys) || s.sys < 0 || s.sys >= nSys) continue;
+    const mods = strList(s.mods, m => !!MODULE[m], 40); if (!mods.length) continue;
+    const st = computeStats(SHIP[s.ship], mods); ids.add(s.id);
+    const job = cleanJob(s.job, nSys);
+    out.ships.push({
+      id: s.id, ship: s.ship, mods, hull: num(s.hull, st.hullMax, 1, st.hullMax), fuel: num(s.fuel, st.fuelMax, 0, st.fuelMax), cargo: goods(s.cargo),
+      sys: s.sys, site: s.site, insured: s.insured === true, captain: typeof s.captain === 'string' ? s.captain : null,
+      role: job && JOB_ROLES.includes(s.role) ? job.role : null, job: job && JOB_ROLES.includes(s.role) ? job : null, impounded: s.impounded === true,
+    });
+    if (out.ships.length >= FLEET_LIMITS.ownedMax) break;
+  }
+  out.crew = cleanCrew(v.crew, nSys, ids);
+  const crewIds = new Set(out.crew.map(c => c.id));
+  for (const s of out.ships) {
+    // A captain must be a crew member aboard this very ship; otherwise the ship goes back to idle.
+    const cap = s.captain && out.crew.find(c => c.id === s.captain && c.ship === s.id);
+    if (!cap) { s.captain = null; s.role = null; s.job = null; }
+  }
+  void crewIds;
+  if (isObj(v.storage)) for (const k of Object.keys(v.storage).slice(0, 400)) {
+    const e = v.storage[k]; if (!siteKnown(k, nSys) || !isObj(e)) continue;
+    const st: StationStore = emptyStore();
+    st.mods = strList(e.mods, m => !!MODULE[m], 400); st.cargo = goods(e.cargo);
+    st.owed = Math.floor(num(e.owed, 0, 0, 1e9)); st.unpaid = Math.floor(num(e.unpaid, 0, 0, 1e4));
+    if (isObj(e.impound)) {
+      const im: Impound = { mods: strList(e.impound.mods, m => !!MODULE[m], 400), cargo: goods(e.impound.cargo), ships: strList(e.impound.ships, x => ids.has(x), 40) };
+      if (im.mods.length || Object.keys(im.cargo).length || im.ships.length) st.impound = im;
+    }
+    out.storage[k] = st;
+  }
+  for (const s of out.ships) if (s.impounded && !Object.values(out.storage).some(st => st.impound?.ships.includes(s.id))) s.impounded = false;
+  return out;
+}
 
 /**
  * Validates and, where possible, repairs a parsed save. Returns null when it cannot be trusted.
@@ -209,7 +286,7 @@ export function migrateSave(raw: unknown): Player | null {
     xp: cleanXp(o.xp), paid: numRecord(o.paid, k => !!cargo[k]),
     fleet: cleanFleet(o.fleet), bounty: numRecord(o.bounty, k => !!FACTION[k]), news: cleanNews(o.news), worldEvents: cleanWorldEvents(o.worldEvents, nSys),
     depth: cleanDepth(o.depth), lastTick: Math.floor(num(o.lastTick, o.day, 0, 1e7)), insured: o.insured === true, fakeUntil: Math.floor(num(o.fakeUntil, 0, 0, 1e7)),
-    story: cleanStory(o.story, nSys),
+    story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, Math.floor(num(o.day, 1, 1, 1e7))),
   };
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);
   for (const k in p.bounty) if (p.bounty[k] <= 0) delete p.bounty[k];

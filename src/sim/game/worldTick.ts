@@ -8,6 +8,7 @@ import { bus } from '../../core/events';
 import { galaxy } from './galaxy';
 import { P, addCredits, logLine } from './state';
 import { pushNews } from './news';
+import { crewDay, jobsDay, storageDay } from './assets';
 import { warDay, warBulletin, applyWarEffort, claimants } from './war';
 import { eventsDay } from './worldEvents';
 import { pruneDepth } from './market';
@@ -31,6 +32,9 @@ function tickDay(day: number): void {
   eventsDay(day);
   if (day % 7 === 0) warBulletin(day);
   payWages(day);
+  crewDay(day);
+  storageDay(day);
+  jobsDay(day);
   decayBounties();
   pruneDepth(day);
 }

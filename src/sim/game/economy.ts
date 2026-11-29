@@ -3,7 +3,7 @@ import { COMMODITY, MODULE, SHIP, ModuleDef } from '../../content/tables';
 import { cr } from '../../core/util';
 import { bus } from '../../core/events';
 import { FACTION } from '../../content/tables';
-import { P, addCredits, addCargo, removeCargo, cargoFree, stats, computeStats, installBlock, unfitBlock, adjustRep, hasIllegal, rep, localPriceMul } from './state';
+import { P, addCredits, addCargo, removeCargo, cargoFree, stats, computeStats, installBlock, unfitBlock, adjustRep, hasIllegal, rep, localPriceMul, flagCrewFx } from './state';
 import { price, priceAt, stock, Site, galaxy, allSites } from './galaxy';
 import { depthValue, recordTrade } from './market';
 import { startCustomsScan, resolveCustomsScan } from './law';
@@ -63,9 +63,10 @@ export function buyCommodity(site: Site, id: string, qty: number): string {
 export function sellCommodity(site: Site, id: string, qty: number): void {
   const n = Math.min(Math.floor(qty), P.cargo[id] || 0); if (n <= 0) return;
   const q = tradeQuote(site, id, n, 'sell'); const basis = P.paid[id] ?? COMMODITY[id]?.base ?? q.total / n;
-  removeCargo(id, n); addCredits(q.total); recordTrade(site, id, n, 'sell'); noteCodex('visit', [id]);
+  const total = Math.round(q.total * flagCrewFx().tradeMargin); // a quartermaster aboard improves the margin
+  removeCargo(id, n); addCredits(total); recordTrade(site, id, n, 'sell'); noteCodex('visit', [id]);
   if (id === 'relics') noteRelicSale(site.faction);
-  addXp(P, 'trade', (q.total - basis * n) * XP.tradePerProfit);
+  addXp(P, 'trade', (total - basis * n) * XP.tradePerProfit);
 }
 
 const avgCache = new Map<string, number>();
