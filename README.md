@@ -70,6 +70,16 @@ npm run preview    # serve the production build
 
 There are no art or audio assets; every model and texture is generated in code with three.js.
 
+## Living galaxy and balance sim
+
+The world changes only on game-day ticks (`src/sim/game/worldTick.ts`, `syncWorld()`): faction war moves control of
+border systems and flips owners (`war.ts`); famine, plague, war and mining-boom events move local prices
+(`worldEvents.ts`); a news ticker records it (`news.ts`). Law, bounties and the customs scan live in `law.ts`, market
+depth in `market.ts`, insurance in `insurance.ts`. All tuning numbers are in `src/content/data/world.ts`.
+
+`npm run balance` plays a scripted trader, miner and fighter for 30 hours on the real sim code and prints credits and
+ship over time; CI fails if any of them leaves the design's progression curve. See [docs/balance-sim.md](docs/balance-sim.md).
+
 ## Not done yet
 
 - No sound or music.

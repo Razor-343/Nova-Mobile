@@ -1,13 +1,21 @@
 // Entry point: boot, game loop, wiring between the simulation and the interfaces.
 import './style.css';
-import { app } from './app';
-import { World } from './world';
-import { galaxy, systemDetail } from './galaxy';
-import { P, newPlayer, load, save } from './state';
-import { initPanels, titleScreen, deathScreen, isOpen } from './panels';
-import { initHud, updateHud } from './hud';
-import { finish } from './missions';
+import { app } from './ui/app';
+import { World } from './render/scene';
+import { galaxy, systemDetail } from './sim/game/galaxy';
+import { P, newPlayer } from './sim/game/state';
+import { loadBest, save, initSaves } from './save/store';
+import { t } from './core/i18n';
+import { initQuality } from './core/quality';
+import { initPanels, titleScreen, deathScreen, isOpen } from './ui/panels';
+import { initHud, updateHud } from './ui/hud';
+import { finish } from './sim/game/missions';
+import { initAudio } from './audio';
+import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
+import { tickRoute } from './ui/routeAuto';
+import { registerWorldHandlers } from './sim/game/worldTick';
 
+function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
 app.toast = (msg: string) => {
   const d = document.createElement('div'); d.textContent = msg; toastEl.appendChild(d);
@@ -15,42 +23,53 @@ app.toast = (msg: string) => {
   setTimeout(() => d.classList.add('out'), 3200); setTimeout(() => d.remove(), 3800);
 };
 
-app.startGame = (name: string | null) => {
+app.startGame = async (name: string | null, skipTutorial = false) => {
   const fresh = !!name;
   if (name) {
     const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
-    newPlayer(name, home.id);
+    newPlayer(name, home.id); beginTutorial(home.id, skipTutorial);
     // Start beside the capital's trade hub so the first dock is seconds away.
     const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub') || systemDetail(home.id).bodies[1];
     P.pos = { x: hub.x + 250, z: hub.z + 110 };
     save();
-  } else if (!load()) { titleScreen(); return; }
+  } else if (!await loadBest()) { titleScreen(); return; }
   const world = new World(document.getElementById('gl') as HTMLCanvasElement);
   app.world = world;
   world.on.toast = app.toast;
   world.on.dead = () => setTimeout(deathScreen, 1400);
-  world.on.jumped = () => { save(); app.toast(`Arrived in ${galaxy()[P.sys].name}`); };
+  world.on.jumped = () => { save(); app.toast(t('start.arrived', { system: galaxy()[P.sys].name })); };
   world.on.missionDone = m => app.toast(finish(m));
+  registerWorldHandlers();
   world.load(P.sys);
   initHud(world);
+  setPersist(save); initTutorial();
   document.body.classList.add('playing');
-  if (fresh) {
+  if (fresh && skipTutorial) {
     const hub = world.det.bodies.find(b => b.sub === 'tradehub'); if (hub) world.nav = hub;
-    setTimeout(() => app.toast(`Welcome, ${P.name}. You own a Skiff and 6,000 credits.`), 600);
-    setTimeout(() => app.toast('Fly to the station ahead and press DOCK to find work.'), 4200);
+    setTimeout(() => app.toast(t('start.welcome', { name: P.name })), 600);
+    setTimeout(() => app.toast(t('start.dockHint')), 4200);
   }
   let last = performance.now();
   const loop = (now: number) => {
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    if (!world.paused) { world.update(dt); world.render(dt); updateHud(); }
+    const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
+    if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  (window as any).__game = { world, P: () => P, galaxy, systemDetail }; // handle for debugging and automated tests
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail }; // debug handle, dev server only
 };
 
+// Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.
+initQuality(safeStorage(), {
+  cores: navigator.hardwareConcurrency, memoryGB: (navigator as any).deviceMemory, devicePixelRatio: window.devicePixelRatio,
+  mobile: matchMedia('(pointer: coarse)').matches,
+});
+initAudio(); // subscribes to the event bus; unlocks on the first tap (title Start); a no-op without Web Audio
 initPanels();
-titleScreen();
+// Open storage and find the best save before the title screen so Continue is accurate; never block the title on a failure.
+initSaves().then(r => {
+  if (r.quarantined.length) setTimeout(() => app.toast(t('start.saveRestored')), 800);
+}).catch(() => { }).finally(titleScreen);
 if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').catch(() => { });

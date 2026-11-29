@@ -1,0 +1,409 @@
+// Rendering of the in-system simulation. The Arena (src/sim/game/arena.ts) owns every ship, asteroid, pickup and shot and
+// steps them at a fixed 60 Hz; this file only mirrors that state into three.js objects (interpolated between steps),
+// owns the camera and the system backdrop, and never writes game state back.
+// Play happens on the y=0 plane. Planets and stars sit below it so ships pass over them.
+import * as THREE from 'three';
+import { SHIP, SHIPS } from '../content/tables';
+import { Body, SysDetail } from '../sim/game/galaxy';
+import { effectivePixelRatio, getQuality, onQualityChange, profileOf } from '../core/quality';
+import { P } from '../sim/game/state';
+import { RNG, TAU, clamp, angDiff } from '../core/util';
+import { Arena, SimShip, SimRoid, SimPickup, WeaponMount, WEAPON_FAMILIES, ROID_ID_BASE, shipLength, isShip, CRUISE_MULT } from '../sim/game/arena';
+import { CombatOverlay } from './combatOverlay';
+import type { CombatView } from '../sim/combat/view';
+import { bus } from '../core/events';
+import { disposeObject, removeAndDispose, keep, resourceCounts } from './dispose';
+import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometry, ShipKit, ROID_COLORS } from './meshes';
+import { ProjectileRenderer } from './projectileRenderer';
+import { SkyBuilder, SkyHandle, skyParams } from './skybox';
+import { PostStack } from './post';
+import { hullMaterials, lightClock, uploadHullSets } from './materials';
+import { RoidField } from './roids';
+import { Vfx } from './vfx/effects';
+import { JumpTunnel } from './vfx/jump';
+import { HitStop, PushIn, Popups, Shake, FeelSettings, hitStopMs, leadOffset, loadFeel, saveFeel, speedZoom } from './gamefeel';
+
+export type Ship = SimShip;
+export type Roid = SimRoid;
+export { isShip, CRUISE_MULT };
+/** Direction of a recent hit on the player, as a world angle from the ship (the HUD turns it into a screen-edge arc). */
+export interface DamageDir { angle: number; age: number; }
+
+const BODY_SINK = (b: Body) => b.kind === 'station' ? -(b.radius * 0.45 + 14) : b.kind === 'field' ? -(b.radius * 0.8 + 10) : b.kind === 'derelict' ? -36 : -(b.radius * 1.08 + 24);
+
+export class World {
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(48, 1, 2, 1500000);
+  renderer: THREE.WebGLRenderer;
+  readonly arena = new Arena(profileOf(getQuality()));
+  bodyMesh: THREE.Object3D[] = [];
+  camH = 260; camHNow = 260;
+  paused = false;
+  /** Game feel (design 6.1). */
+  readonly shake = new Shake(); readonly hitStop = new HitStop(); readonly pushIn = new PushIn(); readonly popups = new Popups();
+  feel: FeelSettings;
+  /** Recent hits on the player for the HUD's damage-direction arcs. */
+  readonly damageDirs: DamageDir[] = [];
+  /** Frame cost as last measured from the renderer (draw calls over the whole frame, including post passes). */
+  stats = { calls: 0, triangles: 0, frameMs: 0 };
+  /** Star proximity 0..1: drives the heat shimmer and the player hull glow. */
+  heat = 0;
+  readonly jump = new JumpTunnel();
+  private shipMesh = new Map<SimShip, THREE.Group>();
+  private pickupMesh = new Map<SimPickup, THREE.Mesh>();
+  private projectiles: ProjectileRenderer | null = null;
+  private combatOverlay: CombatOverlay | null = null;
+  private ringPos: [number, number] = [0, 0];
+  private vfx: Vfx | null = null;
+  private roidField: RoidField | null = null;
+  private kit = new ShipKit();
+  private sky: SkyHandle | null = null;
+  private skyBuilder: SkyBuilder | null = null;
+  private post: PostStack | null = null;
+  private unsub: (() => void)[] = [];
+  private frame = 0; private clock = 0;
+  private sun!: THREE.DirectionalLight;
+  private stars!: THREE.Points;
+  private dust!: THREE.Points; private dustSeed = new Float32Array(0);
+  private pickupGeo = keep(new THREE.OctahedronGeometry(4));
+  private pickupMats = new Map<number, THREE.MeshStandardMaterial>();
+  private lean = [0, 0, 0, 0]; private lead = [0, 0]; private camInit = false;
+  private playerImpact = false; private fov = 48;
+
+  // The simulation's state, exposed to the HUD and panels.
+  get det(): SysDetail { return this.arena.det; }
+  get player(): SimShip { return this.arena.player; }
+  get ships(): SimShip[] { return this.arena.ships; }
+  get roids(): SimRoid[] { return this.arena.roids; }
+  get input() { return this.arena.input; }
+  get on() { return this.arena.on; }
+  get context() { return this.arena.context; }
+  get jumping() { return this.arena.jumping; }
+  get target() { return this.arena.target; } set target(t: SimShip | SimRoid | null) { this.arena.target = t; }
+  get nav() { return this.arena.nav; } set nav(b: Body | null) { this.arena.nav = b; }
+  get autopilot() { return this.arena.autopilot; } set autopilot(v: boolean) { this.arena.autopilot = v; }
+  get cruise() { return this.arena.cruise; } set cruise(v: boolean) { this.arena.cruise = v; }
+  /** Flight assist: off = pure Newtonian drift. */
+  get assist() { return this.arena.assist; } set assist(v: boolean) { this.arena.assist = v; }
+  hostile(a: SimShip, b: SimShip) { return this.arena.hostile(a, b); }
+  hostileNear(range: number) { return this.arena.hostileNear(range); }
+  /** Distance to the nearest hostile ship (Infinity when none), for combat declutter. */
+  nearestHostile(): number { const p = this.arena.player; let best = Infinity; for (const s of this.arena.ships) if (s !== p && !s.dead && this.arena.hostile(p, s)) best = Math.min(best, Math.hypot(s.x - p.x, s.z - p.z)); return best; }
+  nextHop() { return this.arena.nextHop(); }
+  jumpCost() { return this.arena.jumpCost(); }
+  startJump() { this.arena.startJump(); }
+  cycleTarget(hostileOnly = false) { this.arena.cycleTarget(hostileOnly); }
+  refit() { this.arena.refit(); }
+  refuel() { this.arena.refuel(); }
+  /** Delta-v left in the player's tank (gu/s). */
+  deltaV() { return this.arena.deltaV(); }
+  /** Delta-v of a full tank, for the HUD bar. */
+  deltaVFull() { return this.arena.deltaVFull(); }
+  jumpLimit() { return this.arena.jumpLimit(); }
+
+  /** `renderer` is injectable so tests can run without WebGL. */
+  constructor(canvas: HTMLCanvasElement, renderer?: THREE.WebGLRenderer) {
+    this.renderer = renderer ?? new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(effectivePixelRatio(getQuality(), window.devicePixelRatio));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    const real = typeof this.renderer.getContext === 'function'; // false for the unit tests' stand-in renderer
+    if (real) {
+      this.renderer.info.autoReset = false; // post passes render several times per frame; count the whole frame
+      this.post = new PostStack(this.renderer, this.scene, this.camera); this.post.setQuality(getQuality());
+      this.skyBuilder = new SkyBuilder(this.renderer);
+    }
+    uploadHullSets(typeof this.renderer.initTexture === 'function' ? this.renderer : null); // upload every faction's textures now so GPU texture counts are stable from the first frame
+    let store: Storage | null = null; try { store = localStorage; } catch { /* unavailable */ }
+    this.feel = loadFeel(store); this.shake.enabled = this.feel.shake;
+    // A jump into a new system rebuilds the arena, so pool capacity follows the tier from the next load; the rest applies now.
+    onQualityChange(q => { this.renderer.setPixelRatio(effectivePixelRatio(q, window.devicePixelRatio)); this.post?.setQuality(q); this.arena.budgets = { ...profileOf(q), maxProjectiles: this.arena.budgets.maxProjectiles }; this.resize(); });
+    this.arena.on.loaded = (sys, from) => this.load(sys, from);
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.subscribe();
+  }
+  resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.post?.resize();
+  }
+
+  /** Persisted player toggles for the feel features (design 6.1: screen shake can be turned off; damage numbers are optional). */
+  setFeel(patch: Partial<FeelSettings>) {
+    this.feel = { ...this.feel, ...patch }; this.shake.enabled = this.feel.shake;
+    let store: Storage | null = null; try { store = localStorage; } catch { /* unavailable */ }
+    saveFeel(store, this.feel);
+  }
+
+  private shipById(id: string): SimShip | undefined { for (const s of this.arena.ships) if (String(s.id) === id) return s; return undefined; }
+
+  /** Presentation reacts to the simulation's events; nothing here feeds back into it. */
+  private subscribe() {
+    const player = () => this.arena.player;
+    this.unsub.push(
+      bus.on('weaponFired', e => { const s = this.shipById(e.shipId); if (!s) return; this.vfx?.fired(s, e.weapon); if (s.isPlayer) this.shake.add(e.weapon.kind === 'missile' ? 0.05 : 0.018 + e.weapon.dmg / 2500); }),
+      bus.on('hit', e => {
+        const s = this.shipById(e.targetId); if (!s) return;
+        this.vfx?.hit(s, e.shield, e.dmg);
+        if (s.isPlayer) { this.shake.add(e.shield ? 0.07 : 0.14 + Math.min(0.3, e.dmg / 120)); if (!e.shield) this.post?.hit(Math.min(1, 0.4 + e.dmg / 60)); this.playerImpact = true; }
+        else if (this.feel.damageNumbers && e.dmg >= 1) this.popups.add(String(Math.round(e.dmg)), s.x, s.z, 'damage', 0.8);
+      }),
+      bus.on('shipDestroyed', e => {
+        const s = this.shipById(e.shipId); if (!s) return;
+        this.vfx?.destroyed(s, e.size);
+        const p = player(), d = Math.hypot(s.x - p.x, s.z - p.z);
+        this.shake.add(s.isPlayer ? 0.8 : Math.min(0.7, e.size * 0.22) * Math.max(0, 1 - d / 3500));
+        this.hitStop.trigger(hitStopMs(e.size, e.byPlayer)); if (e.byPlayer && e.size >= 2) this.pushIn.trigger(e.size);
+      }),
+      bus.on('jumpArrived', () => this.jump.arrived()),
+      bus.on('creditsChanged', e => { if (e.delta > 0) { const p = player(); if (p) this.popups.add(`+${Math.round(e.delta).toLocaleString('en-US')} cr`, p.x, p.z, 'credit', 1.6); } }),
+    );
+  }
+  dispose() { for (const u of this.unsub) u(); this.unsub = []; this.vfx?.dispose(); this.roidField?.dispose(); this.sky?.dispose(); this.skyBuilder?.dispose(); this.post?.dispose(); this.combatOverlay?.dispose(); this.kit.dispose(); }
+
+  // ------------------------------------------------------------ system loading
+
+  load(sysId: number, from = -1) {
+    this.vfx?.dispose(); this.vfx = null; this.roidField?.dispose(); this.roidField = null;
+    this.sky?.dispose(); this.sky = null; this.scene.background = null; this.scene.environment = null;
+    disposeObject(this.scene); // geometry, materials and textures; shared resources are kept
+    this.scene.clear();
+    this.kit.dispose(); this.kit = new ShipKit();
+    this.projectiles?.dispose(); this.projectiles = null;
+    this.combatOverlay?.dispose(); this.combatOverlay = null;
+    this.shipMesh.clear(); this.pickupMesh.clear(); this.bodyMesh = []; this.popups.clear(); this.damageDirs.length = 0;
+    this.arena.budgets = profileOf(getQuality());
+    this.arena.load(sysId, from);
+    const det = this.det, sys = det.sys, q = getQuality();
+    // Per-system procedural nebula cubemap, rendered once, plus the PMREM environment lit from it (design 4.3.6, 4.4).
+    if (this.skyBuilder) {
+      this.sky = this.skyBuilder.build(skyParams(sys.seed, sys.star.color), q);
+      this.scene.background = this.sky.background; this.scene.environment = this.sky.environment; this.scene.environmentIntensity = 0.55;
+    } else this.scene.background = new THREE.Color(0x03050a);
+    this.stars = starfield(sys.seed); this.scene.add(this.stars);
+    this.dustSeed = new Float32Array(160 * 3).map(() => Math.random()); // cosmetic only
+    const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(160 * 3), 3));
+    this.dust = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0x9fb4d8, size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.55, depthWrite: false }));
+    this.dust.frustumCulled = false; this.scene.add(this.dust);
+    // Key light from the star, coloured by its class; a cool dim fill from the other side (design 4.4).
+    this.scene.add(new THREE.HemisphereLight(0x6f8fd0, 0x161a28, 0.55));
+    this.sun = new THREE.DirectionalLight(new THREE.Color(sys.star.color).lerp(new THREE.Color(0xffffff), 0.3), 2.2 + sys.star.heat * 0.5);
+    this.scene.add(this.sun); this.scene.add(this.sun.target);
+
+    for (const b of det.bodies) {
+      let m: THREE.Object3D;
+      if (b.kind === 'star') m = starMesh(b.radius, b.color);
+      else if (b.kind === 'planet' || b.kind === 'moon') m = planetMesh(b);
+      else if (b.kind === 'station') m = stationMesh(b.sub, b.color, b.radius, b.faction || 'independent');
+      else if (b.kind === 'field') m = new THREE.Mesh(asteroidGeometry(b.radius, b.seed), new THREE.MeshStandardMaterial({ color: ROID_COLORS[b.sub], roughness: 0.95, flatShading: true }));
+      else { const d = SHIPS[b.seed % 12]; m = shipMesh(d, 'ashen', this.kit, false); m.scale.setScalar(2); m.rotation.set(0.5, b.seed % 6, 0.9); }
+      this.scene.add(m); this.bodyMesh.push(m);
+    }
+    this.roidField = new RoidField(this.arena.roids); this.scene.add(this.roidField.group);
+    const budget = this.arena.budgets;
+    this.vfx = new Vfx({ maxParticles: budget.maxParticles, maxDebris: profileOf(q).maxDebris, maxShips: budget.maxShips });
+    this.vfx.onBoom = (x, z, mag) => { const p = this.arena.player, d = Math.hypot(x - p.x, z - p.z); this.shake.add(mag * Math.max(0, 1 - d / 3500)); };
+    this.scene.add(this.vfx.group);
+    // Shots: one instanced mesh per weapon, written straight from the simulation's pool. HDR colours feed the bloom.
+    const cap = this.arena.sim.projectiles.capacity;
+    this.projectiles = new ProjectileRenderer(this.arena.sim.projectiles, WEAPON_FAMILIES.map(w => ({
+      maxInstances: w.kind === 'missile' ? Math.min(cap, this.arena.budgets.maxMissiles) : cap,
+      material: new THREE.MeshBasicMaterial({ color: new THREE.Color(w.color).multiplyScalar(w.kind === 'missile' ? 1.0 : 1.9), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }),
+      length: (w.kind === 'missile' ? 10 : 9 + w.dmg * 0.3) / 8, thickness: (w.kind === 'missile' ? 3 : 1.8) / 4,
+    })));
+    this.scene.add(this.projectiles.group);
+    this.combatOverlay = new CombatOverlay(this.arena.debris.pool, id => { const s = this.arena.ships.find(x => x.id === id); if (!s) return null; const r = this.interp(s); this.ringPos[0] = r[0]; this.ringPos[1] = r[1]; return this.ringPos; });
+    this.scene.add(this.combatOverlay.group);
+    this.scene.add(this.jump.mesh);
+    if (!this.camInit) { this.camInit = true; this.camH = shipLength(SHIP[P.ship]) * (window.innerWidth < window.innerHeight ? 18 : 10); }
+    this.camHNow = this.camH; this.lead[0] = this.lead[1] = 0;
+    this.syncScene(0);
+    this.precompile();
+  }
+
+  /** Compile every shader the system can use now (hidden behind the jump tunnel) rather than on first sight in combat. Real renderers only. */
+  private precompile() {
+    if (!this.post && !this.skyBuilder) return;
+    const hidden = this.jump.mesh.visible; this.jump.mesh.visible = true;
+    this.renderer.compile(this.scene, this.camera);
+    this.jump.mesh.visible = hidden;
+    this.post?.warm();
+  }
+
+  // ------------------------------------------------------------ simulation clock
+
+  /** Feed elapsed wall time to the fixed-step simulation (60 Hz regardless of frame rate). Hit stop only slows this feed. */
+  update(dt: number) {
+    if (this.paused) return;
+    this.arena.advance(dt * this.hitStop.step(dt));
+  }
+
+  // ------------------------------------------------------------ mirroring the simulation
+
+  private pickupMat(color: number) {
+    let m = this.pickupMats.get(color);
+    if (!m) { m = keep(new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.9, flatShading: true })); this.pickupMats.set(color, m); }
+    return m;
+  }
+
+  /** Position and heading between the previous and current fixed step. */
+  private interp(s: SimShip): [number, number, number] {
+    const a = this.arena.fixed.alpha, b = s.body;
+    return [b.px + (b.x - b.px) * a, b.py + (b.y - b.py) * a, b.pAngle + angDiff(b.pAngle, b.angle) * a];
+  }
+
+  private syncScene(dt: number) {
+    const arena = this.arena, f = ++this.frame;
+    const kick = this.vfx?.kick;
+    // ships: two merged meshes each (hull, lights)
+    for (const s of arena.ships) {
+      let m = this.shipMesh.get(s);
+      if (!m) { m = shipMesh(s.def, s.isPlayer ? 'player' : s.ally ? 'ally' : s.faction, this.kit); this.scene.add(m); this.shipMesh.set(s, m); }
+      m.userData.f = f;
+      const [x, z, rot] = this.interp(s), k = (kick?.get(s) ?? 0) * (m.userData.len as number) * 0.04; // recoil kick: the hull jerks back along its heading
+      m.position.set(x - Math.cos(rot) * k, 0, z - Math.sin(rot) * k); m.rotation.y = -rot; m.rotation.x = s.bank;
+    }
+    for (const [s, m] of this.shipMesh) if (m.userData.f !== f) { removeAndDispose(m); this.shipMesh.delete(s); }
+    this.roidField?.update(dt, arena.roids);
+    // pickups
+    for (const k of arena.pickups) {
+      let m = this.pickupMesh.get(k);
+      if (!m) { m = new THREE.Mesh(this.pickupGeo, this.pickupMat(k.color)); this.scene.add(m); this.pickupMesh.set(k, m); }
+      m.userData.f = f; m.position.set(k.x, 0, k.z); m.rotation.y += dt * 2;
+    }
+    for (const [k, m] of this.pickupMesh) if (m.userData.f !== f) { removeAndDispose(m); this.pickupMesh.delete(k); }
+    this.projectiles?.update(arena.fixed.alpha);
+    this.combatOverlay?.update(arena.fixed.alpha, performance.now());
+  }
+
+  private engines = (s: SimShip) => { const g = this.shipMesh.get(s); return g ? { list: g.userData.engines as number[][], len: g.userData.len as number } : null; };
+
+  // ------------------------------------------------------------ targeting and picking
+
+  private v = new THREE.Vector3();
+  /** World position to screen pixels. Returns null when behind the camera. */
+  project(x: number, y: number, z: number): { x: number; y: number } | null {
+    this.v.set(x, y, z).project(this.camera);
+    if (this.v.z > 1) return null;
+    return { x: (this.v.x * 0.5 + 0.5) * window.innerWidth, y: (-this.v.y * 0.5 + 0.5) * window.innerHeight };
+  }
+  /** Tap selection: ships and asteroids become the target, bodies become the nav destination. */
+  pick(px: number, py: number): boolean {
+    let best: any = null, bd = 46 * 46, isBody = false;
+    const test = (o: any, x: number, y: number, z: number, body: boolean, slop = 0) => {
+      const s = this.project(x, y, z); if (!s) return; const d = (s.x - px) ** 2 + (s.y - py) ** 2 - slop;
+      if (d < bd) { bd = d; best = o; isBody = body; }
+    };
+    for (const s of this.ships) if (!s.isPlayer) test(s, s.x, 0, s.z, false);
+    for (const o of this.roids) test(o, o.x, 0, o.z, false);
+    if (!best) for (const b of this.det.bodies) {
+      // A tap anywhere on a body's disc counts, so measure from its on-screen edge.
+      const c = this.project(b.x, BODY_SINK(b), b.z); if (!c) continue;
+      const e = this.project(b.x + b.radius, BODY_SINK(b), b.z); const rpx = e ? Math.abs(e.x - c.x) : 0;
+      const d = Math.max(0, Math.hypot(c.x - px, c.y - py) - rpx) ** 2;
+      if (d < bd) { bd = d; best = b; isBody = true; }
+    }
+    if (!best) return false;
+    if (isBody) { this.nav = best; this.on.toast(`Destination: ${best.name}`); } else this.target = best;
+    return true;
+  }
+
+  // ------------------------------------------------------------ render
+
+  /** Direction (world angle) a hit on the player came from, when the sim reported no impact point (beams). */
+  private fallbackHitAngle(): number | null {
+    const p = this.arena.player; let best: SimShip | null = null, bd = Infinity;
+    for (const s of this.arena.ships) { if (s === p || s.dead || !this.arena.hostile(p, s)) continue; const d = Math.hypot(s.x - p.x, s.z - p.z); if (d < bd) { bd = d; best = s; } }
+    return best ? Math.atan2(best.z - p.z, best.x - p.x) : null;
+  }
+
+  render(dt: number) {
+    const t0 = performance.now();
+    this.clock += dt;
+    lightClock.value = this.clock;
+    this.shake.step(dt); this.popups.step(dt);
+    for (let i = this.damageDirs.length - 1; i >= 0; i--) { this.damageDirs[i].age += dt; if (this.damageDirs[i].age > 1.2) this.damageDirs.splice(i, 1); }
+    this.syncScene(dt);
+    const p = this.player, [ix, iz] = this.interp(p);
+    this.jump.update(dt, this.arena.jumping, this.camera.aspect);
+    this.vfx?.update(dt, { arena: this.arena, camera: this.camera, camH: this.camHNow, interp: s => this.interp(s), engines: this.engines });
+    // A hit on the player with no impact position in this frame's effects (beams) still points at its likely source.
+    if (this.playerImpact) { this.playerImpact = false; const a = this.vfx?.lastPlayerImpact ?? this.fallbackHitAngle(); if (a !== null && a !== undefined) this.damageDirs.push({ angle: a, age: 0 }); if (this.vfx) this.vfx.lastPlayerImpact = null; }
+    // Camera: velocity lead, speed zoom, push-in on a kill, and shake.
+    const sp = Math.hypot(p.vx, p.vz);
+    let want = this.camH * (1 + p.cruiseF * 2.2) * speedZoom(sp * (1 - p.cruiseF), 520, 0.18) * this.pushIn.step(dt);
+    // Near a large body, pull back and lean the view toward it so the world fills the frame under the ship.
+    let lean = 0, lx = ix, ly = 0, lz = iz, star: Body | null = null;
+    for (const b of this.det.bodies) {
+      if (b.kind === 'star') star = b;
+      if (b.radius < 150) continue;
+      const d = Math.hypot(b.x - ix, b.z - iz) - b.radius;
+      let f = clamp(1 - d / (b.radius * 1.2 + 500), 0, 1); f = f * f * (3 - 2 * f);
+      if (f > lean) { lean = f; lx = b.x; ly = BODY_SINK(b) * 0.6; lz = b.z; want = Math.max(want, this.camH + (b.radius * (b.kind === 'star' ? 1.5 : 2.0) - this.camH) * f); }
+    }
+    const lk = Math.min(1, dt * 2.5); this.lean[0] += (lean * 0.6 - this.lean[0]) * lk;
+    if (lean > 0) { this.lean[1] = lx - ix; this.lean[2] = ly; this.lean[3] = lz - iz; }
+    const [tlx, tlz] = leadOffset(p.vx, p.vz, this.camHNow); const ll = Math.min(1, dt * 2.2);
+    this.lead[0] += (tlx - this.lead[0]) * ll; this.lead[1] += (tlz - this.lead[1]) * ll;
+    const cx = ix + this.lean[1] * this.lean[0] + this.lead[0], cy = this.lean[2] * this.lean[0], cz = iz + this.lean[3] * this.lean[0] + this.lead[1];
+    this.camHNow += (want - this.camHNow) * Math.min(1, dt * 3);
+    const h = this.camHNow, sh = this.shake.offset(h);
+    this.camera.position.set(cx + sh.x, cy + h, cz + h * 0.62 + sh.z);
+    this.camera.lookAt(cx, cy, cz - h * 0.06);
+    if (sh.roll) this.camera.rotateZ(sh.roll);
+    const fov = 48 + this.jump.phase.tunnel * 26 + this.jump.phase.charge * 6;
+    if (Math.abs(fov - this.fov) > 0.05) { this.fov = fov; this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+    this.stars.position.copy(this.camera.position);
+    // Dust wraps around the ship in a box that scales with zoom, so motion always reads.
+    const S = h * 3.2, dp = this.dust.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < this.dustSeed.length; i += 3) {
+      const wrap = (v: number, c: number) => ((((v * S - c) % S) + S) % S) - S / 2;
+      dp.setXYZ(i / 3, ix + wrap(this.dustSeed[i], ix), (this.dustSeed[i + 1] - 0.5) * h * 0.5 - h * 0.1, iz + wrap(this.dustSeed[i + 2], iz));
+    }
+    dp.needsUpdate = true;
+    // Sunlight always comes from the star's side, raised so ship tops are lit.
+    const sx = -ix, sz = -iz, sl = Math.hypot(sx, sz) || 1;
+    this.sun.position.set(ix + sx / sl * 1000, 700, iz + sz / sl * 1000); this.sun.target.position.set(ix, 0, iz);
+    const sun = new THREE.Vector3();
+    for (let i = 0; i < this.det.bodies.length; i++) {
+      const b = this.det.bodies[i], m = this.bodyMesh[i];
+      m.position.set(b.x, BODY_SINK(b), b.z);
+      if (b.kind === 'derelict') m.rotation.y += dt * 0.05;
+      const spin = m.userData.spin as THREE.Object3D | undefined; if (spin) spin.rotation.y += dt * (b.kind === 'station' ? 0.12 : 0.02);
+      const planet = m.userData.planet as { tick(t: number, sun: THREE.Vector3): void } | undefined;
+      if (planet) { const d = Math.hypot(b.x, b.z) || 1; sun.set(-b.x / d, 0.16, -b.z / d).normalize(); planet.tick(this.clock, sun); }
+    }
+    // Star proximity: heat shimmer in post and the player hull cooking orange.
+    let heat = 0;
+    if (star) { const d = Math.hypot(star.x - ix, star.z - iz) - star.radius; heat = clamp(1 - d / (star.radius * 0.9 + 600), 0, 1) * clamp(this.det.sys.star.heat / 1.2, 0.5, 1.4); heat = clamp(heat, 0, 1); }
+    this.heat += (heat - this.heat) * Math.min(1, dt * 2);
+    this.post && (this.post.heat = this.heat); hullMaterials('player').heat.value = this.heat;
+    if (this.heat > 0.4) this.shake.add(0.004 * this.heat);
+    if (this.vfx && this.vfx.skim > 0.2) this.shake.add(0.004 * this.vfx.skim);
+    // draw
+    this.renderer.info.reset();
+    if (this.post) this.post.render(dt); else this.renderer.render(this.scene, this.camera);
+    const info = this.renderer.info.render;
+    this.stats.calls = info.calls; this.stats.triangles = info.triangles; this.stats.frameMs += (performance.now() - t0 - this.stats.frameMs) * 0.1;
+  }
+  /** Hand the HUD's latest combat view to the overlay (rings, trajectories). */
+  setCombatView(v: CombatView, nowMs: number) { this.combatOverlay?.setView(v, nowMs); }
+  /** Seconds since the last combat view, for extrapolating tracks between 10 Hz updates. */
+  combatElapsed(nowMs: number) { return this.combatOverlay?.elapsed(nowMs) ?? 0; }
+  /** Debug counter of live GPU resources (see resources.ts). */
+  gpuCounts() { return resourceCounts(this.renderer); }
+  bodyY(b: Body) { return BODY_SINK(b); }
+  /** Hostile missiles in flight within `range` of the player, for the HUD's incoming warnings (reused array, valid until the next call). */
+  incoming(range = 4500): { x: number; z: number }[] {
+    const out = this.incomingBuf; out.length = 0;
+    const pool = this.arena.sim.projectiles, pid = this.arena.player.id, a = this.arena.fixed.alpha, p = this.arena.player;
+    for (let i = 0; i < pool.count && out.length < 6; i++) {
+      if (pool.owner[i] === pid || WEAPON_FAMILIES[pool.family[i]]?.kind !== 'missile') continue;
+      const x = pool.px[i] + (pool.x[i] - pool.px[i]) * a, z = pool.py[i] + (pool.y[i] - pool.py[i]) * a;
+      if (Math.hypot(x - p.x, z - p.z) < range) out.push({ x, z });
+    }
+    return out;
+  }
+  private incomingBuf: { x: number; z: number }[] = [];
+  /** Live particles, for tests and the debug overlay. */
+  vfxCounts() { return this.vfx ? { particles: this.vfx.pool.n, debris: this.vfx.debris.n, cap: this.vfx.pool.cap } : { particles: 0, debris: 0, cap: 0 }; }
+}
