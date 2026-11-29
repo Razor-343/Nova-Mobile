@@ -58,7 +58,7 @@ for (const vp of [{ name: 'portrait', width: 360, height: 640 }, { name: 'deskto
   });
 }
 
-test('first-run key toast does not cover the combat HUD at 360x640', async ({ page }) => {
+test('first-run key toast does not cover the combat HUD at 360x640', async ({ page }, info) => {
   test.setTimeout(240_000);
   await page.setViewportSize({ width: 360, height: 640 });
   await page.addInitScript(() => { try { localStorage.setItem('driftline.settings.quality', 'low'); localStorage.removeItem('driftline.hudkey.seen'); } catch { /* ignore */ } });
@@ -67,6 +67,7 @@ test('first-run key toast does not cover the combat HUD at 360x640', async ({ pa
   const toast = page.locator('#toast div', { hasText: 'SHLD shield' });
   await expect(toast).toBeVisible({ timeout: 10_000 });
   const tb = (await toast.boundingBox())!;
+  await page.screenshot({ path: info.outputPath('after-portrait-flight.png') });
   for (const s of ['#cmb', '#btns button']) for (const l of await page.locator(s).all()) if (await l.isVisible()) expect(overlaps(tb, (await l.boundingBox())!), `toast overlaps ${s}`).toBe(false);
 });
 
