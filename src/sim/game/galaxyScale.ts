@@ -409,6 +409,35 @@ export function sectorMood(si: number, day: number): { front: number; price: num
     traffic: Math.max(0, Math.min(1, 0.5 + 0.35 * wave('traffic', 11) + (h('t') - 0.5) * 0.3)) };
 }
 
+/**
+ * Free-running summary war for one sector (Addendum B4): a pure function of (seed, size, sector, day), so an untouched far sector
+ * keeps evolving without storing anything. The sector's front tide (-1..1, the slow swing of `sectorMood.front`) pushes
+ * on its border systems (danger > 0.5, never capitals): each has a flip threshold, and while the tide stands beyond it the system
+ * belongs to its strongest rival present in the sector at war with the seeded owner. Returns the systems held by someone else
+ * today and how many sit within a hair of a flip (the contested count the map shows).
+ */
+export interface FarFront { flips: Map<number, string>; hot: number; border: number }
+const warsWith = (a: string, b: string) => a !== b && !!FACTION[a] && !!FACTION[b] && (FACTION[a].enemies.includes(b) || FACTION[b].enemies.includes(a));
+export function farFront(si: number, day: number): FarFront {
+  const o = ownersOf(si); const tide = sectorMood(si, day).front; const flips = new Map<number, string>(); let hot = 0, border = 0;
+  const count: Record<string, number> = {}; for (const f of o.faction) count[f] = (count[f] ?? 0) + 1;
+  const present = Object.keys(count).filter(f => f !== 'none' && f !== 'independent').sort((a, b) => count[b] - count[a] || (a < b ? -1 : 1));
+  for (let i = 0; i < SECTOR_SYSTEMS; i++) {
+    if (o.danger[i] <= 0.5 || o.capital[i] || o.faction[i] === 'none') continue;
+    border++;
+    const id = si * SECTOR_SYSTEMS + i; const th = 0.15 + 0.8 * ((hashStr(`${GALAXY_SEED}|${size}|farflip|${id}`) % 1000) / 1000);
+    if (Math.abs(Math.abs(tide) - th) < 0.08) hot++;
+    // the tide runs one way for the challengers: while it stands beyond the threshold the system is theirs
+    if (tide < th) continue;
+    const rival = present.find(f => warsWith(o.faction[i], f)); if (rival) flips.set(id, rival);
+  }
+  return { flips, hot, border };
+}
+/** Traffic 0..1 of a sector on `day`: its slow market mood, thinned where the front is violent. Read by the arena when it fills a system with ships. */
+export function sectorTraffic(si: number, day: number): number {
+  const m = sectorMood(si, day); return Math.max(0, Math.min(1, m.traffic * (1 - 0.35 * Math.max(0, m.front))));
+}
+
 export interface SectorSummary {
   sector: number; region: number; systems: number; byFaction: Record<string, number>; dominant: string; contested: number;
   /** `sectorMood` for `day`: price index around 1, traffic 0..1 */
@@ -417,9 +446,8 @@ export interface SectorSummary {
 const summaryCache = new Map<number, Omit<SectorSummary, 'priceIndex' | 'traffic' | 'contested'> & { border: number }>();
 
 /**
- * One line per sector of the galaxy, from the cheap owner layer (no lanes, no bodies) with the player's galaxy diff laid over it.
- * Distant sectors are never ticked per system: their market and traffic mood is a smooth pure function of (seed, sector, day)
- * (`sectorMood`), which the real simulation also reads, so a summary costs a few arithmetic operations and stores nothing.
+ * One line per sector of the galaxy, from the cheap owner layer (no lanes, no bodies) with the player's galaxy diff laid over it
+ * and, for systems the player never touched, the sector's free-running summary war (`farFront`). Nothing is stored.
  */
 export function sectorSummary(si: number, day: number, diffOwner: Record<string, string> = {}): SectorSummary {
   let base = summaryCache.get(si);
@@ -430,11 +458,13 @@ export function sectorSummary(si: number, day: number, diffOwner: Record<string,
     summaryCache.set(si, base);
   }
   const by = { ...base.byFaction };
+  const ff = farFront(si, day);
+  for (const [id, f] of ff.flips) { if (diffOwner[String(id)] !== undefined) continue; const was = seededOwner(id); by[was] = (by[was] ?? 1) - 1; by[f] = (by[f] ?? 0) + 1; }
   for (const k in diffOwner) { const id = +k; if (sectorOf(id) !== si) continue; const was = seededOwner(id); by[was] = (by[was] ?? 1) - 1; by[diffOwner[k]] = (by[diffOwner[k]] ?? 0) + 1; }
   let dominant = 'none', top = -1;
   for (const f of Object.keys(by).sort()) if (f !== 'none' && by[f] > top) { top = by[f]; dominant = f; }
   const m = sectorMood(si, day);
-  return { ...base, byFaction: by, dominant, contested: Math.round(base.border * (0.5 + 0.5 * m.front)), priceIndex: m.price, traffic: m.traffic, tech: base.tech, danger: base.danger };
+  return { ...base, byFaction: by, dominant, contested: ff.hot, priceIndex: m.price, traffic: sectorTraffic(si, day), tech: base.tech, danger: base.danger };
 }
 
 export interface RegionSummary { region: number; name: string; sectors: number[]; systems: number; byFaction: Record<string, number>; dominant: string }

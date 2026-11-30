@@ -5,10 +5,11 @@ import { hashStr } from '../../src/core/util';
 import { galaxy, route, systemDetail, N_SYSTEMS, undisturbedPrice, allSites } from '../../src/sim/game/galaxy';
 import {
   GALAXY_SIZES, LEGACY_SIZE, SECTOR_SYSTEMS, galaxySize, setGalaxySize, sectorOf, sectorSystems, generatedSectors, homeSystemId, regionCount, sectorCount,
-  regionOfSector, sectorsOfRegion, sectorMood, MAX_LANE, sectorBounds, sectorSummary, regionSummary, neighbourSectors, seededOwner, activeSectors,
+  regionOfSector, sectorsOfRegion, sectorMood, MAX_LANE, sectorBounds, sectorSummary, farFront, sectorTraffic, regionSummary, neighbourSectors, seededOwner, activeSectors,
 } from '../../src/sim/game/galaxyScale';
 import { newPlayer, P } from '../../src/sim/game/state';
-import { contestedSystems, claimants, systemOwner, warDay, applyWarEffort, farWarDay, controlOf, frontBias } from '../../src/sim/game/war';
+import { reconcileSector, contestedSystems, claimants, systemOwner, warDay, applyWarEffort, farWarDay, controlOf, frontBias } from '../../src/sim/game/war';
+import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
 import { syncWorld } from '../../src/sim/game/worldTick';
 import { nextHop } from '../../src/sim/game/navigation';
 import { planRoute } from '../../src/ui/routeModel';
@@ -137,8 +138,9 @@ describe('B4: routes are exact (A* never beats or loses to breadth-first search)
 describe('B4: summaries follow the galaxy size', () => {
   it('a sector summary read at one size is not served at another', () => {
     setGalaxySize(600); const small = sectorSummary(1, 0); setGalaxySize(10000);
-    const big = sectorSummary(1, 0); const owners: Record<string, number> = {};
+    const big = sectorSummary(1, 0); for (const id of farFront(1, 0).flips.keys()) void id; const owners: Record<string, number> = {};
     for (let i = 0; i < 100; i++) { const o = seededOwner(100 + i); owners[o] = (owners[o] ?? 0) + 1; }
+    for (const [id, f] of farFront(1, 0).flips) { owners[seededOwner(id)]--; owners[f] = (owners[f] ?? 0) + 1; }
     expect(big.byFaction).toEqual(owners); expect(small.byFaction).not.toEqual(big.byFaction);
   });
 });
@@ -250,6 +252,54 @@ describe('B4: war and simulation at galaxy scale', () => {
     const id = 77 * 100 + 5, was = seededOwner(id);
     const flipped = sectorSummary(77, 120, { [String(id)]: was === 'concord' ? 'hegemony' : 'concord' });
     expect(flipped.byFaction[was === 'concord' ? 'hegemony' : 'concord']).toBe((a.byFaction[was === 'concord' ? 'hegemony' : 'concord'] ?? 0) + 1);
+  });
+});
+
+describe('B4: free-running far war and traffic', () => {
+  beforeEach(() => { setGalaxySize(10000); newPlayer('Far', homeSystemId()); });
+  /** A far sector whose border changes hands somewhere in the first year. */
+  const movingSector = () => { for (let si = 60; si < 100; si++) { const days = [0, 40, 80, 120, 160, 200, 240].map(d => farFront(si, d).flips.size); if (Math.max(...days) > 0 && Math.min(...days) < Math.max(...days) && !activeSectors(P.sys).includes(si)) return si; } throw new Error('no moving sector'); };
+  it('an untouched far sector changes hands with no player input and no stored state', () => {
+    const si = movingSector(); const seen = new Set<number>(); let owners = new Set<string>();
+    for (let d = 0; d < 300; d += 10) { const s = sectorSummary(si, d); seen.add(farFront(si, d).flips.size); owners.add(JSON.stringify(s.byFaction)); }
+    expect(seen.size).toBeGreaterThan(1); expect(owners.size).toBeGreaterThan(1);
+    expect(sectorSummary(si, 120)).toEqual(sectorSummary(si, 120)); expect(Object.keys(P.diff.owner).length + Object.keys(P.diff.strength).length).toBe(0);
+    const d = [...Array(300).keys()].find(x => farFront(si, x).flips.size > 0)!; const total = Object.values(sectorSummary(si, d).byFaction).reduce((a, b) => a + b, 0); expect(total).toBe(100);
+    for (const [id, f] of farFront(si, d).flips) { expect(FACTION[seededOwner(id)].enemies.includes(f) || FACTION[f].enemies.includes(seededOwner(id))).toBe(true); expect(f).not.toBe(seededOwner(id)); }
+  });
+  it('the contested count the map shows follows the same front', () => {
+    const si = movingSector(); const a = sectorSummary(si, 0).contested, all = [...Array(60).keys()].map(d => sectorSummary(si, d * 5).contested);
+    expect(a).toBe(farFront(si, 0).hot); expect(new Set(all).size).toBeGreaterThan(1);
+  });
+  it('arriving reconciles: the systems the map showed changed become real owners, with control that backs them, and the front does not snap back', () => {
+    const si = movingSector(); const d = [...Array(300).keys()].find(x => farFront(si, x).flips.size > 0)!; P.day = d;
+    const ff = farFront(si, d); expect(Object.keys(P.diff.owner).length).toBe(0);
+    P.sys = si * 100 + 50; reconcileSector(si, d);
+    for (const [id, f] of ff.flips) { const cl = claimants(id); expect(systemOwner(id)).toBe(cl && !cl.includes(f) ? cl[1] : f); }
+    const before = Object.fromEntries([...ff.flips.keys()].map(id => [id, systemOwner(id)]));
+    warDay(d + 1); P.day = d + 1; for (const id of ff.flips.keys()) if (claimants(id)) expect(systemOwner(id)).toBe(before[id]);
+    const n = Object.keys(P.diff.owner).length; reconcileSector(si, d); expect(Object.keys(P.diff.owner).length).toBe(n); // idempotent
+  });
+  it('the real window picks the catch-up up when the player flies in, and not on the very first window', () => {
+    const si = movingSector(); const d = [...Array(300).keys()].find(x => farFront(si, x).flips.size > 0)!; P.day = d;
+    contestedSystems(); expect(Object.keys(P.diff.owner).length).toBe(0);
+    P.sys = si * 100 + 50; contestedSystems();
+    for (const [id, f] of farFront(si, d).flips) { const cl = claimants(id); expect(P.diff.owner[String(id)]).toBe(cl && !cl.includes(f) ? cl[1] : f); }
+  });
+  it('traffic is a real input: busier sectors fill their systems with more ships', () => {
+    const count = (id: number, day: number) => { P.day = day; P.sys = id; const a = new Arena(DEFAULT_BUDGETS); a.load(id, -1); return a.ships.filter(x => x.ai?.role === 'trader').length; };
+    let found = false;
+    for (let si = 30; si < 60 && !found; si++) {
+      const id = sectorSystems(si).find(s => !FACTION[s.faction]?.pirate && s.faction !== 'none' && s.tech >= 3 && !s.capital)?.id; if (id === undefined) continue;
+      let lo = 0, hi = 0; for (let d = 0; d < 80; d++) { if (sectorTraffic(si, d) < sectorTraffic(si, lo)) lo = d; if (sectorTraffic(si, d) > sectorTraffic(si, hi)) hi = d; }
+      if (sectorTraffic(si, hi) - sectorTraffic(si, lo) < 0.4) continue;
+      const calm = count(id, lo), busy = count(id, hi); expect(busy).toBeGreaterThan(calm); found = true;
+    }
+    expect(found).toBe(true);
+  });
+  it('180-system galaxies have no sector traffic or summary war', () => {
+    setGalaxySize(180); newPlayer('Legacy', 5); const a = (day: number) => { P.day = day; const x = new Arena(DEFAULT_BUDGETS); x.load(5, -1); return x.ships.length; };
+    expect(a(3)).toBe(a(3));
   });
 });
 

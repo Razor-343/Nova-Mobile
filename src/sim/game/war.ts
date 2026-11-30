@@ -5,7 +5,7 @@ import { FACTION, GALAXY_SEED } from '../../content/tables';
 import { WAR } from '../../content/data/world';
 import { RNG, clamp, hashStr } from '../../core/util';
 import { galaxy, refreshOwnership, type Sys } from './galaxy';
-import { activeSectors, galaxySize, isScaled, onGalaxyReset, sectorMood, sectorOf, sectorSystems } from './galaxyScale';
+import { activeSectors, farFront, galaxySize, isScaled, onGalaxyReset, sectorMood, sectorOf, sectorSystems } from './galaxyScale';
 import { controlKey } from './living';
 import { P } from './state';
 import { pushNews } from './news';
@@ -20,9 +20,10 @@ let contested: Map<number, string[]> | null = null;
 /** Contested systems per sector (scaled galaxies, Addendum B4): a sector's set depends only on the seed, never on where the player is. */
 const sectorContested = new Map<number, Map<number, string[]>>();
 let windowKey = '';
+let windowSectors: number[] | null = null;
 /** Border systems a sector can have in dispute at once; the 180 galaxy keeps its own galaxy-wide cap (WAR.maxContested). */
 const SECTOR_CONTESTED = 20;
-onGalaxyReset(() => { contested = null; sectorContested.clear(); windowKey = ''; });
+onGalaxyReset(() => { contested = null; sectorContested.clear(); windowKey = ''; windowSectors = null; });
 
 /** War rows for `list`: systems on a front between powers at war, scored lawful wars first. */
 function warRows(list: Iterable<Sys>): { id: number; score: number; claim: string[] }[] {
@@ -62,6 +63,9 @@ export function contestedSystems(): Map<number, string[]> {
     if (contested && key === windowKey) return contested;
     windowKey = key; contested = new Map();
     for (const si of secs) for (const [id, cl] of sectorWar(si)) contested.set(id, cl);
+    // sectors the player is just arriving at catch up with the summary war they missed (the first window after a load or new game is taken as is)
+    const prev = windowSectors; windowSectors = secs;
+    if (prev && P) for (const si of secs) if (!prev.includes(si)) reconcileSector(si, P.day);
     return contested;
   }
   if (contested) return contested;
@@ -180,6 +184,28 @@ export function farWarDay(day: number): void {
     touched.add(sysId);
   }
   for (const sysId of [...touched].sort((a, b) => a - b)) { checkFlip(sysId, day, false); refreshOwnership(sysId); }
+}
+
+/**
+ * Entry reconciliation (Addendum B4): the sector map showed the free-running summary war (`farFront`) while the player was away; when
+ * a sector enters the detailed window the systems it had changed hands become real. Systems the player already left a trace on
+ * (owner override or stored control) are theirs and are skipped. Contested systems get control values that put the new holder
+ * ahead, so the detailed tick continues from the same picture instead of snapping the front back.
+ */
+export function reconcileSector(si: number, day: number): void {
+  const ff = farFront(si, day); const war = sectorWar(si);
+  for (const [id, summaryRival] of [...ff.flips].sort((a, b) => a[0] - b[0])) {
+    const key = String(id); if (P.diff.owner[key] !== undefined) continue;
+    const cl = war.get(id);
+    if (cl && cl.some(f => controlKey(id, f) in P.diff.strength)) continue;
+    const seeded = galaxy()[id].faction;
+    // a contested system can only be taken by one of its claimants (the map's rival may not border it by lane): the strongest stands in
+    const rival = cl && !cl.includes(summaryRival) ? cl[1] : summaryRival;
+    if (!rival || rival === seeded) continue;
+    P.diff.owner[key] = rival;
+    if (cl) for (const f of cl) setControl(id, f, f === rival ? WAR.ownerBase : f === seeded ? WAR.challengerBase + WAR.flipMargin : 0);
+    refreshOwnership(id);
+  }
 }
 
 /** Weekly front-line bulletin: the closest fight in the galaxy, if any challenger is near parity. */

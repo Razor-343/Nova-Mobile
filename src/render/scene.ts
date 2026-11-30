@@ -12,7 +12,7 @@ import { Arena, SimShip, SimRoid, SimPickup, WeaponMount, WEAPON_FAMILIES, ROID_
 import { CombatOverlay } from './combatOverlay';
 import type { CombatView } from '../sim/combat/view';
 import { bus } from '../core/events';
-import { disposeObject, removeAndDispose, keep, resourceCounts } from './dispose';
+import { disposeObject, removeAndDispose, keep, resourceCounts, estimateGpuBytes } from './dispose';
 import { fitOf, fitKey } from './shipFit';
 import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometry, ShipKit, ROID_COLORS } from './meshes';
 import { ProjectileRenderer } from './projectileRenderer';
@@ -396,6 +396,8 @@ export class World {
   combatElapsed(nowMs: number) { return this.combatOverlay?.elapsed(nowMs) ?? 0; }
   /** Debug counter of live GPU resources (see resources.ts). */
   gpuCounts() { return resourceCounts(this.renderer); }
+  /** Estimated GPU bytes in the scene and frame buffers (dispose.ts), for the 150 MB budget check. */
+  gpuBytes() { return estimateGpuBytes(this.renderer, this.scene); }
   bodyY(b: Body) { return BODY_SINK(b); }
   /** Hostile missiles in flight within `range` of the player, for the HUD's incoming warnings (reused array, valid until the next call). */
   incoming(range = 4500): { x: number; z: number }[] {
