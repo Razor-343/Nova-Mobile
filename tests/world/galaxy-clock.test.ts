@@ -93,6 +93,17 @@ describe('protection while away', () => {
     const away = run(true); expect(away.hull).toBe(away.full); expect(away.done).toBeGreaterThan(0); // it kept working
     const home = run(false); expect(home.hull).toBeLessThan(home.full);
   });
+  it('an absence longer than the job capacity stays protected after save, reload and foreground ticks', () => {
+    const site = docked(); buyShipParked(site, 'skiff', parkedShipQuote(SHIP.skiff, site.tech)); const sid = P.assets.ships[0].id;
+    assignCaptain(site, sid, hireRole(site, 'pilot')); expect(setFleetRole(site, sid, 'patrol').ok).toBe(true);
+    syncWorld(); const full = ownedShip(sid)!.hull;
+    awayFor(10_000);
+    const p = migrateSave(json(P))!; setPlayer(p); // reload: the away window is gone, only the saved anchor remains
+    stay(1);
+    const s = p.assets.ships.find(x => x.id === sid)!;
+    expect(s.hull).toBe(full); // no attack from the absence lands afterwards
+    expect(s.job!.next).toBeGreaterThan(gameDay() - 20); // the schedule has caught up, nothing is left to replay
+  });
   it('story missions have no real-time deadline: a campaign mission is still active, and completable, after a long absence', () => {
     const o = ownerStuckSave(); const p = migrateSave(json(o))!; setPlayer(p);
     expect(missionStatus('a1_02_wrong_crate')).toBe('active');

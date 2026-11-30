@@ -454,7 +454,9 @@ export function jobsDay(day: number): void {
   for (const s of a.ships.slice()) {
     const j = s.job; if (!j || s.impounded) continue;
     let guard = 0;
-    while (s.job && s.job.next <= day && guard++ < 20) {
+    // Cycles that fell inside an absence are always finished now (they are safe, so they are cheap): the away window is not saved, so a
+    // cycle left over for a later tick would no longer be recognised as unattended and could be raided (D1).
+    while (s.job && s.job.next <= day && (isAwayDay(s.job.next) || guard++ < 20)) {
       runCycle(s, s.job, s.job.next, new RNG(`${GALAXY_SEED}|job|${s.id}|${s.job.next}`));
       if (s.job) s.job.next += cycleDays(s, s.job);
     }
