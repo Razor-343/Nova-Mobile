@@ -8,7 +8,7 @@ import { rangeText, type ContactView, type LivePos } from '../sim/game/sensors';
 import { livePos } from '../sim/game/sensorObjects';
 import type { Arena } from '../sim/game/arena';
 import { P } from '../sim/game/state';
-import { edgePoint, avoidRects, offscreen, type Rect } from '../render/hudmath';
+import { edgePoint, avoidRects, offscreen, EdgeSmoother, type Rect } from '../render/hudmath';
 import { css, txt, cls, attr, el } from './dom';
 
 const MARKERS = 24, ROWS = 24;
@@ -21,10 +21,10 @@ let open = false, pulse: HTMLElement;
 let frameViews: ContactView[] = [];
 let liveFn: LivePos | null = null, liveFor: Arena | null = null;
 // Per-marker last placed point, so an edge marker that would jump (avoidRects snapping between HUD blocks) eases instead.
-const lastX: number[] = [], lastY: number[] = [], lastId: string[] = [], lastOff: boolean[] = [];
+const edgeSmooth = new EdgeSmoother(14);
 let lastT = 0;
 /** Edge-marker moves above this many px in one frame are treated as a discontinuity and eased; smaller ones follow exactly. */
-const EDGE_JUMP_PX = 14, EDGE_TAU_S = 0.07;
+const EDGE_TAU_S = 0.07;
 
 const GLYPH: Record<string, string> = { stations: 'c-station', ships: 'c-ship', derelicts: 'c-derelict', anomalies: 'c-anomaly', resources: 'c-resource', mission: 'c-mission', unknown: 'c-unknown' };
 const icon = (g: string, c = 'ic') => `<svg class="${c}" aria-hidden="true" focusable="false"><use href="#i-${g}"/></svg>`;
@@ -118,7 +118,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
   measure();
   const area: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
   const nav = a.nav, tgt = a.target;
-  let used = 0;
+  let used = 0; edgeSmooth.begin();
   for (const v of frameViews) {
     if (used >= MARKERS) break;
     const m = marks[used];
@@ -133,11 +133,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
       const dx = s2 ? s2.x - W / 2 : q && c ? q.x - c.x : v.x - p.x, dy = s2 ? s2.y - H / 2 : q && c ? q.y - c.y : v.z - p.z;
       const e = edgePoint(dx, dy, W, H, inset); const r = avoidRects(e, blocks, area); x = r.x; y = r.y; ang = e.angle;
     }
-    if (off && lastId[used] === v.id && lastOff[used]) {
-      const dx = x - lastX[used], dy = y - lastY[used];
-      if (Math.abs(dx) + Math.abs(dy) > EDGE_JUMP_PX) { x = lastX[used] + dx * ease; y = lastY[used] + dy * ease; }
-    }
-    lastX[used] = x; lastY[used] = y; lastId[used] = v.id; lastOff[used] = off;
+    const sm = edgeSmooth.apply(v.id, x, y, off, ease); x = sm.x; y = sm.y;
     css(m, 'transform', `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`); css(m, 'display', 'flex');
     m.dataset.id = v.id; cls(m, 'off', off); cls(m, 'mis', v.mission); cls(m, 'hos', v.hostile); cls(m, 'unk', !v.resolved);
     cls(m, 'sel', (!!nav && nav.x === v.x && nav.z === v.z) || (!!tgt && 'id' in tgt && v.shipId === (tgt as { id: number }).id));
@@ -149,6 +145,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
     attr(m, 'aria-label', `${v.label}, ${rangeText(v)}`);
     used++;
   }
+  edgeSmooth.end();
   for (let i = used; i < MARKERS; i++) css(marks[i], 'display', 'none');
   if (open) updateList();
 }
