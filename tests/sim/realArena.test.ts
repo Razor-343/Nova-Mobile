@@ -14,6 +14,7 @@ import { KM_PER_GU } from '../../src/sim/game/scale';
 import { ASTRO } from '../../src/content/data/astro';
 import { SHIP } from '../../src/content/tables';
 import { SIM_DT } from '../../src/sim/units';
+import { gatherObjects, wreckObject } from '../../src/sim/game/sensorObjects';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 afterAll(() => setLayout('legacy'));
@@ -145,5 +146,36 @@ describe('belts, traffic and determinism', () => {
     const star = b.det.bodies[0];
     expect(b.starDist(b.player.x, b.player.z)).toBeGreaterThan(b.jumpLimit());
     expect(b.jumpLimit()).toBeGreaterThan(star.radius * ASTRO.cruiseArriveRadii);
+  });
+});
+
+describe('sensors on the real layout (ISL-62 with ISL-63)', () => {
+  it('a floating-origin shift moves wrecks and what the sensors hold with everything else', () => {
+    const a = realStart(); quiet(a);
+    const p = a.player;
+    a.wrecks.push(wreckObject(P.sys, 0, { name: 'Test', x: p.x + 120, z: p.z + 40, size: 1 }));
+    a.senseNow();
+    const before = a.sensors.view(p.x, p.z, false).find(c => c.id === `w:${P.sys}:0`)!;
+    expect(before).toBeTruthy();
+    const t0 = a.sensors.tracks.get(`w:${P.sys}:0`)!, ox = t0.ox, px0 = p.x, pz0 = p.z;
+    a.shiftAll(-30000, 12000);
+    expect(p.x).toBeCloseTo(px0 - 30000, 6); expect(p.z).toBeCloseTo(pz0 + 12000, 6);
+    const after = a.sensors.view(p.x, p.z, false).find(c => c.id === `w:${P.sys}:0`)!;
+    expect(after.x - p.x).toBeCloseTo(before.x - px0, 6); expect(after.z - p.z).toBeCloseTo(before.z - pz0, 6);
+    expect(after.dist).toBeCloseTo(before.dist, 6);
+    expect(a.wrecks[0].x - p.x).toBeCloseTo(120, 6); expect(a.wrecks[0].z - p.z).toBeCloseTo(40, 6);
+    expect(a.sensors.tracks.get(`w:${P.sys}:0`)!.ox).toBeCloseTo(ox - 30000, 6);
+    a.senseNow();   // the next pass sees the wreck where it now is: no jump
+    const next = a.sensors.view(p.x, p.z, false).find(c => c.id === `w:${P.sys}:0`)!;
+    expect(next.x).toBeCloseTo(after.x, 6); expect(next.z).toBeCloseTo(after.z, 6);
+  });
+  it('exploration contacts sit at a fixed place from the star, wherever the co-moving frame puts the star', () => {
+    const a = realStart(); quiet(a);
+    const star = a.det.bodies[0], rel = (o: { x: number; z: number }) => [o.x - star.x, o.z - star.z];
+    const c0 = gatherObjects(a).filter(o => o.id.startsWith('x:')).map(rel);
+    a.shiftAll(-40000, 25000);
+    const c1 = gatherObjects(a).filter(o => o.id.startsWith('x:')).map(rel);
+    expect(c1).toEqual(c0);
+    for (const [x, z] of c0) expect(Math.hypot(x, z)).toBeLessThanOrEqual(a.det.extent * 0.9 + 1);
   });
 });

@@ -656,9 +656,9 @@ export class Arena {
     for (const k of this.pickups) { k.x += dx; k.z += dz; }
     for (const f of this.fx) { f.x += dx; f.z += dz; }
     for (const s of this.ships) if (s.wing) { s.wing.hx += dx; s.wing.hz += dz; }
+    this.sensors.shift(dx, dz); // first: a track may hold a wreck object itself, and copies it before the wrecks move
     for (const w of this.wrecks) { w.x += dx; w.z += dz; }
     if (this.wp) { this.wp.x += dx; this.wp.z += dz; }
-    this.sensors.shift(dx, dz);
   }
 
   /** Mineable rocks of a belt's dense patch spawn around you while you are inside it, and go when you leave. */
