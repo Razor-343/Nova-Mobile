@@ -78,7 +78,8 @@ export function spawnStory(a: Arena): void {
   const sys = a.det.sys.id;
   for (const sp of storySpawns(sys)) spawnGroup(a, sp);
   const here = new Set(storyShips(a).map(s => s.story?.rival).filter(Boolean));
-  const id = rivalEncounter(sys, P.day);
+  // No ambient rival while the player is still in the opening: a hail pauses the game, which would ambush a new pilot.
+  const id = P.story.act >= 2 || P.story.flags.includes('a1_01_dead_letter_done') ? rivalEncounter(sys, P.day) : null;
   if (id && !here.has(id)) spawnRival(a, id, null);
 }
 

@@ -101,8 +101,14 @@ describe('objective ships in the arena', () => {
 describe('rival encounters in the arena', () => {
   const meetDay = (sys: number) => [...Array(400).keys()].map(d => d + 1).find(d => rivalEncounter(sys, d) === 'cinder')!;
   const ashenSys = () => galaxy().find(s => systemOwner(s.id) === 'ashen' && meetDay(s.id))!.id;
+  it('no ambient rival turns up in the opening, before the first campaign mission is done', () => {
+    P.story.flags.push('a1_01_dead_letter_done'); const sys = ashenSys(); const day = meetDay(sys); P.story.flags.length = 0;
+    P.day = day; P.lastTick = day; P.sys = sys; P.pos = null;
+    const a = new Arena(DEFAULT_BUDGETS); a.on.toast = () => {}; a.load(sys, -1);
+    expect(storyShips(a).some(s => s.story?.rival)).toBe(false);
+  });
   it('a rival on patrol turns up, hails from memory, and breaks off at their own flee threshold', () => {
-    const sys = ashenSys(); P.day = meetDay(sys); P.lastTick = P.day; P.sys = sys; P.pos = null;
+    P.story.flags.push('a1_01_dead_letter_done'); const sys = ashenSys(); P.day = meetDay(sys); P.lastTick = P.day; P.sys = sys; P.pos = null;
     const a = new Arena(DEFAULT_BUDGETS); toasts = []; a.on.toast = m => { toasts.push(m); }; a.load(sys, -1);
     const [r] = storyShips(a).filter(s => s.story!.role === 'rival');
     expect(r.story!.rival).toBe('cinder'); expect(rivalMemory('cinder').met).toBe(1); expect(toasts[0]).toMatch(/^Cinder: "/);
@@ -113,7 +119,7 @@ describe('rival encounters in the arena', () => {
   it('a rival the player has helped enough hails but does not attack; a dead one never turns up', () => {
     for (let i = 0; i < 4; i++) noteRivalEvent('cinder', 'helped');
     expect(rivalBehaviour('cinder')!.hostile).toBe(false);
-    const sys = ashenSys(); P.day = meetDay(sys); P.lastTick = P.day; P.sys = sys; P.pos = null;
+    P.story.flags.push('a1_01_dead_letter_done'); const sys = ashenSys(); P.day = meetDay(sys); P.lastTick = P.day; P.sys = sys; P.pos = null;
     let a = new Arena(DEFAULT_BUDGETS); a.on.toast = () => { }; a.load(sys, -1);
     const [r] = storyShips(a); expect(r.angry).toBe(false);
     noteRivalEvent('cinder', 'killed'); a = new Arena(DEFAULT_BUDGETS); a.load(sys, -1);
