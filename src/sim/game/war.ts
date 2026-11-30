@@ -5,7 +5,7 @@ import { FACTION, GALAXY_SEED } from '../../content/tables';
 import { WAR } from '../../content/data/world';
 import { RNG, clamp, hashStr } from '../../core/util';
 import { galaxy, refreshOwnership, type Sys } from './galaxy';
-import { activeSectors, galaxySize, isScaled, onGalaxyReset, sectorOf, sectorSystems } from './galaxyScale';
+import { activeSectors, galaxySize, isScaled, onGalaxyReset, sectorMood, sectorOf, sectorSystems } from './galaxyScale';
 import { controlKey } from './living';
 import { P } from './state';
 import { pushNews } from './news';
@@ -82,6 +82,10 @@ export function trafficFaction(sysId: number): string { return systemOwner(sysId
 
 const capOf = (f: string) => (isPirate(f) ? WAR.pirateCap : 100);
 
+/** Control a sector's slow front pressure adds to its challengers' resting level (scaled galaxies only; the 180 galaxy has no sector mood). */
+const FRONT_SWING = 5;
+export const frontBias = (sysId: number, day: number): number => isScaled(galaxySize()) ? FRONT_SWING * sectorMood(sectorOf(sysId), day).front : 0;
+
 /** Control of `faction` in `sysId`, 0..100. Untouched systems read their seeded values. */
 export function controlOf(sysId: number, faction: string): number {
   const v = P?.diff?.strength[controlKey(sysId, faction)];
@@ -89,7 +93,7 @@ export function controlOf(sysId: number, faction: string): number {
   const cl = claimants(sysId);
   if (!cl) return galaxy()[sysId]?.faction === faction ? 100 : 0;
   const i = cl.indexOf(faction);
-  return i < 0 ? 0 : i === 0 ? Math.min(capOf(faction), WAR.ownerBase) : WAR.challengerBase;
+  return i < 0 ? 0 : i === 0 ? Math.min(capOf(faction), WAR.ownerBase) : WAR.challengerBase + frontBias(sysId, P?.day ?? 0);
 }
 function setControl(sysId: number, faction: string, v: number): void {
   P.diff.strength[controlKey(sysId, faction)] = Math.round(clamp(v, 0, capOf(faction)) * 100) / 100;
@@ -147,7 +151,7 @@ export function warDay(day: number): void {
         if (off) c -= WAR.offensivePush * 0.6 * r.range(0.4, 1.4);
       } else {
         const borders = g[sysId].links.filter(l => systemOwner(l) === f).length;
-        c += (WAR.challengerBase - c) * WAR.challengerDecay + r.range(-1, 1) * WAR.drift * Math.max(0.5, borders);
+        c += (WAR.challengerBase + frontBias(sysId, day) - c) * WAR.challengerDecay + r.range(-1, 1) * WAR.drift * Math.max(0.5, borders);
         if (off?.faction === f) c += WAR.offensivePush * r.range(0.3, 1.5);
       }
       setControl(sysId, f, c);
@@ -155,6 +159,27 @@ export function warDay(day: number): void {
     checkFlip(sysId, day, false);
     refreshOwnership(sysId);
   }
+  if (isScaled(galaxySize())) farWarDay(day);
+}
+
+/**
+ * Summary-level war for sectors outside the detailed window (Addendum B4). Far sectors are not fought system by system, but whatever
+ * the player left in the galaxy diff there does not freeze: each day every stored control value relaxes toward its resting level
+ * (the same pull the detailed tick applies, minus the random walk, so entering the window continues the same curve), and a front
+ * that has swung back retakes the system. Cost is the number of stored control values, never the size of the galaxy.
+ */
+export function farWarDay(day: number): void {
+  const near = new Set(activeSectors(P?.sys ?? 0)); const touched = new Set<number>();
+  for (const k of Object.keys(P.diff.strength)) {
+    const sysId = parseInt(k, 10); const faction = k.slice(k.indexOf('|') + 1);
+    if (!Number.isInteger(sysId) || sysId < 0 || sysId >= galaxy().length || near.has(sectorOf(sysId))) continue;
+    const cl = claimants(sysId); const i = cl ? cl.indexOf(faction) : -1; if (i < 0) continue;
+    const owner = systemOwner(sysId); const c = controlOf(sysId, faction);
+    const rest = faction === owner ? Math.min(capOf(faction), WAR.ownerBase) : WAR.challengerBase + frontBias(sysId, day);
+    setControl(sysId, faction, c + (rest - c) * (faction === owner ? WAR.ownerRegen : WAR.challengerDecay));
+    touched.add(sysId);
+  }
+  for (const sysId of [...touched].sort((a, b) => a - b)) { checkFlip(sysId, day, false); refreshOwnership(sysId); }
 }
 
 /** Weekly front-line bulletin: the closest fight in the galaxy, if any challenger is near parity. */

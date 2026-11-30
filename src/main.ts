@@ -15,7 +15,7 @@ import { finish } from './sim/game/missions';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
 import { tickRoute } from './ui/routeAuto';
-import { registerWorldHandlers } from './sim/game/worldTick';
+import { registerWorldHandlers, syncWorld } from './sim/game/worldTick';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -62,7 +62,7 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
   requestAnimationFrame(loop);
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors }; // debug handle, dev server only
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld }; // debug handle, dev server only
 };
 
 // Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.

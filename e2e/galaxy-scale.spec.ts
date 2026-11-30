@@ -22,7 +22,7 @@ async function frames(page: Page, ms: number) {
 let base180 = 6000;
 for (const size of SIZES) {
   test(`mobile profile: ${size}-system galaxy, new game, map, soak`, async ({ browser }, info) => {
-    test.setTimeout(420_000);
+    test.setTimeout(600_000);
     const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true, userAgent: UA });
     const page = await ctx.newPage(); const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
     const cdp = await ctx.newCDPSession(page); await cdp.send('Performance.enable'); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
@@ -55,26 +55,52 @@ for (const size of SIZES) {
     await page.screenshot({ path: info.outputPath(`map-${size}.png`) });
     await page.evaluate(() => { const b = document.querySelector('footer .big') as HTMLElement | null; b?.click(); });
 
-    // Soak: up to 60 jumps along real routes, across sectors (a 180 galaxy just walks its lanes), heap forced to GC at the ends.
+    // Soak: 200 jumps along real routes, across sectors (a 180 galaxy just walks its lanes), about 50 hours of play: a day passes every
+    // 4th jump and the world ticks, so far-sector war runs too. Every jump generates its system and updates P; every 10th also loads
+    // and renders the scene (20 real scene builds). Loading all 200 is not possible on this runner: software GL builds a scene in
+    // seconds even at 180 systems, so the cost there is the renderer, not the galaxy. Batches of 50 keep each evaluate short.
     const heapBefore = await heapMB(cdp);
-    const soak = await page.evaluate(() => {
-      const g = (window as any).__game; const gal = g.galaxy(); const P = g.P(); const w = g.world; const n = gal.length;
+    const plan = await page.evaluate(() => {
+      const g = (window as any).__game; const n = g.galaxy().length; const P = g.P();
       const targets = [n - 1, 0, Math.floor(n / 2), 1]; const path: number[] = []; let at = P.sys;
-      for (const t of targets) { const r = g.route(at, t); path.push(...r); if (r.length) at = r[r.length - 1]; }
-      const hops = path.slice(0, 60); const t0 = performance.now(); let worst = 0;
-      for (const hop of hops) { const t = performance.now(); const from = P.sys; P.sys = hop; P.pos = null; w.load(P.sys, from); w.render(0.016); worst = Math.max(worst, performance.now() - t); }
-      return { jumps: hops.length, ms: performance.now() - t0, worstJumpMs: worst, sectors: g.generatedSectors(), saveBytes: JSON.stringify(P).length };
+      for (let k = 0; path.length < 200; k++) { const r = g.route(at, targets[k % targets.length]); path.push(...r); if (r.length) at = r[r.length - 1]; }
+      return path.slice(0, 200);
     });
+    expect(plan.length, 'a 200-jump route plan').toBe(200);
+    let worstSimMs = 0, worstLoadMs = 0, simMs = 0, heapPeak = heapBefore, loads = 0;
+    for (let i = 0; i < plan.length; i += 50) {
+      const r = await page.evaluate(({ hops, from }) => {
+        const g = (window as any).__game; const P = g.P(); const w = g.world; let sim = 0, load = 0, total = 0, loads = 0;
+        hops.forEach((hop: number, k: number) => {
+          const t = performance.now(); const prev = P.sys; P.sys = hop; P.pos = null; if (!P.visited.includes(hop)) P.visited.push(hop);
+          g.systemDetail(hop); if ((from + k) % 4 === 3) { P.day++; g.syncWorld(); }
+          const t1 = performance.now(); sim = Math.max(sim, t1 - t); total += t1 - t;
+          if ((from + k) % 10 === 9) { w.load(P.sys, prev); w.render(0.016); load = Math.max(load, performance.now() - t1); loads++; }
+        });
+        return { sim, load, total, loads };
+      }, { hops: plan.slice(i, i + 50), from: i });
+      worstSimMs = Math.max(worstSimMs, r.sim); worstLoadMs = Math.max(worstLoadMs, r.load); simMs += r.total; loads += r.loads; heapPeak = Math.max(heapPeak, await heapMB(cdp));
+    }
+    const soak = await page.evaluate(() => { const g = (window as any).__game; return { sectors: g.generatedSectors(), day: g.P().day, saveBytes: JSON.stringify(g.P()).length }; });
+    Object.assign(soak, { jumps: plan.length, sceneLoads: loads, simMsTotal: simMs, worstSimJumpMs: worstSimMs, worstSceneLoadMs: worstLoadMs, heapPeak });
     const heapAfter = await heapMB(cdp);
     const gpu = await page.evaluate(() => { const c = (window as any).__game.world.gpuCounts(); return { geometries: c.geometries, textures: c.textures }; });
     const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, soak, gpu };
     console.log('PERF ' + JSON.stringify(row));
     expect(errors).toEqual([]);
-    expect(heapAfter - heapBefore, 'JS heap after a 60-jump soak').toBeLessThan(size === 10000 ? 25 : 10);
-    // design 11.1: <= 6 s cold start, throttled 4x. Software GL on shared CI runners swings this 2x, so the gate is relative:
+    // Budgets (design 11.1 sets GPU memory <= 150 MB and 60 fps; it gives no JS heap or map-open figure, so these are this task's own
+    // stated limits at 4x CPU throttle, about 2-3x the measured values so a noisy runner does not flake):
+    expect(heapAfter - heapBefore, 'JS heap growth over a 200-jump soak').toBeLessThan(size === 10000 ? 25 : 10);
+    expect(heapPlay, 'JS heap while playing').toBeLessThan(64);
+    expect(row.mapOpenMs, 'map open').toBeLessThan(500);
+    expect(zoom.wheelP95Ms, 'map redraw p95 while zooming').toBeLessThan(100);
+    expect(worstSimMs, 'slowest jump excluding the scene build (generate system, advance the world)').toBeLessThan(1500);
+    expect(gpu.geometries + gpu.textures, 'GPU resources after the soak').toBeLessThan(2000);
+    // Design 11.1's 6 s is cold start to title, not New Game to world, so it is not the reference here. New game must stay in the same
+    // class as the 180 path; software GL on shared CI runners swings it 2x, so the gate is relative to the 180 baseline of this session:
     // the 10k galaxy may not cost much more than the 180 baseline measured in the same session. Absolute numbers are in PERF.
     if (size === 180) base180 = newGameMs; else expect(newGameMs).toBeLessThan(base180 * 1.5 + 1500);
-    if (size === 10000) { expect(soak.sectors).toBeLessThanOrEqual(100); expect(soak.saveBytes).toBeLessThan(200_000); }
+    if (size === 10000) { expect(soak.sectors).toBeLessThanOrEqual(100); expect(soak.saveBytes).toBeLessThan(100_000); }
     await ctx.close();
   });
 }

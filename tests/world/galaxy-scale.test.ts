@@ -1,14 +1,15 @@
 // Galaxy sizes and the galaxy-scale world (Addendum A1 + B4, ISL-58).
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
-import { FACTION } from '../../src/content/tables';
+import { FACTION, COMMODITIES } from '../../src/content/tables';
 import { hashStr } from '../../src/core/util';
-import { galaxy, route, systemDetail, N_SYSTEMS } from '../../src/sim/game/galaxy';
+import { galaxy, route, systemDetail, N_SYSTEMS, undisturbedPrice, allSites } from '../../src/sim/game/galaxy';
 import {
   GALAXY_SIZES, LEGACY_SIZE, SECTOR_SYSTEMS, galaxySize, setGalaxySize, sectorOf, sectorSystems, generatedSectors, homeSystemId, regionCount, sectorCount,
-  regionOfSector, sectorsOfRegion, sectorBounds, sectorSummary, regionSummary, neighbourSectors, seededOwner, activeSectors,
+  regionOfSector, sectorsOfRegion, sectorMood, MAX_LANE, sectorBounds, sectorSummary, regionSummary, neighbourSectors, seededOwner, activeSectors,
 } from '../../src/sim/game/galaxyScale';
 import { newPlayer, P } from '../../src/sim/game/state';
-import { contestedSystems, claimants, systemOwner, warDay } from '../../src/sim/game/war';
+import { contestedSystems, claimants, systemOwner, warDay, applyWarEffort, farWarDay, controlOf, frontBias } from '../../src/sim/game/war';
+import { syncWorld } from '../../src/sim/game/worldTick';
 import { nextHop } from '../../src/sim/game/navigation';
 import { planRoute } from '../../src/ui/routeModel';
 import { migrateSave } from '../../src/save/migrate';
@@ -114,6 +115,88 @@ describe('B4: route planning across sectors', () => {
   it('180 routes are untouched', () => { expect(route(0, 100)).toEqual(route(0, 100)); expect(route(0, 100).length).toBeGreaterThan(0); });
 });
 
+describe('B4: routes are exact (A* never beats or loses to breadth-first search)', () => {
+  const bfs = (from: number, to: number) => {
+    const g = galaxy(); const d = new Map<number, number>([[from, 0]]); const q = [from];
+    for (let i = 0; i < q.length && !d.has(to); i++) { const c = q[i]; for (const l of g[c].links) if (!d.has(l)) { d.set(l, d.get(c)! + 1); q.push(l); } }
+    return d.get(to) ?? 0;
+  };
+  it('no lane is longer than MAX_LANE at any scaled size, so the heuristic is admissible', () => {
+    for (const size of [600, 2000, 10000] as const) {
+      setGalaxySize(size); const g = galaxy();
+      for (let i = 0; i < size; i++) for (const l of g[i].links) expect(Math.hypot(g[i].x - g[l].x, g[i].y - g[l].y)).toBeLessThanOrEqual(MAX_LANE);
+    }
+  });
+  it('matches breadth-first search from several starts at 10,000 systems (seed 7741 case: 0 -> 1850 is 53 jumps)', () => {
+    setGalaxySize(10000);
+    expect(route(0, 1850).length).toBe(53);
+    for (const [a, b] of [[0, 1850], [0, 9999], [5000, 123], [2468, 7531], [9000, 40], [3333, 3400], [homeSystemId(), 8888]]) expect(route(a, b).length, `${a}->${b}`).toBe(bfs(a, b));
+  });
+});
+
+describe('B4: summaries follow the galaxy size', () => {
+  it('a sector summary read at one size is not served at another', () => {
+    setGalaxySize(600); const small = sectorSummary(1, 0); setGalaxySize(10000);
+    const big = sectorSummary(1, 0); const owners: Record<string, number> = {};
+    for (let i = 0; i < 100; i++) { const o = seededOwner(100 + i); owners[o] = (owners[o] ?? 0) + 1; }
+    expect(big.byFaction).toEqual(owners); expect(small.byFaction).not.toEqual(big.byFaction);
+  });
+});
+
+describe('B4: distant sectors are simulated in summary and rejoin the detailed sim', () => {
+  beforeEach(() => { setGalaxySize(10000); newPlayer('Far', homeSystemId()); });
+  const farFront = () => {
+    for (let si = sectorCount() - 1; si >= 0; si--) {
+      if (activeSectors(P.sys).includes(si)) continue;
+      for (const s of sectorSystems(si)) { const cl = claimants(s.id); if (cl && cl.length > 1) return { id: s.id, cl }; }
+    }
+    throw new Error('no far front');
+  };
+  it('the price index the map shows is the factor real prices carry', () => {
+    const site = allSites(homeSystemId())[0]; const si = sectorOf(site.sysId); const cid = COMMODITIES[0].id; const h = hashStr(site.id + cid);
+    // undisturbedPrice = base * seeded spread * legacy daily swing * sector price index (no events at day 0..): divide the index back out and the legacy curve is left
+    const legacy = (day: number) => 1 + 0.07 * Math.sin(day / 6 + (h % 628) / 100);
+    const norm = (day: number) => undisturbedPrice(site, cid, day) / sectorSummary(si, day).priceIndex / legacy(day);
+    expect(norm(40)).toBeCloseTo(norm(97), 6); expect(norm(40)).toBeCloseTo(norm(3), 6);
+    expect(sectorSummary(si, 40).priceIndex).toBe(sectorMood(si, 40).price);
+    expect(Math.abs(sectorSummary(si, 40).priceIndex - sectorSummary(si, 41).priceIndex)).toBeGreaterThan(0);
+  });
+  it('a far front keeps moving without being fought: control the player left there relaxes toward its resting level', () => {
+    const { id, cl } = farFront(); const [owner, challenger] = cl; P.day = 400;
+    for (const f of cl) P.diff.strength[`${id}|${f}`] = 0;
+    P.diff.strength[`${id}|${owner}`] = 40; P.diff.strength[`${id}|${challenger}`] = 44;
+    const before = generatedSectors(); let c = 44, o = 40;
+    for (let d = 401; d < 430; d++) {
+      P.day = d; farWarDay(d);
+      expect(controlOf(id, owner)).toBeGreaterThan(o); o = controlOf(id, owner);                       // the owner regenerates toward its base
+      expect(Math.abs(controlOf(id, challenger) - (18 + frontBias(id, d)))).toBeLessThan(Math.abs(c - (18 + frontBias(id, d - 1))) + 5 / 5); c = controlOf(id, challenger);
+    }
+    expect(controlOf(id, challenger)).toBeLessThan(44); expect(o).toBeGreaterThan(40); expect(systemOwner(id)).toBe(owner);
+    expect(generatedSectors() - before).toBeLessThanOrEqual(10);
+  });
+  it('a front the player pushed past the flip margin resolves in summary: the leader takes the system and the news says so', () => {
+    const { id, cl } = farFront(); const [owner, challenger] = cl; P.day = 500;
+    for (const f of cl) P.diff.strength[`${id}|${f}`] = 0;
+    P.diff.strength[`${id}|${owner}`] = 10; P.diff.strength[`${id}|${challenger}`] = 80;
+    P.day = 501; farWarDay(501); expect(systemOwner(id)).toBe(challenger);
+  });
+  it('is deterministic, and costs nothing when the player left nothing in far sectors', () => {
+    const t = performance.now(); for (let d = 1; d < 200; d++) farWarDay(d); expect(performance.now() - t).toBeLessThan(500);
+    expect(Object.keys(P.diff.strength).length).toBe(0);
+  });
+  it('transition: when the player flies into the sector, the detailed tick continues from the same value', () => {
+    const { id, cl } = farFront(); const [owner, challenger] = cl; P.day = 300;
+    P.diff.strength[`${id}|${owner}`] = 40; P.diff.strength[`${id}|${challenger}`] = 60; P.diff.owner[String(id)] = challenger;
+    for (let d = 301; d <= 320; d++) { P.day = d; farWarDay(d); }
+    const farC = controlOf(id, challenger), farO = controlOf(id, owner);
+    P.sys = id; expect(activeSectors(P.sys)).toContain(sectorOf(id));
+    expect(controlOf(id, challenger)).toBe(farC); expect(controlOf(id, owner)).toBe(farO); // moving in changes nothing by itself
+    P.day = 321; warDay(321);
+    expect(Math.abs(controlOf(id, challenger) - farC)).toBeLessThan(12); expect(Math.abs(controlOf(id, owner) - farO)).toBeLessThan(12);
+    expect(Math.abs(frontBias(id, 321))).toBeLessThanOrEqual(5);
+  });
+});
+
 describe('B4: sectors generate on demand and memory stays bounded', () => {
   it('reading one system generates its sector and at most the 8 around it', () => {
     setGalaxySize(10000); expect(generatedSectors()).toBe(0); void galaxy()[5555]; expect(generatedSectors()).toBeLessThanOrEqual(1);
@@ -128,6 +211,23 @@ describe('B4: sectors generate on demand and memory stays bounded', () => {
   });
   it('generating one sector is quick', () => {
     setGalaxySize(10000); const t0 = performance.now(); sectorSystems(44); const ms = performance.now() - t0; expect(ms).toBeLessThan(250);
+  });
+});
+
+describe('B4: a long game stays small', () => {
+  it('a save after 50 hours of play across the 10,000 galaxy (a 200-jump soak plus war work along the way) stays small', () => {
+    setGalaxySize(10000); newPlayer('Long', homeSystemId()); P.lastTick = P.day;
+    // 50 hours at roughly 4 jumps an hour, a day passing every 4th jump; every sector flown through gets some war work done.
+    let at = homeSystemId(); const path = route(at, 9999).concat(route(9999, 0), route(0, 5000)).slice(0, 200); let jumps = 0;
+    for (const hop of path) {
+      at = hop; P.sys = at; if (!P.visited.includes(at)) P.visited.push(at); systemDetail(at); jumps++;
+      if (jumps % 4 === 0) { P.day++; syncWorld(); }
+      const cl = claimants(at); if (cl && cl.length > 1) applyWarEffort(at, cl[1], 10);
+    }
+    for (let d = 0; d < 50 * 4; d++) { P.day++; syncWorld(); } // a further 200 days of waiting in place
+    const bytes = JSON.stringify(P).length;
+    console.log(`SAVE 10k, ${jumps} jumps, day ${P.day}: ${bytes} bytes, ${P.visited.length} visited, ${Object.keys(P.diff.strength).length} control values, ${Object.keys(P.diff.owner).length} owner overrides, ${generatedSectors()} sectors cached`);
+    expect(jumps).toBe(200); expect(bytes).toBeLessThan(100_000); expect(generatedSectors()).toBeLessThanOrEqual(100);
   });
 });
 

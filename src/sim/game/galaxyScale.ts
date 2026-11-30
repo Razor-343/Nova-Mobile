@@ -24,7 +24,8 @@ const EDGE = 32;                     // keeps systems of adjacent cells at least
 const MIN_GAP = 64;
 const LANE = 230;                    // legacy natural lane length
 const CROSS_LANE = 110;              // natural lane across a sector border
-export const LANE_ESTIMATE = LANE;   // route heuristic: map units per jump
+/** Longest lane the generator can make (measured 377 at every size; a test sweeps every lane against it). Dividing straight-line distance by it never overestimates the jumps left, so A* stays exact. */
+export const MAX_LANE = 400;
 
 export const isGalaxySize = (n: unknown): n is GalaxySize => GALAXY_SIZES.includes(n as GalaxySize);
 /** Sizes above the legacy one use the sector generator. */
@@ -328,7 +329,7 @@ export function systemAt(id: number): Sys | undefined {
 export const generatedSectors = () => sectors.size;
 
 function resetScale(): void {
-  grid = null; layouts.clear(); sectors.clear(); ownerCache.clear(); borderCache.clear(); seatsBySector = null; seatsDone.clear(); homeSeat = null;
+  grid = null; layouts.clear(); sectors.clear(); summaryCache.clear(); ownerCache.clear(); borderCache.clear(); seatsBySector = null; seatsDone.clear(); homeSeat = null;
   allNames = null; hierarchyNames.clear(); proxy = null;
 }
 
@@ -364,23 +365,14 @@ export function activeSystems(centreSys: number): Sys[] {
 
 // ---------------------------------------------------------------- routing
 
-/** Shortest route in jumps across sectors: A* over the lazy graph, confined first to a corridor of sectors between the two ends. */
+/** Shortest route in jumps across sectors: A* over the lazy graph with an admissible straight-line heuristic (never longer than a plain breadth-first search). */
 export function routeScaled(from: number, to: number): number[] {
   if (from === to || !systemAt(from) || !systemAt(to)) return [];
-  const corridor = sectorCorridor(sectorOf(from), sectorOf(to));
-  return aStar(from, to, corridor) ?? aStar(from, to, null) ?? [];
+  return aStar(from, to) ?? [];
 }
 
-function sectorCorridor(a: number, b: number): Set<number> {
-  const prev = new Map<number, number>([[a, -1]]); const q = [a];
-  while (q.length) { const c = q.shift()!; if (c === b) break; for (const n of neighbourSectors(c, false)) if (!prev.has(n)) { prev.set(n, c); q.push(n); } }
-  const out = new Set<number>();
-  for (let c = b; c !== undefined && c !== -1 && prev.has(c); c = prev.get(c)!) { out.add(c); for (const n of neighbourSectors(c)) out.add(n); }
-  return out;
-}
-
-function aStar(from: number, to: number, within: Set<number> | null): number[] | null {
-  const goal = systemAt(to)!; const h = (s: Sys) => Math.hypot(s.x - goal.x, s.y - goal.y) / LANE_ESTIMATE;
+function aStar(from: number, to: number): number[] | null {
+  const goal = systemAt(to)!; const h = (s: Sys) => Math.hypot(s.x - goal.x, s.y - goal.y) / MAX_LANE;
   const g = new Map<number, number>([[from, 0]]); const prev = new Map<number, number>([[from, -1]]);
   const heap: [number, number][] = [[h(systemAt(from)!), from]];
   const push = (e: [number, number]) => { heap.push(e); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] < e[0] || (heap[p][0] === e[0] && heap[p][1] <= e[1])) break; heap[i] = heap[p]; i = p; } heap[i] = e; };
@@ -395,7 +387,6 @@ function aStar(from: number, to: number, within: Set<number> | null): number[] |
     if (c === to) { const path: number[] = []; for (let x = to; x !== from; x = prev.get(x)!) path.unshift(x); return path; }
     const gc = g.get(c)!;
     for (const n of systemAt(c)!.links) {
-      if (within && !within.has(sectorOf(n))) continue;
       const gn = gc + 1; if (gn >= (g.get(n) ?? Infinity)) continue;
       g.set(n, gn); prev.set(n, c); push([gn + h(systemAt(n)!), n]);
     }
@@ -405,17 +396,30 @@ function aStar(from: number, to: number, within: Set<number> | null): number[] |
 
 // ---------------------------------------------------------------- summary-level simulation (far regions)
 
+/**
+ * The slow mood of a sector on `day`, a pure function of (seed, size, sector, day): front pressure -1..1 (positive favours the
+ * challengers), a price index and traffic 0..1. This is the single source for both the summary the map shows and the real sim
+ * (`war.frontBias` shifts challenger control by it, `galaxy.undisturbedPrice` multiplies prices by it), so a far sector and the
+ * detailed sector it becomes agree on the day the player arrives.
+ */
+export function sectorMood(si: number, day: number): { front: number; price: number; traffic: number } {
+  const h = (n: string) => (hashStr(`${GALAXY_SEED}|${size}|sum|${si}|${n}`) % 10000) / 10000;
+  const wave = (n: string, period: number) => Math.sin(day / period + h(n) * 6.283);
+  return { front: wave('war', 23), price: 1 + 0.12 * wave('price', 17) + 0.06 * wave('price2', 5),
+    traffic: Math.max(0, Math.min(1, 0.5 + 0.35 * wave('traffic', 11) + (h('t') - 0.5) * 0.3)) };
+}
+
 export interface SectorSummary {
   sector: number; region: number; systems: number; byFaction: Record<string, number>; dominant: string; contested: number;
-  /** seeded 0.5..1.5 price index and 0..1 traffic for `day`, a pure function of the seed and the day */
+  /** `sectorMood` for `day`: price index around 1, traffic 0..1 */
   priceIndex: number; traffic: number; tech: number; danger: number;
 }
 const summaryCache = new Map<number, Omit<SectorSummary, 'priceIndex' | 'traffic' | 'contested'> & { border: number }>();
 
 /**
  * One line per sector of the galaxy, from the cheap owner layer (no lanes, no bodies) with the player's galaxy diff laid over it.
- * Distant sectors are never ticked per system: their market and traffic mood is a smooth pure function of (seed, sector, day), and
- * their front lines drift the same way, so a summary costs a few arithmetic operations and stores nothing.
+ * Distant sectors are never ticked per system: their market and traffic mood is a smooth pure function of (seed, sector, day)
+ * (`sectorMood`), which the real simulation also reads, so a summary costs a few arithmetic operations and stores nothing.
  */
 export function sectorSummary(si: number, day: number, diffOwner: Record<string, string> = {}): SectorSummary {
   let base = summaryCache.get(si);
@@ -429,10 +433,8 @@ export function sectorSummary(si: number, day: number, diffOwner: Record<string,
   for (const k in diffOwner) { const id = +k; if (sectorOf(id) !== si) continue; const was = seededOwner(id); by[was] = (by[was] ?? 1) - 1; by[diffOwner[k]] = (by[diffOwner[k]] ?? 0) + 1; }
   let dominant = 'none', top = -1;
   for (const f of Object.keys(by).sort()) if (f !== 'none' && by[f] > top) { top = by[f]; dominant = f; }
-  const h = (n: string) => (hashStr(`${GALAXY_SEED}|${size}|sum|${si}|${n}`) % 10000) / 10000;
-  const wave = (n: string, period: number) => Math.sin(day / period + h(n) * 6.283);
-  return { ...base, byFaction: by, dominant, contested: Math.round(base.border * (0.5 + 0.5 * wave('war', 23))),
-    priceIndex: 1 + 0.25 * wave('price', 17) + 0.15 * wave('price2', 5), traffic: Math.max(0, Math.min(1, 0.5 + 0.35 * wave('traffic', 11) + (h('t') - 0.5) * 0.3)), tech: base.tech, danger: base.danger };
+  const m = sectorMood(si, day);
+  return { ...base, byFaction: by, dominant, contested: Math.round(base.border * (0.5 + 0.5 * m.front)), priceIndex: m.price, traffic: m.traffic, tech: base.tech, danger: base.danger };
 }
 
 export interface RegionSummary { region: number; name: string; sectors: number[]; systems: number; byFaction: Record<string, number>; dominant: string }

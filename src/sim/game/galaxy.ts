@@ -5,7 +5,7 @@ import { ECON_SPREAD } from '../../content/data/commodities';
 import { WAR } from '../../content/data/world';
 import { depthFactor, depthValue, worldPriceFactor } from './market';
 import { claimants, controlOf, systemOwner } from './war';
-import { galaxySize, isScaled, lazyGalaxy, onGalaxyReset, routeScaled } from './galaxyScale';
+import { galaxySize, isScaled, lazyGalaxy, onGalaxyReset, routeScaled, sectorMood, sectorOf } from './galaxyScale';
 
 export { GALAXY_SEED };
 
@@ -428,6 +428,7 @@ export function undisturbedPrice(site: Site, cid: string, day: number): number {
   let f = 0.9 + (h % 1000) / 5000;
   if (e.out.includes(cid)) f *= ECON_SPREAD.out; else if (e.in.includes(cid)) f *= ECON_SPREAD.in;
   f *= 1 + 0.07 * Math.sin(day / 6 + (h % 628) / 100);
+  if (isScaled(galaxySize())) f *= sectorMood(sectorOf(site.sysId), day).price; // a scaled galaxy's markets follow their sector's summary price index
   return c.base * f * worldPriceFactor(site, cid, day);
 }
 /** Which commodities a site has in stock to sell. */
