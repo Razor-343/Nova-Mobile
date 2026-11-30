@@ -69,6 +69,14 @@ const VISUAL: Readonly<Record<WeaponFamily, string>> = {
   pdc: 'flak1', autocannon: 'auto2', railgun: 'rail2', coilgun: 'pulse1', rocket: 'seeker1', missile: 'seeker2', torpedo: 'torpedo2', laser: 'beam1',
 };
 
+/**
+ * Starter-tier guns (the mark-1 bridges of pulse and auto) put far too little energy into a hull: at HULL_MJ a light
+ * round takes ~0.02 MJ off ~30 MJ of structure, ~1,400 hits to kill a small pirate (ISL-70, requirement 3: a stock starter
+ * must usually win against one low-sec pirate). These weapon ids get their rounds' energy scaled up here, in data, for
+ * every ship that mounts them; heavier weapons keep their physical energies so mid- and late-game time-to-kill is unchanged.
+ */
+export const STARTER_EFFECT: Readonly<Record<string, number>> = { coil20: 60, ac25: 60 };
+
 export type MountRole = 'gun' | 'pd' | 'missile' | 'beam';
 /** primary = fire button / AI guns; secondary = launchers; auto = turrets and point defence engage on their own. */
 export type Trigger = 'primary' | 'secondary' | 'auto';
@@ -79,6 +87,8 @@ export interface MountDef {
   legacy: WeaponDef | null;
   /** Projectile family for the renderer (index into WEAPON_FAMILIES). */
   visual: number;
+  /** Structure-damage multiplier on this weapon's rounds (STARTER_EFFECT): 1 for everything but the starter-tier guns. */
+  effect: number;
 }
 
 /** Whether a weapon record can shoot down missiles as a point-defence laser. */
@@ -106,6 +116,7 @@ export function mountDef(weaponId: string, ammoId?: string, o: { turret?: boolea
     weapon, ammo, role, turret: o.turret ?? role === 'pd', legacy: o.legacy ?? null,
     trigger: o.trigger ?? (role === 'pd' ? 'auto' : launcher ? 'secondary' : o.turret ? 'auto' : 'primary'),
     visual: o.visual ?? familyOf(VISUAL[weapon.family]),
+    effect: STARTER_EFFECT[weapon.id] ?? 1,
   };
 }
 

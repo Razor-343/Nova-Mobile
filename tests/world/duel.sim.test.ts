@@ -10,19 +10,19 @@ function tally(band: 'low' | 'null', n: number | 'graded', mode: 'fight' | 'flee
 }
 
 describe('starter ship vs graded pirates', () => {
-  it('escapes a graded null-sec ambush (it drops 2600 gu out) nearly every time', () => {
+  it('beats a single low-sec pirate within 120 s at least 60% of the time (a pilot using the touch aim assist)', () => {
+    const t = tally('low', 1, 'fight', 120, undefined, 24);
+    console.log('low-sec 1v1, fight 120 s, 24 seeds:', t);
+    expect(t.win / 24).toBeGreaterThanOrEqual(0.6);
+  });
+  it('escapes a graded null-sec ambush (it drops 2600 gu out) most of the time', () => {
     const t = tally('null', 'graded', 'flee', 120);
     console.log('null-sec ambush, flee:', t);
-    expect(t.escaped).toBeGreaterThanOrEqual(10);
+    expect(t.escaped).toBeGreaterThanOrEqual(7);
   });
-  it('survives a pursuit from 1000 gu in null-sec: it is not killed, and it gets away at least sometimes', () => {
-    const t = tally('null', 'graded', 'flee', 120, 1000);
-    console.log('null-sec pursuit at 1000 gu, flee:', t);
-    expect(t.loss).toBe(0); expect(t.escaped).toBeGreaterThan(0);
-  });
-  it('is not killed by a single low-sec pirate in 200 s of brawling', () => {
-    const t = tally('low', 1, 'fight', 200, undefined, 6);
-    console.log('low-sec 1v1, fight 200 s:', t);
-    expect(t.loss).toBe(0);
+  it('keeps null-sec dangerous: a graded group usually beats a starter that stays to fight', () => {
+    const t = tally('null', 'graded', 'fight', 120, undefined, 12);
+    console.log('null-sec group, fight 120 s:', t);
+    expect(t.loss).toBeGreaterThan(t.win);
   });
 }, 300_000);

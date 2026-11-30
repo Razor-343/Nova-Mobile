@@ -46,7 +46,7 @@ export function pirateGrade(strength: number, band: number): PirateGrade {
   return {
     tier, maxSize: Math.min(S.sizeCap[band], sizeByStrength),
     maxCost: Math.max(S.hullCostFloor, strength * S.hullCostPerStrength),
-    group: Math.min(S.groupMax[band], 1 + Math.floor(strength / S.groupStep)),
+    group: Math.min(S.groupMax[band], Math.max(S.groupMin[band], 1 + Math.floor(strength / S.groupStep))),
   };
 }
 

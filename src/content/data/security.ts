@@ -21,6 +21,8 @@ export const SECURITY = {
   preplaced: [[1, 0], [0.5, 0], [0.4, 0.15], [0.1, 0.8], [0, 1.4], [-1, 3]] as SecCurve,
   /** Largest ambush group by band: [highsec, lowsec, nullsec]. Scaled down further by the player's combat strength. */
   groupMax: [1, 2, 3] as readonly number[],
+  /** Fewest pirates in a graded group by band: null-sec never sends a lone pirate, even at a starter. */
+  groupMin: [1, 1, 2] as readonly number[],
   /** Seconds after a jump with no ambush roll, and the radius around the arrival point kept free of pre-placed pirates (gu). */
   graceS: 60, arrivalClearance: 5200,
   /** Pirates dropped by an ambush appear this far from the player (gu). */

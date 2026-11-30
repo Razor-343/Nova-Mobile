@@ -34,7 +34,8 @@ export function installBrawler(a: Arena): void {
     const p = a.player, hs = hostiles(a), inp = a.input; inp.jmag = 0; inp.up = false;
     if (hs.length && a.jumping <= 0) {
       const t = hs.reduce((m, s) => (s.x - p.x) ** 2 + (s.z - p.z) ** 2 < (m.x - p.x) ** 2 + (m.z - p.z) ** 2 ? s : m);
-      a.target = t; const err = wrap(ang(p, t) - p.rot - p.body.angVel * 0.3);
+      a.target = t; inp.touchAim = true; // a player with the touch aim assist: fixed guns follow the lead solution
+      const lead = a.leadPoint(), err = wrap(ang(p, lead ?? t) - p.rot - p.body.angVel * 0.3);
       inp.left = err < -0.01; inp.right = err > 0.01; inp.fire = true;
     } else { inp.left = inp.right = inp.fire = false; }
     orig(dt);

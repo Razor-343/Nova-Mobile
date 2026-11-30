@@ -1552,6 +1552,7 @@ export class Arena {
       if (!ammo) return;
       const rvx = h.vx - target.vx, rvz = h.vy - target.vz;
       const u = munitionFromAmmo(ammo, realSpeed(Math.hypot(rvx, rvz)), cal);
+      if (shot && shot.mount.def.effect !== 1) { u.massKg *= shot.mount.def.effect; u.fillKg *= shot.mount.def.effect; }
       this.hitShip(target, u, shot?.packet ?? 1, shot?.shield ?? w?.shield ?? 1, h.x - target.x, h.y - target.z, rvx, rvz, by);
       if (shot?.mount.role === 'pd' && by) this.combatStats.pdAntiShipHits++;
       this.flash(h.x, h.y, w?.color ?? 0xffffff, w?.kind === 'missile' ? 60 : 16, 0.25);

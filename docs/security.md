@@ -61,3 +61,14 @@ pirates keep their own hulls and fits.
 - Galaxy map and system panel show the number, coloured by band (the old "Threat" bar is gone).
 - The route planner warns when a plotted route enters low-sec or null-sec.
 - Arrival toast: "Low-security space: 0.3".
+
+## Starter-tier gun effectiveness (ISL-70 decision, ISL-75)
+
+The mark-1 bridged guns (`coil20` for `pulse1`, `ac25` for `auto1`) put ~0.02 MJ into a hull holding ~30 MJ of structure, so a
+stock starter could not hurt even a thin pirate. `STARTER_EFFECT` in `src/sim/game/arenaCombat.ts` scales the energy of those two
+weapon ids' rounds (x60) for every ship that mounts them, player or AI. Mark-2/3 and record weapons are unchanged, so mid- and
+late-game time-to-kill does not move. `SECURITY.groupMin` makes null-sec send at least two pirates.
+
+Measured (seeded, `tests/world/duel.sim.test.ts`, pilot with touch aim assist): starter vs one low-sec pirate, 24 seeds, 120 s:
+17 wins / 7 losses / 0 timeouts (was 0 wins in 24). Null-sec graded ambush, flee: 12/12 escaped. Null-sec group vs a starter
+that stays to fight: 3 wins / 9 losses.
