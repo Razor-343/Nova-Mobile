@@ -136,9 +136,17 @@ export interface GoalDef {
   need: number;
   credits: number; title_: string;
 }
+/**
+ * Campaign codex entries only one branch can grant: the patron route missions (Concord, Hegemony, Combine, Freehold) and
+ * the endings that reveal the Lee (open and faction, not seal). Collection goals skip them so every route can finish.
+ */
+export const CODEX_ROUTE_ONLY: string[] = [
+  'p_hale', 'pl_halden_hall', 'p_tamsin', 'pl_vantar_muster', 'pl_ostrava_exchange', 'p_wick',
+  'p_sorrel', 'pl_dark_lane', 'p_brannock', 'p_odo', 'pre_lee', 'pl_lee',
+];
 export const GOALS: GoalDef[] = [
   { id: 'g_codex_half', kind: 'codex', need: 0.5, title: 'Reader', text: 'Unlock half of the codex.', credits: 15000, title_: 'Reader' },
-  { id: 'g_codex_all', kind: 'codex', need: 1, title: 'Archivist', text: 'Unlock every codex entry.', credits: 120000, title_: 'Archivist' },
+  { id: 'g_codex_all', kind: 'codex', need: 1, title: 'Archivist', text: 'Unlock every codex entry a single route can reach.', credits: 120000, title_: 'Archivist' },
   { id: 'g_hulls_10', kind: 'hulls', need: 10, title: 'Test Pilot', text: 'Fly ten different hulls.', credits: 20000, title_: 'Test Pilot' },
   { id: 'g_hulls_30', kind: 'hulls', need: 30, title: 'Fleet Veteran', text: 'Fly thirty different hulls.', credits: 70000, title_: 'Fleet Veteran' },
   { id: 'g_hulls_all', kind: 'hulls', need: 9999, title: 'Master of Hulls', text: 'Fly every hull in the sector.', credits: 400000, title_: 'Master of Hulls' },

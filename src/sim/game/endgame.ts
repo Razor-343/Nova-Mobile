@@ -7,11 +7,10 @@ import { RNG, TAU } from '../../core/util';
 import { bus } from '../../core/events';
 import { SHIP } from '../../content/tables';
 import { SHIPS } from '../../content/data/hulls';
-import { STRONGHOLDS, STRONGHOLDS_PER_WEEK, STRONGHOLD_REPEAT_PAY, GOALS, VOID_STORM, type StrongholdDef, type GoalDef } from '../../content/data/exploration';
+import { STRONGHOLDS, STRONGHOLDS_PER_WEEK, CODEX_ROUTE_ONLY, STRONGHOLD_REPEAT_PAY, GOALS, VOID_STORM, type StrongholdDef, type GoalDef } from '../../content/data/exploration';
 import { rankOf, addXp } from '../progression';
 import { galaxy, GALAXY_SEED } from './galaxy';
 import { P, addCredits, addCargo, logLine } from './state';
-import { systemOwner } from './war';
 import { gateRegion } from './storyPlaces';
 import { codexView } from './codex';
 import { voidStorm, stormDrain } from './exploration';
@@ -32,10 +31,10 @@ export const daysToRotation = (day: number): number => DAYS_PER_WEEK - ((Math.ma
 
 export interface StrongholdSite { def: StrongholdDef; sys: number; week: number; }
 
-/** Systems a stronghold can sit in: dead ones, meaning held by the Ashen Court or unclaimed, and never a capital. */
+/** Systems a stronghold can sit in: dead ones, meaning seeded to the Ashen Court or unclaimed, and never a capital. Seeded ownership only, so war changes cannot move the board. */
 function deadSystems(): number[] {
   const g = galaxy();
-  const dead = g.filter(s => !s.capital && (systemOwner(s.id) === 'ashen' || s.faction === 'none')).map(s => s.id);
+  const dead = g.filter(s => !s.capital && (s.faction === 'ashen' || s.faction === 'none')).map(s => s.id);
   return dead.length >= STRONGHOLDS_PER_WEEK ? dead : g.filter(s => !s.capital).map(s => s.id);
 }
 
@@ -140,11 +139,15 @@ const hullIds = SHIPS.map(h => h.id);
 export function noteFlown(): void { if (P && hullIds.includes(P.ship)) P.looted[FLOWN + P.ship] = 1; }
 export const hullsFlown = (): number => hullIds.filter(id => P.looted[FLOWN + id]).length;
 
+/** The codex entries the goals count: every entry except those only one patron route or ending can grant, so every path can finish it. */
+export const collectibleCodex = () => codexView().filter(c => !CODEX_ROUTE_ONLY.includes(c.id));
+
 export interface GoalView { def: GoalDef; have: number; need: number; met: boolean; claimed: boolean; }
 function counts(g: GoalDef): { have: number; need: number } {
   if (g.kind === 'hulls') return { have: hullsFlown(), need: Math.min(g.need, hullIds.length) };
-  const total = g.kind === 'codex' ? codexView().length : galaxy().length;
-  const have = g.kind === 'codex' ? codexView().filter(c => c.unlocked).length : new Set(P.visited).size;
+  const set = g.kind === 'codex' ? collectibleCodex() : [];
+  const total = g.kind === 'codex' ? set.length : galaxy().length;
+  const have = g.kind === 'codex' ? set.filter(c => c.unlocked).length : new Set(P.visited).size;
   return { have, need: Math.max(1, Math.ceil(total * g.need)) };
 }
 /** Progress on every collection goal. Goals can be worked toward before the endgame opens; only the claim waits for it. */

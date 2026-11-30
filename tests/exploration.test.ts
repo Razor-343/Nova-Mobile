@@ -16,6 +16,9 @@ import { STORY_TICKS } from '../src/sim/game/arenaStory';
 import { gateRegion } from '../src/sim/game/storyPlaces';
 import { unlockCodex, codexView } from '../src/sim/game/codex';
 import { bus } from '../src/core/events';
+import { story } from '../src/sim/game/storyContent';
+import { CAMPAIGN } from '../src/content/campaign/missions';
+import { CODEX_ROUTE_ONLY } from '../src/content/data/exploration';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 beforeEach(() => { newPlayer('Tester', 0); X.resetExploration(); E.resetEndgame(); X.setScanStrengthBonus(null); });
@@ -293,11 +296,41 @@ describe('collection goals', () => {
     const v = E.goalViews().find(x => x.def.id === 'g_hulls_10')!; expect(v).toMatchObject({ have: 4, need: 10, met: false });
     expect(E.goalViews().find(x => x.def.id === 'g_hulls_all')!.need).toBeGreaterThan(100); // every hull in the pack
   });
-  it('the full-codex goal needs every entry', () => {
-    const n = codexView().length; const v = () => E.goalViews().find(x => x.def.id === 'g_codex_all')!;
-    expect(v().need).toBe(n); expect(v().met).toBe(false);
-    for (const e of codexView()) unlockCodex(e.id);
-    expect(v().met).toBe(true);
+  const PATRONS = ['concord', 'hegemony', 'combine', 'freehold'];
+  // The codex entries a completed campaign grants: every mission without a patron gate, the player's patron route, and the ending.
+  const grantedOnPath = (patron: string, ending: string): string[] => {
+    const ids = new Set<string>();
+    for (const m of CAMPAIGN) if (!m.requires?.patron || m.requires.patron === patron) for (const c of m.onComplete?.codex ?? []) ids.add(c);
+    if (ending !== 'seal') { ids.add('pre_lee'); ids.add('pl_lee'); }
+    return [...ids];
+  };
+  for (const ending of ['seal', 'open', 'faction']) for (const patron of PATRONS) {
+    it(`the full-codex goal is reachable on the ${patron} route with the ${ending} ending`, () => {
+      P.story.ending = ending as never;
+      const v = () => E.goalViews().find(x => x.def.id === 'g_codex_all')!;
+      expect(v().met).toBe(false);
+      for (const id of grantedOnPath(patron, ending)) unlockCodex(id);
+      // everything else is granted by play (scans, visits, trades), not by the campaign
+      for (const e of story().codex) if (e.unlock.by !== 'campaign') unlockCodex(e.id);
+      expect(v().have).toBe(v().need); expect(v().met).toBe(true);
+      expect(E.claimGoal('g_codex_all')).not.toBeNull();
+    });
+  }
+  it('no campaign entry outside the route-only list is gated behind one patron or ending', () => {
+    const open = new Set(PATRONS.flatMap(p => grantedOnPath(p, 'seal')).filter(id => PATRONS.every(p => grantedOnPath(p, 'seal').includes(id))));
+    for (const e of collectible()) if (e.unlock.by === 'campaign') expect(open.has(e.id), e.id).toBe(true);
+  });
+});
+
+const collectible = () => story().codex.filter(e => !CODEX_ROUTE_ONLY.includes(e.id));
+
+describe('weekly board', () => {
+  it('does not move when war ownership changes, before or after the cache is reset', () => {
+    P.story.ending = 'seal';
+    const key = () => E.strongholdsOfWeek(0).map(s => s.def.id + s.sys).join();
+    const before = key();
+    for (const s of galaxy()) P.diff.owner[String(s.id)] = s.faction === 'ashen' ? 'concord' : 'ashen';
+    expect(key()).toBe(before); E.resetEndgame(); expect(key()).toBe(before);
   });
 });
 
