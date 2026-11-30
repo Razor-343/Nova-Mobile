@@ -135,3 +135,15 @@ All functions act on the active player `P` and return plain data. Import from `s
 - e2e: `npm run test:e2e` needs a Playwright Chromium install and its system libraries (not available in the agent sandbox: run in CI).
 - Coverage: `npm run test:coverage` gates >=80% line coverage over every file in `src/sim` (`@vitest/coverage-v8`, MIT, Vitest's official provider); CI runs it. Last local result 83.9% lines.
 - Saves: `save()` writes a timestamped envelope as the synchronous emergency copy; `loadBest` takes the newest valid candidate across slots and that copy (unversioned v1 copies still import, as savedAt 0).
+
+## Exploration and endgame (ISL-60, M6c)
+
+Content: `src/content/data/exploration.ts` (contacts, firsts, probes, void storms, strongholds, collection goals; `validateExploration` is checked in `tests/exploration.test.ts`). Rules: `sim/game/exploration.ts` and `sim/game/endgame.ts`. UI: `ui/frontierPanel.ts` (the Frontier tab of the flight menu).
+
+- **Contacts** (anomaly, derelict, scan site) are seeded per system from the galaxy seed and never saved. A contact is revealed when `scanStrength() >= contact.scan` on arrival (bus `jumpArrived`, and when the tab opens), or by a probe (`launchProbe`: needs a Probe Launcher, 2 jumps, +1 strength, 60 cr). `investigate(id)` rolls from the contact's own seed, so a reload cannot re-roll it; the caller advances `Finding.days` and syncs hull.
+- **Scan strength** = fitted scanner rating + `setScanStrengthBonus(fn)`. The crew hook defaults to 0; ISL-27 wires scientists with it.
+- **Firsts** (`surveyFirsts(body, value)`, called by the survey action before `P.scanned` is set): first scan of a body, first body in a system, last body in a system. Paid once into `P.data`, sold at any cartographer.
+- **Void storms**: the gate region has storms on a seeded 40% of days; `voidStormStep` (arena story tick) drains shields, never hull.
+- **Endgame** opens when `P.story.ending` is set. Each week (`weekOf(day)`, 7 days) three Ashen Court strongholds sit in three dead systems (`strongholdsOfWeek(week)`, seeded, no server). With rank met, the arena spawns the boss and guards (`spawnStronghold`, via `arenaStory.spawnStory`); killing the boss clears it for the week and pays credits, relics, combat XP and a trophy (repeat clears of the same stronghold pay 40%).
+- **Collection goals** (codex share, hulls flown, systems visited) are counted always and claimed once after the endgame opens. Hulls flown are noted on arrival and docking.
+- **Save**: no version bump. State is kept in `P.looted` under the `xp:` prefix (a numeric record the save already round-trips); a save without those keys loads with nothing discovered. The ISL-27 integration may move it to a real field in the v9 step.

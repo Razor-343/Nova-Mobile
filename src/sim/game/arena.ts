@@ -51,6 +51,7 @@ import { syncWorld } from './worldTick';
 import { spawnStory, storyStep, storyShipDestroyed, STORY_TICKS, type StoryTag } from './arenaStory';
 import { crewCasualties } from './assets';
 import { FLAGSHIP } from './holdings';
+import { boardContext, boardingStep } from './arenaBoarding';
 import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
 
 export const CRUISE_MULT = 24;
@@ -200,7 +201,7 @@ export class Arena {
   target: SimShip | SimRoid | null = null;
   nav: SysBody | null = null;
   autopilot = false; cruise = false;
-  context: { label: string; kind: 'body' | 'jump' | ''; body?: SysBody; hint?: string } = { label: '', kind: '' };
+  context: { label: string; kind: 'body' | 'jump' | 'board' | ''; body?: SysBody; ship?: SimShip; hint?: string } = { label: '', kind: '' };
   jumping = 0; jumpTo = -1;
   on = { toast: (_: string) => { }, dead: () => { }, jumped: (_from: number) => { }, missionDone: (_: Mission) => { }, loaded: (_sys: number, _from: number) => { }, wingLost: (_w: Wingman) => { } };
   rng = new RNG(1);
@@ -541,6 +542,7 @@ export class Arena {
     if (this.target && (this.target as { dead: boolean }).dead) this.target = null;
     if (this.ambient) this.spawnTick(dt);
     if (this.sim.tick % STORY_TICKS === 0) storyStep(this);
+    boardingStep(this, dt); // docking clamp (design 8.2, arenaBoarding.ts)
     this.updateContext();
     if (P.pos) { P.pos.x = this.player.x; P.pos.z = this.player.z; } else P.pos = { x: this.player.x, z: this.player.z };
     P.hull = this.player.hull;
@@ -1751,6 +1753,7 @@ export class Arena {
   jumpCost(): number { return jumpCostOf(this.player.st); }
 
   private updateContext(): void {
+    const bc = boardContext(this); if (bc) { this.context = bc; return; } // a crippled ship alongside: BOARD (8.2)
     const p = this.player; let best: SysBody | null = null, bd = Infinity;
     for (const b of this.det.bodies) {
       if (b.kind === 'star') continue;

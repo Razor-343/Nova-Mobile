@@ -11,6 +11,7 @@ import { txt, css } from './dom';
 import { initCombatHud, updateCombatHud } from './combatHud';
 import { arcAlpha, avoidRects, combatState, edgePoint, offscreen, popupMotion, screenAngle, Rect } from '../render/hudmath';
 import { initFleetHud, updateFleetHud } from './fleetHud';
+import { beginBoarding } from '../sim/game/arenaBoarding';
 
 const KEY_SEEN = 'driftline.hudkey.seen';
 let w: World;
@@ -123,6 +124,7 @@ function contextAction() {
   const c = w.context;
   if (c.kind === 'body' && c.body) { w.autopilot = false; w.cruise = false; approach(c.body); }
   else if (c.kind === 'jump') w.startJump();
+  else if (c.kind === 'board') { const why = beginBoarding(w.arena); if (why) app.toast(why); }
   else if (c.hint) app.toast(c.label === 'JUMP' ? i18n('hud.cannotJump', { reason: c.hint }) : c.hint);
 }
 

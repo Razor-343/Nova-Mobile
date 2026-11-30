@@ -10,7 +10,7 @@ import { setPlayer } from '../sim/game/state';
 import { bus } from '../core/events';
 import { t } from '../core/i18n';
 import { QUALITIES, getQuality, setQuality } from '../core/quality';
-import { surveyBody, buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, payLandingFee, customsCheck } from '../sim/game/economy';
+import { surveyValue, bankSurvey, buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, payLandingFee, customsCheck } from '../sim/game/economy';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import { nextChain, startChain, chooseChain, chainView, OutcomeReport, ChainView } from '../sim/game/chains';
@@ -38,7 +38,11 @@ import { repTier, REP_TIER_NAME } from '../sim/progression';
 import { engageRoute, cancelRoute } from './routeAuto';
 import { beginTalk, endTalk, pick, talkScreen, campaignBoard, campaignLog, giveUp } from './dialoguePanel';
 import { codexTab, newCodexCount, openCodex } from './codexPanel';
+import { frontierTab, frontierAct } from './frontierPanel';
+import { surveyFirsts } from '../sim/game/exploration';
 import { hailScreen, spare } from './rivalHail';
+import { boardingScreen, boardPick, beginBoardingCard } from './boardingPanel';
+import type { BoardingEncounter } from '../sim/game/boarding';
 import type { Hail } from './storyModel';
 import { planRoute, reachable, bestMargin } from './routeModel';
 import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, tutorialBlock, acceptTutorial, showTip, setTips } from './tutorial/runtime';
@@ -198,9 +202,11 @@ const SITE_KIND = new Proxy({} as Record<string, string>, { get: (_, k) => t('si
 
 acts.close = () => { save(); close(); };
 acts.scan = () => {
-  const b = body; const val = surveyBody(b);
+  const b = body; const val = surveyValue(b);
+  const firsts = surveyFirsts(b, val); // cartographer bonuses for firsts (ISL-60); before the scan is recorded
+  bankSurvey(b, val + firsts.bonus);
   bus.emit('scannerPing', { x: app.world.player.x, z: app.world.player.z });
-  msgs = [`Survey complete. Data worth about ${cr(val)} to a cartographer.`];
+  msgs = [`Survey complete. Data worth about ${cr(val)} to a cartographer.`, ...firsts.lines];
   for (const m of P.missions) if (m.type === 'survey' && m.bodyId === b.id && !m.done) { m.done = true; msgs.push(finish(m)); }
 };
 acts.skim = () => {
@@ -538,7 +544,7 @@ acts.evdone = () => { msgs = []; cv = null; cvDone = false; open(evBack); };
 let mtab = 'ship';
 export function menuScreen(t = 'ship') { mtab = t; if (t === 'codex') openCodex(); open(menuRender); }
 function menuRender(): string {
-  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'assets', 'missions', 'factions', 'codex', 'log', 'game'].map(k => [k, t('menu.tab.' + k) + (k === 'codex' && newCodexCount() ? ` (${t('codex.newN', { n: newCodexCount() })})` : '')]));
+  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'assets', 'missions', 'factions', 'codex', 'frontier', 'log', 'game'].map(k => [k, t('menu.tab.' + k) + (k === 'codex' && newCodexCount() ? ` (${t('codex.newN', { n: newCodexCount() })})` : '')]));
   const tabs = `<nav class="tabs">${Object.keys(names).map(t => `<button class="${t === mtab ? 'on' : ''}" data-a="mtab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
   let h = '';
   const st = stats();
@@ -561,6 +567,8 @@ function menuRender(): string {
     h = standingView();
   } else if (mtab === 'codex') {
     h = codexTab();
+  } else if (mtab === 'frontier') {
+    h = frontierTab();
   } else if (mtab === 'log') {
     h = P.log.length ? P.log.map(l => `<p class="dim">${l}</p>`).join('') : '<p class="dim">Nothing logged yet.</p>';
   } else {
@@ -576,6 +584,7 @@ function menuRender(): string {
   }
   return frame(esc(P.name), `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn(t('menu.resume'), 'close', '', 'big'), tabs);
 }
+for (const a of ['fprobe', 'finvest', 'fgoal']) acts[a] = v => { const r = frontierAct(a, v); msgs = r.msgs; if (r.days) advance(r.days); app.world.player.hull = P.hull; save(); };
 acts.rescue = () => { const d0 = P.day; msgs = [callRescue().msg]; wages(d0); };
 acts.mtab = t => { mtab = t; msgs = []; if (t === 'codex') openCodex(); refresh(true); };
 
@@ -593,6 +602,10 @@ acts.cmabandon = id => { if (confirm(t('story.confirmAbandon'))) { giveUp(id); m
 export function openHail(h: Hail) { open(() => hailScreen(h)); }
 acts.hailfight = () => close();
 acts.hailspare = id => { spare(id); app.toast(t('hail.spared')); close(); };
+/** Boarding (boardingPanel.ts, design 8.2): the clamp locked; the card pauses the game until the encounter ends. */
+export function openBoarding(e: BoardingEncounter) { beginBoardingCard(e); open(boardingScreen); }
+acts.boardpick = v => boardPick(v);
+acts.boardend = () => { save(); close(); };
 acts.jett = id => { delete P.cargo[id]; bus.emit('cargoChanged', {}); };
 acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) abandon(m); };
 let saveText = '';

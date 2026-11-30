@@ -103,15 +103,17 @@ export function refuelShip(): void {
   P.fuel += can; addCredits(-Math.round(can * 85));
 }
 
-/** Sells survey data to the guild; returns the message. */
-/** Surveys a body: records the scan and banks the data. A scientist aboard the flown ship raises its value. Returns the data value. */
-export function surveyBody(b: Body): number {
+/** Data value of surveying a body. A scientist aboard the flown ship raises it. Pure: records nothing. */
+export function surveyValue(b: Body): number {
   const st = stats(); const sys = galaxy()[b.sysId];
-  const val = Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * flagCrewFx().scan * (sys.faction === 'none' ? 2.2 : 1));
-  P.scanned[b.id] = st.scan; P.data += val;
-  return val;
+  return Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * flagCrewFx().scan * (sys.faction === 'none' ? 2.2 : 1));
 }
+/** Records the scan and banks `val` of survey data. */
+export function bankSurvey(b: Body, val: number): void { P.scanned[b.id] = stats().scan; P.data += val; }
+/** Surveys a body: value, record and bank. Returns the data value. */
+export function surveyBody(b: Body): number { const val = surveyValue(b); bankSurvey(b, val); return val; }
 
+/** Sells survey data to the guild; returns the message. */
 export function sellData(site: Site): string {
   const amount = Math.round(P.data * perkFx(P).dataPay); addCredits(amount);
   const msg = `The guild pays ${cr(amount)} for your records.`;

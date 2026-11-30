@@ -9,7 +9,8 @@ import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
 import { SIM_DT } from '../../src/sim/units';
 import { SHIP, MODULE } from '../../src/content/tables';
 import { galaxy, systemDetail } from '../../src/sim/game/galaxy';
-import { surveyBody } from '../../src/sim/game/economy';
+import { surveyBody, surveyValue, bankSurvey } from '../../src/sim/game/economy';
+import { surveyFirsts } from '../../src/sim/game/exploration';
 import { boardCrew, buyShipParked, parkedShipQuote, rentPerDay, storageCapOf, storageDay, storeAt, escortCap, setFleetRole, assignCaptain, crewById, releaseImpound, ownedShipValue } from '../../src/sim/game/assets';
 import { FLAGSHIP } from '../../src/sim/game/holdings';
 import { STORAGE } from '../../src/content/data/crew';
@@ -80,6 +81,19 @@ describe('2. crew effects change outcomes', () => {
       expect(P.data).toBe(v); expect(P.scanned[b.id]).toBeGreaterThan(0); return v;
     };
     expect(val(true)).toBeGreaterThan(val(false));
+  });
+  it('the first-survey bonus is still paid and the scientist multiplier still applies (merge with ISL-60)', () => {
+    const run = (w: boolean) => {
+      crewed('scientist', w ? 3 : 0);
+      const b = systemDetail(P.sys).bodies.find(x => !(x.id in P.scanned) && surveyFirsts(x, 1000).bonus > 0)!;
+      for (const k of Object.keys(P.looted)) if (k.startsWith('xp:')) delete P.looted[k];
+      delete P.scanned[b.id]; P.data = 0;
+      const val = surveyValue(b); const firsts = surveyFirsts(b, val); bankSurvey(b, val + firsts.bonus);
+      expect(firsts.bonus).toBeGreaterThan(0); expect(P.data).toBe(val + firsts.bonus); expect(P.scanned[b.id]).toBeGreaterThan(0);
+      return { val, bonus: firsts.bonus };
+    };
+    const a = run(true), c = run(false);
+    expect(a.val).toBeGreaterThan(c.val); expect(a.bonus).toBeGreaterThan(c.bonus);
   });
 });
 

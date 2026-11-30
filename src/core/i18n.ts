@@ -178,6 +178,7 @@ addLocale('en', {
   'story.objMet': 'Objective complete: report in.', 'story.campaign': 'Campaign', 'story.noActive': 'No campaign mission under way.',
   'story.confirmAbandon': 'Abandon this mission? It can be offered again later.', 'story.cannotTalk': 'They have nothing for you right now.',
   'menu.tab.codex': 'Codex',
+  'menu.tab.frontier': 'Frontier',
   'codex.title': 'Codex', 'codex.count': '{n} of {total} entries', 'codex.new': 'New', 'codex.newN': '{n} new', 'codex.locked': 'Locked entry',
   'codex.lockedHint': 'Keep exploring to unlock it.',
   'codex.cat.faction': 'Factions', 'codex.cat.place': 'Places', 'codex.cat.star': 'Stars', 'codex.cat.commodity': 'Commodities',
@@ -185,6 +186,11 @@ addLocale('en', {
   'hail.title': 'Incoming hail', 'hail.hostile': 'They are closing to attack.', 'hail.friendly': 'They mean you no harm.',
   'hail.beaten': 'Their ship is crippled and breaking off.', 'hail.fight': 'Stand and fight', 'hail.wave': 'Wave back',
   'hail.spare': 'Let them go', 'hail.press': 'Press the attack', 'hail.spared': 'You let them go.',
+  // boarding (ISL-59, design 8.2)
+  'board.title': 'Boarding the {ship}', 'board.piracy': 'Piracy', 'board.odds': '{p}%', 'board.force': 'Boarding party {s} against about {d} defenders',
+  'board.done': 'Return to flight', 'board.nothing': 'Nothing gained.', 'board.credits': '{cr} credits', 'board.cargo': '{n} t {name}',
+  'board.prize': '{pilot} flies the {ship} in your fleet', 'board.prisoners': '{n} prisoners taken', 'board.freed': '{n} captives freed',
+  'board.rep': '{faction} standing {v}', 'board.lost': '{n} of the boarding party lost', 'board.hull': '{p}% hull lost in the fighting', 'board.hullHit': 'Hull damaged in the boarding: -{p}%',
   // quality
   'quality.label': 'Graphics quality', 'quality.low': 'Low', 'quality.medium': 'Medium', 'quality.high': 'High',
 });

@@ -14,6 +14,8 @@ import { eventsDay } from './worldEvents';
 import { pruneDepth } from './market';
 import { commitCrime, decayBounties, legalStatus, valueOfSize } from './law';
 import { registerCodexHandlers } from './codex';
+import { registerEndgameHandlers } from './endgame';
+import { registerExplorationHandlers } from './exploration';
 
 let ticking = false;
 
@@ -76,6 +78,8 @@ export function registerWorldHandlers(): () => void {
     bus.on('shipDestroyed', e => { if (e.byPlayer) onPlayerKill(e.faction, e.size); }),
     bus.on('jumpArrived', e => onArrive(e.systemId)),
     registerCodexHandlers(),
+    registerEndgameHandlers(), // ISL-60: hulls flown
+    registerExplorationHandlers(), // ISL-60: scan on arrival
   ];
   return () => { for (const o of offs) o(); };
 }
