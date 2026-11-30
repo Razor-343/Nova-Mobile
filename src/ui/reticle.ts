@@ -1,3 +1,4 @@
+import { MIN_SHIP_PX } from '../render/combatCamera';
 // Player-ship reticle, target bracket and lead pip geometry (ISL-71). Everything here is screen-space and zoom-independent:
 // callers hand in projected points and get fixed-pixel shapes back, so the maths is unit tested without a DOM.
 
@@ -7,6 +8,13 @@ export const RETICLE_R = 34;
 export const BRACKET_MIN = 34, BRACKET_MAX = 220;
 /** Speed (u/s) below which the velocity markers are hidden: there is no meaningful direction. */
 export const MIN_VEL = 4;
+
+/** Smallest hull length on screen. Below it the HUD draws a marker this long over the ship (the framing camera cannot always zoom in far enough). */
+export const MIN_HULL_PX = MIN_SHIP_PX;
+/** Length in px the player's hull is presented at: the real projected length, or the fixed marker once that is under the minimum. */
+export const hullMarkerPx = (projectedPx: number) => Math.max(MIN_HULL_PX, projectedPx);
+/** True when the real hull is too small and the marker must be drawn. */
+export const needsHullMarker = (projectedPx: number) => projectedPx < MIN_HULL_PX;
 
 /** Angle difference wrapped to -PI..PI. */
 export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));

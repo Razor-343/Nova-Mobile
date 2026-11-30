@@ -1,13 +1,15 @@
 // ISL-71: framing camera, safe rect and reticle maths (pure functions).
 import { describe, it, expect } from 'vitest';
 import { frameCombat, groundCam, pickFramingTarget, safeRect, shipPixels, MIN_SHIP_PX, BIAS_MAX } from '../../src/render/combatCamera';
-import { RETICLE_R, bracketSize, BRACKET_MIN, inFiringArc, reticleShape } from '../../src/ui/reticle';
+import { RETICLE_R, MIN_HULL_PX, hullMarkerPx, needsHullMarker, bracketSize, BRACKET_MIN, inFiringArc, reticleShape } from '../../src/ui/reticle';
 
 const VIEWS = {
   portrait: { W: 390, H: 844, blocks: [{ l: 0, t: 0, r: 200, b: 110 }, { l: 270, t: 0, r: 390, b: 130 }, { l: 150, t: 600, r: 390, b: 844 }] },
   landscape: { W: 844, H: 390, blocks: [{ l: 0, t: 0, r: 230, b: 90 }, { l: 724, t: 0, r: 844, b: 120 }, { l: 560, t: 150, r: 844, b: 390 }] },
 };
-const FOV = 48, RANGE = 3000, LEN = 40;
+const FOV = 48, LEN = 40;
+// Real runtime weapon reach in world units (src/sim weapon range m * world scale .05 * 3 for the longest, e.g. ac155 = 12450), x1.25 pick hysteresis.
+const RANGE = 12450, PICK_MAX = RANGE * 1.25;
 
 describe('ground camera model', () => {
   it('project and unproject are inverses and the look-at point is mid-screen', () => {
@@ -22,7 +24,7 @@ describe('frameCombat', () => {
   for (const [name, v] of Object.entries(VIEWS)) {
     const safe = safeRect(v.W, v.H, v.blocks);
     it(`${name}: both ships stay inside the safe rect from 100 u to max weapon range, at any bearing`, () => {
-      for (const sep of [100, 300, 600, 1000, 1800, RANGE]) for (const a of [0, 0.7, 1.57, 2.4, 3.14, -1.2]) {
+      for (const sep of [100, 300, 600, 1000, 1800, 3000, 6000, 7500, RANGE, PICK_MAX]) for (const a of [0, 0.7, 1.57, 2.4, 3.14, -1.2, -2.6]) {
         const player = { x: 50, z: -30 }, target = { x: 50 + Math.cos(a) * sep, z: -30 + Math.sin(a) * sep };
         const r = frameCombat({ player, target, W: v.W, H: v.H, safe, fov: FOV, shipLen: LEN });
         const cam = groundCam(r.cx, r.cz, r.h, FOV, v.W, v.H);
@@ -34,15 +36,21 @@ describe('frameCombat', () => {
         }
       }
     });
-    it(`${name}: the ship is drawn at least ${MIN_SHIP_PX}px whenever fitting the target allows, and shipSmall flags when it does not`, () => {
-      let kept = 0, small = 0;
-      for (const sep of [100, 200, 300, 500, 1000, 2000, RANGE]) {
-        const player = { x: 0, z: 0 }, target = { x: 0, z: -sep };
-        const r = frameCombat({ player, target, W: v.W, H: v.H, safe, fov: FOV, shipLen: LEN });
-        const px = shipPixels(groundCam(r.cx, r.cz, r.h, FOV, v.W, v.H), 0, 0, LEN);
-        if (r.shipSmall) { small++; expect(r.h).toBeGreaterThanOrEqual(r.hFit * 0.85 - 1e-6); } else { kept++; expect(px).toBeGreaterThanOrEqual(MIN_SHIP_PX - 0.5); }
+    it(`${name}: the presented hull is at least ${MIN_SHIP_PX}px at every separation and bearing, real or via the fixed marker`, () => {
+      let real = 0, marker = 0;
+      for (const sep of [100, 200, 300, 500, 1000, 2000, 6000, RANGE]) for (const a of [0, 0.9, 1.57, 3.14, -2]) for (const heading of [0, 1, 2.2, -1.5]) {
+        const player = { x: 0, z: 0 }, target = { x: Math.cos(a) * sep, z: Math.sin(a) * sep };
+        const r = frameCombat({ player, target, W: v.W, H: v.H, safe, fov: FOV, shipLen: LEN, heading });
+        const px = shipPixels(groundCam(r.cx, r.cz, r.h, FOV, v.W, v.H), 0, 0, LEN, heading);
+        if (needsHullMarker(px)) marker++; else real++;
+        expect(hullMarkerPx(px)).toBeGreaterThanOrEqual(MIN_SHIP_PX);
+        if (!r.shipSmall) expect(px).toBeGreaterThanOrEqual(MIN_SHIP_PX - 0.5);
       }
-      expect(kept).toBeGreaterThan(0); expect(small).toBeGreaterThan(0);
+      expect(real).toBeGreaterThan(0); expect(marker).toBeGreaterThan(0);
+    });
+    it(`${name}: the player's heading changes the projected hull length (measured along the real axis)`, () => {
+      const cam = groundCam(0, 0, 300, FOV, v.W, v.H);
+      expect(shipPixels(cam, 0, 0, 40, 0)).not.toBeCloseTo(shipPixels(cam, 0, 0, 40, Math.PI / 2), 1);
     });
     it(`${name}: pinch bias zooms out only up to the cap and never drops the target out of the rect when zooming out`, () => {
       const base = { player: { x: 0, z: 0 }, target: { x: 300, z: -200 }, W: v.W, H: v.H, safe, fov: FOV, shipLen: LEN };

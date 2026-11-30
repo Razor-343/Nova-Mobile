@@ -7,6 +7,8 @@ export const RIG = { back: 0.62, look: -0.06 } as const;
 export const MIN_SHIP_PX = 28;
 export const BIAS_MIN = 0.85, BIAS_MAX = 2.5;
 export const CAM_H_MIN = 70, CAM_H_MAX = 9000;
+/** Ceiling for the framing camera only: the manual zoom stops at CAM_H_MAX, but fitting a far hostile (weapon range can pass 12,000 u) needs more. */
+export const FRAME_H_MAX = 80000;
 
 interface V3 { x: number; y: number; z: number }
 const sub = (a: V3, b: V3): V3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
@@ -40,9 +42,10 @@ export function groundCam(cx: number, cz: number, h: number, fov: number, W: num
   };
 }
 
-/** On-screen length in px of a hull `len` units long lying across the view, at ground point (x, z). */
-export function shipPixels(cam: GroundCam, x: number, z: number, len: number): number {
-  const a = cam.project(x - len / 2, z), b = cam.project(x + len / 2, z);
+/** On-screen length in px of a hull `len` units long pointing along world `heading` (rad, 0 = +x), at ground point (x, z). */
+export function shipPixels(cam: GroundCam, x: number, z: number, len: number, heading = 0): number {
+  const dx = Math.cos(heading) * len / 2, dz = Math.sin(heading) * len / 2;
+  const a = cam.project(x - dx, z - dz), b = cam.project(x + dx, z + dz);
   return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
 }
 
@@ -51,6 +54,8 @@ export interface FrameInput {
   W: number; H: number; safe: Rect; fov: number;
   /** Player hull length in world units, for the minimum-size cap. */
   shipLen: number;
+  /** Player heading (world rad), so the hull is measured along its real projected axis. */
+  heading?: number;
   /** The player's own zoom, as a multiplier on the framed height (1 = exactly framed). Clamped to BIAS_MIN..BIAS_MAX. */
   bias?: number;
   /** Fraction of the safe rect's size kept as a margin around the two points. */
@@ -60,7 +65,7 @@ export interface FrameResult {
   cx: number; cz: number; h: number;
   /** Height at which both points just fit, before the player's bias. */
   hFit: number;
-  /** True when the minimum ship size could not be kept without losing the target; the fit wins and the reticle carries the ship. */
+  /** True when the minimum ship size could not be kept without losing the target; the fit wins and the HUD draws a fixed-size hull marker (reticle.hullMarkerPx). */
   shipSmall: boolean;
 }
 
@@ -88,14 +93,14 @@ function fits(i: FrameInput, h: number, c: { x: number; z: number }): boolean {
 export function frameCombat(i: FrameInput): FrameResult {
   const mid = { x: (i.player.x + i.target.x) / 2, z: (i.player.z + i.target.z) / 2 };
   const fitAt = (h: number) => { const c = centre(i, h, mid); return { c, ok: fits(i, h, c) }; };
-  let lo = CAM_H_MIN, hi = CAM_H_MAX, hFit: number;
+  let lo = CAM_H_MIN, hi = FRAME_H_MAX, hFit: number;
   if (fitAt(lo).ok) hFit = lo;
   else if (!fitAt(hi).ok) hFit = hi;
   else { for (let k = 0; k < 28; k++) { const m = Math.sqrt(lo * hi); if (fitAt(m).ok) hi = m; else lo = m; } hFit = hi; }
   const bias = Math.min(BIAS_MAX, Math.max(BIAS_MIN, i.bias ?? 1));
-  let h = Math.min(CAM_H_MAX, Math.max(CAM_H_MIN, hFit * bias));
+  let h = Math.min(FRAME_H_MAX, Math.max(CAM_H_MIN, hFit * bias));
   // Hull-size cap: the largest height that still draws the player's ship MIN_SHIP_PX long. Fitting the target outranks it.
-  const c0 = centre(i, hFit, mid), px0 = shipPixels(groundCam(c0.x, c0.z, hFit, i.fov, i.W, i.H), i.player.x, i.player.z, i.shipLen);
+  const c0 = centre(i, hFit, mid), px0 = shipPixels(groundCam(c0.x, c0.z, hFit, i.fov, i.W, i.H), i.player.x, i.player.z, i.shipLen, i.heading);
   const hCap = px0 > 0 ? hFit * px0 / MIN_SHIP_PX : hFit;
   const shipSmall = hFit > hCap;
   h = Math.max(hFit * BIAS_MIN, Math.min(h, Math.max(hCap, hFit)));

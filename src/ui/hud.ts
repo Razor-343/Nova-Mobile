@@ -11,7 +11,7 @@ import { txt, css } from './dom';
 import { initCombatHud, updateCombatHud } from './combatHud';
 import { arcAlpha, avoidRects, combatState, edgePoint, offscreen, popupMotion, screenAngle, Rect } from '../render/hudmath';
 import { initFleetHud, updateFleetHud } from './fleetHud';
-import { RETICLE_R, bracketSize, inFiringArc, reticleShape, wedgePath, wrapAngle } from './reticle';
+import { RETICLE_R, hullMarkerPx, needsHullMarker, bracketSize, inFiringArc, reticleShape, wedgePath, wrapAngle } from './reticle';
 import { TOUCH_GIMBAL, GIMBAL } from '../sim/game/arena';
 import { safeRect } from '../render/combatCamera';
 import { initContactsHud, updateContactsHud, drawRadarContacts } from './contactsHud';
@@ -63,7 +63,7 @@ export function initHud(world: World) {
     <canvas id="radar" width="240" height="240"></canvas>
     <div id="tgt"><button id="t-x" class="tx" data-h="untarget" aria-label="${i18n('hud.untarget')}">✕</button><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
     <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
-    <svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
+    <svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-hull" d="M0 -.5L.36 .5L0 .28L-.36 .5Z"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
@@ -382,6 +382,11 @@ function drawReticle() {
   const s = reticleShape({ nose, vel: ang(Math.atan2(p.vz, p.vx)), speed: sp, assist: w.assist, coneLo, coneHi: ang(rot + g) });
   css(el, 'display', 'block'); css(el, 'transform', `translate(${(c.x - 60).toFixed(1)}px,${(c.y - 60).toFixed(1)}px)`);
   const set = (id: string, k: string, v: string) => { const n = $(id); if (n.getAttribute(k) !== v) n.setAttribute(k, v); };
+  // Hull marker: when the real hull projects under MIN_HULL_PX, draw a fixed-size silhouette along the projected nose so the ship stays readable.
+  const hl = p.radius * 2, ha = w.project(px - Math.cos(rot) * hl / 2, 0, pz - Math.sin(rot) * hl / 2), hb = w.project(px + Math.cos(rot) * hl / 2, 0, pz + Math.sin(rot) * hl / 2);
+  const hullPx = ha && hb ? Math.hypot(hb.x - ha.x, hb.y - ha.y) : 0, hullOn = needsHullMarker(hullPx);
+  set('rt-hull', 'visibility', hullOn ? 'visible' : 'hidden');
+  if (hullOn) set('rt-hull', 'transform', `rotate(${((nose * 180 / Math.PI) + 90).toFixed(1)}) scale(${hullMarkerPx(hullPx).toFixed(1)})`);
   set('rt-cone', 'd', wedgePath(s.wedge.from, s.wedge.to, RETICLE_R * 1.9));
   set('rt-nose', 'transform', `translate(${s.chevron.x.toFixed(1)} ${s.chevron.y.toFixed(1)}) rotate(${((s.chevron.rot * 180 / Math.PI) + 90).toFixed(1)})`);
   const mk = (id: string, m: { x: number; y: number } | null, extra = '') => { if (m) { set(id, 'transform', `translate(${m.x.toFixed(1)} ${m.y.toFixed(1)})${extra}`); set(id, 'visibility', 'visible'); } else set(id, 'visibility', 'hidden'); };

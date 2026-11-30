@@ -423,7 +423,7 @@ export class World {
     const W = window.innerWidth, H = window.innerHeight;
     if (tgt) {
       const [tx, tz] = this.interp(tgt);
-      const r = frameCombat({ player: { x: ix, z: iz }, target: { x: tx, z: tz }, W, H, safe: this.safeRect ?? { l: 0, t: 0, r: W, b: H }, fov: this.fov, shipLen: p.radius * 2, bias: this.combatBias });
+      const r = frameCombat({ player: { x: ix, z: iz }, target: { x: tx, z: tz }, W, H, safe: this.safeRect ?? { l: 0, t: 0, r: W, b: H }, fov: this.fov, shipLen: p.radius * 2, heading: p.rot, bias: this.combatBias });
       if (this.frameF < 0.01) { this.frameOff[0] = this.frameOff[1] = 0; this.frameH = this.camHNow; }
       const k = Math.min(1, dt * 3.5);
       this.frameOff[0] += (r.cx - ix - this.frameOff[0]) * k; this.frameOff[1] += (r.cz - iz - this.frameOff[1]) * k;
