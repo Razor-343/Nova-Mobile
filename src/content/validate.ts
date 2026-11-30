@@ -28,6 +28,7 @@
 import { SLOTS, QUALITY_TIERS, SIZE_CLASSES, SIZE_CLASS_HULL, STAT_KEYS, WEAPON_FAMILIES, HARDPOINT_SIZES, ENGAGEMENT_CLASSES, ARMOUR_MATERIALS, FUZE_KINDS, WARHEAD_KINDS, SEEKER_KINDS, ENDINGS, PATRON_FACTIONS, RIVAL_EVENTS } from './schema';
 import type { ContentPack, ChainStep, DialogueNode, Effects, Requires } from './schema';
 import { POOL_SLOT, CHAIN_VARIANTS, MANUFACTURERS } from './generators';
+import { validateBoarding } from './validateBoarding';
 
 export interface ValidateOptions {
   fileExists?: (repoRelativePath: string) => boolean;
@@ -201,6 +202,7 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   }
   const ids = (rows: { id: string }[]) => new Set(rows.map(r => r.id));
   const factionIds = ids(pack.factions), commodityIds = ids(pack.commodities);
+  if (input.boarding !== undefined) validateBoarding(input.boarding, factionIds, e); // ISL-59: optional, absent in older packs
   const moduleById = new Map(pack.modules.map(m => [m.id, m]));
   const ammoById = new Map(pack.ammo.map(a => [a.id, a]));
 

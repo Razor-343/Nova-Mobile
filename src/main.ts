@@ -7,7 +7,8 @@ import { P, newPlayer } from './sim/game/state';
 import { loadBest, save, initSaves } from './save/store';
 import { t } from './core/i18n';
 import { initQuality } from './core/quality';
-import { initPanels, titleScreen, deathScreen, isOpen, openHail } from './ui/panels';
+import { initPanels, titleScreen, deathScreen, isOpen, openHail, openBoarding } from './ui/panels';
+import { takeEncounter } from './sim/game/arenaBoarding';
 import { pollRivalHail } from './ui/rivalHail';
 import { initHud, updateHud } from './ui/hud';
 import { finish } from './sim/game/missions';
@@ -53,7 +54,7 @@ app.startGame = async (name: string | null, skipTutorial = false) => {
   let last = performance.now();
   const loop = (now: number) => {
     const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
-    if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); }
+    if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); const board = takeEncounter(world.arena); if (board) openBoarding(board); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

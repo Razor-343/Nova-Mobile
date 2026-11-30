@@ -231,3 +231,6 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .rpt { margin:4px 0; padding-left:18px; } .tag.new { border-color:var(--acc); color:var(--acc); } .codex-entry.locked { opacity:.6; border-style:dashed; }
 .story-offer .spk-s { float:left; margin:0 10px 4px 0; } .story-offer .spk-s .portrait { border:1px solid var(--line); }
 .panel.hail { max-width:520px; height:auto; align-self:center; border:1px solid var(--fac); border-radius:12px; padding-top:0; } .panel.hail footer { flex-direction:column; align-items:stretch; }
+/* boarding card (ISL-59) */
+.panel.board .odds { float:right; opacity:.8; font-variant-numeric:tabular-nums; } .panel.board .tag.warn { border-color:#ff6a5a; color:#ff6a5a; }
+.panel.board .board-sum { margin:.6em 0 0; padding-left:1.2em; line-height:1.5; }
