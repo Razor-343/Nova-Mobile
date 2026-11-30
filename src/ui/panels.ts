@@ -663,7 +663,7 @@ function systemRender(): string {
 function contactRows(w: typeof app.world): string {
   const p = w.player, vs = w.arena.sensors.view(p.x, p.z).filter(v => v.kind === 'mission' || (v.bodyIdx === undefined && v.shipId === undefined));
   if (!vs.length) return '<p class="dim">No other contacts. Ping from the flight view to search.</p>';
-  return '<h3>Contacts</h3>' + vs.map(v => `<div class="card site ${w.arena.navContactId() === v.id ? 'sel' : ''}"><div><b>${esc(v.label)}</b> ${v.mission ? '<span class="tag">Mission</span>' : ''}<div class="dim">${v.resolved ? v.kind : 'Faint return'} · ${rangeText(v)} u${v.resolved ? '' : ` · signal ${v.signalPct}%`}</div></div>${btn('Set course', 'ccourse', v.id, 'sm pri')}</div>`).join('');
+  return '<h3>Contacts</h3>' + vs.map(v => `<div class="card site ${w.arena.navContactId() === v.id ? 'sel' : ''}"><div><b>${esc(v.label)}</b> ${v.mission ? '<span class="tag">Mission</span>' : ''}<div class="dim">${v.resolved ? v.kind : 'Faint return'} · ${rangeText(v, ' u')}${v.resolved ? '' : ` · signal ${v.signalPct}%`}</div></div>${btn('Set course', 'ccourse', v.id, 'sm pri')}</div>`).join('');
 }
 acts.ccourse = id => { const w = app.world; const m = w.arena.selectContact(String(id), true); close(); app.toast(m); };
 acts.course = i => { const w = app.world; w.nav = w.det.bodies[+i]; w.autopilot = true; close(); app.toast(`Autopilot: ${w.nav.name}`); };

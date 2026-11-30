@@ -15,6 +15,7 @@ import { ASTRO } from '../../src/content/data/astro';
 import { SHIP } from '../../src/content/tables';
 import { SIM_DT } from '../../src/sim/units';
 import { gatherObjects, wreckObject } from '../../src/sim/game/sensorObjects';
+import { rangeText, ContactView } from '../../src/sim/game/sensors';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 afterAll(() => setLayout('legacy'));
@@ -177,5 +178,10 @@ describe('sensors on the real layout (ISL-62 with ISL-63)', () => {
     const c1 = gatherObjects(a).filter(o => o.id.startsWith('x:')).map(rel);
     expect(c1).toEqual(c0);
     for (const [x, z] of c0) expect(Math.hypot(x, z)).toBeLessThanOrEqual(a.det.extent * 0.9 + 1);
+  });
+  it('contact distances read in km and AU on the real layout, and unchanged game units on the legacy one', () => {
+    const v = { resolved: true, dist: 50000, lo: 0, hi: 0 } as ContactView, band = { resolved: false, dist: 0, lo: 2000, hi: 3500 } as ContactView;
+    setLayout('real'); expect(rangeText(v)).toBe('1,000 km'); expect(rangeText(v, ' gu')).toBe('1,000 km'); expect(rangeText(band)).toBe('40 km to 70 km');
+    setLayout('legacy'); expect(rangeText(v)).toBe('50k'); expect(rangeText(v, ' gu')).toBe('50k gu'); expect(rangeText(band, ' u')).toBe('2.0k to 3.5k u');
   });
 });

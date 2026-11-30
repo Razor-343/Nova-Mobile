@@ -16,6 +16,8 @@ import {
 } from '../../content/data/sensors';
 import { hashStr } from '../../core/util';
 import { P } from './state';
+import { isReal } from './layout';
+import { KM_PER_GU, hudDistance } from './scale';
 
 // ---------------------------------------------------------------- objects and signatures
 
@@ -303,8 +305,10 @@ export const pingCost = (energyMax: number): number => Math.min(PING.energy, Mat
 /** The player's profile from the fitted modules, with the crew bonus on scan strength. */
 export function playerProfile(mods: readonly string[], scan: number): SensorProfile { return sensorProfile(mods, scan); }
 
-/** Human line for a contact's distance: exact when resolved, a band when not. */
-export function rangeText(v: ContactView): string {
-  const f = (n: number) => n >= 10000 ? `${(n / 1000).toFixed(0)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n));
-  return v.resolved ? f(v.dist) : `${f(v.lo)} to ${f(v.hi)}`;
+/** Human line for a contact's distance: exact when resolved, a band when not. `unit` follows legacy game units; the real
+ *  layout (ISL-63) reads in km and AU, which carry their own unit. */
+export function rangeText(v: ContactView, unit = ''): string {
+  const real = isReal();
+  const f = real ? (n: number) => hudDistance(n * KM_PER_GU) : (n: number) => n >= 10000 ? `${(n / 1000).toFixed(0)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n));
+  return (v.resolved ? f(v.dist) : `${f(v.lo)} to ${f(v.hi)}`) + (real ? '' : unit);
 }
