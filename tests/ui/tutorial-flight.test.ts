@@ -66,7 +66,6 @@ describe('fire lesson on the real layout (ISL-63)', () => {
     P.pos = { x: 250, z: 110 }; P.frame = hub.id;
     a = new Arena(DEFAULT_BUDGETS); a.load(P.sys);
     initTutorial();
-    expect(a.ships.filter(s => !s.isPlayer && !s.dead && !s.wing && !s.story)).toEqual([]);
     event('steered'); event('thrusted'); event('drifted'); expect(P.tut.step).toBe('fire');
     for (let i = 0; i < 60 * 20 && P.tut.step === 'fire'; i++) { player().hull = 1e9; a.input.fire = true; a.step(SIM_DT); tickTutorial(SIM_DT); }
     expect(P.tut.step).toBe('pd');

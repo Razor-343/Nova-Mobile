@@ -92,9 +92,7 @@ function enterStep(from = ''): void {
 
 function stageColdOpen(): void {
   const a = arena(); a.ambient = false; rot0 = player().rot; escapeT = 0; forced = 0; raiders = [];
-  // The lesson is the pilot and the raiders: the real layout (ISL-63) starts beside the trade hub with its local traffic,
-  // which the raiders would otherwise chase instead of the player.
-  for (const s of a.ships) if (s !== player() && s.ai && !s.story && !s.wing) s.dead = true;
+  for (const s of a.ships) if (s !== player() && s.ai?.role === 'pirate') s.dead = true;
   renderCoach();
 }
 
