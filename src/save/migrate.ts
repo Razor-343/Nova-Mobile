@@ -7,6 +7,7 @@ import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, comput
 import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp } from '../sim/progression';
 import { storyDefaults, emptyRivalMemory, MISSION_STATUSES, StoryState, ObjectiveProgress, ChainProgress } from '../sim/game/storyState';
 import { grantStartCodex } from '../sim/game/codex';
+import { repairObjectives } from '../sim/game/campaign';
 import { ENDINGS, PATRON_FACTIONS } from '../content/schema';
 import type { RivalMemory } from '../content/schema';
 
@@ -215,6 +216,7 @@ export function migrateSave(raw: unknown): Player | null {
   for (const k in p.bounty) if (p.bounty[k] <= 0) delete p.bounty[k];
   if (!p.visited.includes(p.sys)) p.visited.push(p.sys);
   withPlayer(p, grantStartCodex);
+  withPlayer(p, repairObjectives); // ISL-61: expedition objectives from older saves become completable (no version bump)
   return p;
 }
 

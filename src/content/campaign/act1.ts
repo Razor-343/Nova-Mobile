@@ -21,24 +21,24 @@ export const ACT1: CampaignMission[] = [
           { label: 'Anything else going?', next: 'd_c' }] },
       { id: 'd_b', speaker: 'ilse', text: 'It is an old crate. Old crates are warm. Go and eat something.',
         choices: [{ label: 'If you say so.', next: 'd_c' }] },
-      { id: 'd_c', speaker: 'ilse', text: 'There is one more job. A wreck out near the lanes, one jump away. Come and find me when you have a clear hold.',
+      { id: 'd_c', speaker: 'ilse', text: 'There is one more job. A wreck drifting out near the lanes. I will mark it on your chart. Come and find me when you have a clear hold.',
         choices: [{ label: 'I will be back.' }] }] },
     objective: { kind: 'deliver', cargo: 'electronics', qty: 2, to: { rule: 'faction', faction: 'concord' } },
     reward: { credits: 600, rep: { concord: 5 }, xp: 40 },
     onComplete: { setFlags: ['a1_01_dead_letter_done'], codex: ['p_ilse'] } },
 
   { id: 'a1_02_wrong_crate', act: 1, order: 2, title: 'The Wrong Crate',
-    summary: 'A wreck one jump out holds a sealed case that is not on any manifest. It is humming.',
+    summary: 'A wreck near the lanes holds a sealed case that is not on any manifest. It is humming. Search it, then report back to Ilse.',
     giver: 'ilse', requires: { flags: ['a1_01_dead_letter_done'] },
     brief: { start: 'b_a', nodes: [
-      { id: 'b_a', speaker: 'ilse', text: 'Harbourmaster Lindqvist logged a wreck one jump out. Salvage claim is open to anyone with a rig and a pulse. Ship manifest says grain. I do not believe the manifest.',
+      { id: 'b_a', speaker: 'ilse', text: 'Harbourmaster Lindqvist logged a wreck on the lanes near here, and I have put it on your chart. Salvage claim is open to anyone with a rig and a pulse. Ship manifest says grain. I do not believe the manifest.',
         choices: [
           { label: 'Why not?', next: 'b_b' },
           { label: 'Grain pays too.', next: 'b_b' }] },
-      { id: 'b_b', speaker: 'ilse', text: 'Grain does not make a Concord scanner scream. Two stages: go in, look, come out. If something hums, leave the lid on.',
+      { id: 'b_b', speaker: 'ilse', text: 'Grain does not make a Concord scanner scream. Board the wreck and work through it: two stages at the least, go in, look, come out. If something hums, leave the lid on. Then come and tell me what you found.',
         choices: [{ label: 'Leaving now.' }] }] },
     debrief: { start: 'd_a', nodes: [
-      { id: 'd_a', speaker: 'lindqvist', text: 'You are the one who brought that thing into my harbour. I have forty ships on my board and every compass on them is leaning toward your hold. Please explain.',
+      { id: 'd_a', speaker: 'lindqvist', text: 'Ilse tells me you are the one carrying that thing in from the wreck. I have forty ships on my board and every compass on them is leaning toward your hold. Please explain.',
         choices: [
           { label: 'It was in the wreck. I did not touch it.', next: 'd_b' },
           { label: 'Can I park somewhere quiet?', next: 'd_c' }] },
@@ -80,16 +80,16 @@ export const ACT1: CampaignMission[] = [
     onComplete: { setFlags: ['a1_03_customs_done'], codex: ['p_dray'] } },
 
   { id: 'a1_04_lantern', act: 1, order: 4, title: 'The Lantern',
-    summary: 'A Covenant archivist asks you to bring the humming relic to Lantern House, where someone might understand it.',
+    summary: 'A Covenant archivist asks you to bring the humming relic to a Covenant house, where someone might understand it.',
     giver: 'teodor', requires: { flags: ['a1_relic'] },
     brief: { start: 'b_a', nodes: [
-      { id: 'b_a', speaker: 'teodor', text: 'Forgive the intrusion. Brother Teodor Ashe, archivist. Your relic hums in a pattern I have heard before, once, in a ruin I was not supposed to enter. May I ask you to bring it to Lantern House?',
+      { id: 'b_a', speaker: 'teodor', text: 'Forgive the intrusion. Brother Teodor Ashe, archivist. Your relic hums in a pattern I have heard before, once, in a ruin I was not supposed to enter. May I ask you to bring it to one of our houses? I have marked the nearest on your chart.',
         choices: [
           { label: 'What do you think it is?', next: 'b_b' },
           { label: 'Is it safe there?', next: 'b_c' }] },
       { id: 'b_b', speaker: 'teodor', text: 'A prayer, I believe. Others say a warning. I say the honest answer is that I have listened for forty years and understood perhaps a quarter of one line.',
         choices: [{ label: 'I will bring it.', next: 'b_c' }] },
-      { id: 'b_c', speaker: 'teodor', text: 'Safer than a Concord impound. We keep the lamps lit and the doors unlocked. That is a joke, mostly. Come in covenant space and ask for me.',
+      { id: 'b_c', speaker: 'teodor', text: 'Safer than a Concord impound. We keep the lamps lit and the doors unlocked. That is a joke, mostly. Come into Covenant space and ask for me.',
         choices: [{ label: 'On my way.' }] }] },
     debrief: { start: 'd_a', nodes: [
       { id: 'd_a', speaker: 'ines', text: 'Sister Ines Calloway. Brother Teodor is on the stairs and will arrive shortly. He has been practising what to say, which is why he is late.',

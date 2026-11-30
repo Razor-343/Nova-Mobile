@@ -174,7 +174,7 @@ addLocale('en', {
   'story.accepted': 'Mission accepted', 'story.complete': 'Mission complete', 'story.objective': 'Objective', 'story.noReward': 'No further reward.',
   'story.credits': '{n} cr', 'story.rep': '{faction} standing {n}', 'story.xp': '{n} experience', 'story.codexNew': 'Codex entry unlocked: {title}',
   'story.patron': 'Patron: {faction}', 'story.actAdvance': 'Act {act} begins', 'story.ending': 'Ending reached: {ending}',
-  'story.board': 'Campaign', 'story.talk': 'Talk', 'story.reportIn': 'Report in', 'story.abandon': 'Abandon', 'story.active': 'In progress',
+  'story.board': 'Campaign', 'story.talk': 'Talk', 'story.reportIn': 'Report in', 'story.abandon': 'Abandon', 'story.active': 'In progress', 'story.ready': 'Ready to report', 'story.missing': 'Still to do',
   'story.objMet': 'Objective complete: report in.', 'story.campaign': 'Campaign', 'story.noActive': 'No campaign mission under way.',
   'story.confirmAbandon': 'Abandon this mission? It can be offered again later.', 'story.cannotTalk': 'They have nothing for you right now.',
   'menu.tab.codex': 'Codex',

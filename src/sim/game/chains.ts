@@ -15,6 +15,17 @@ export type ChainWhere = EventChain['where'];
 
 const byId = (id: string) => allChains().find(c => c.id === id);
 const fits = (c: EventChain, where: ChainWhere) => c.where === 'any' || where === 'any' || c.where === where;
+/** The site type chain `id` runs at ('any' for an unknown id). */
+export const chainWhere = (id: string): ChainWhere => byId(id)?.where ?? 'any';
+/** Whether chain `where` can run at a site of type `at`. */
+export const chainFits = (id: string, at: ChainWhere): boolean => { const c = byId(id); return !!c && fits(c, at); };
+
+// ISL-61: a campaign chain belongs to its mission. The campaign registers a gate that holds such a chain back until its
+// objective is live and the player is in the objective's system, so a stray expedition cannot spend (finish) it early.
+type Gate = (chainId: string) => boolean;
+const gates: Gate[] = [];
+export function onChainGate(fn: Gate): void { gates.push(fn); }
+const allowed = (id: string) => gates.every(g => g(id));
 
 /** Why choice `c` cannot be taken now ('' when it can): equipment, credits, then its `requires`. */
 export function chainChoiceBlock(c: ChainChoice): string {
@@ -25,14 +36,18 @@ export function chainChoiceBlock(c: ChainChoice): string {
 /** Chain ids that may be offered at a `where` site now, in offer order (authored before generated). */
 export function chainOffers(where: ChainWhere): string[] {
   const s = P.story;
-  return allChains().filter(c => fits(c, where) && !s.seen.includes(c.id) && !s.chains[c.id] && meets(c.requires, P)).map(c => c.id);
+  return allChains().filter(c => fits(c, where) && !s.seen.includes(c.id) && !s.chains[c.id] && allowed(c.id) && meets(c.requires, P)).map(c => c.id);
 }
-/** The chain to run at a `where` site: one already in progress there first, else the first offer. `prefer` jumps the queue if offerable. */
+/**
+ * The chain to run at a `where` site. `prefer` (the chain a campaign objective wants) wins when it fits the site, whether
+ * it is already running or offerable, so an unrelated live chain cannot block the campaign. Else a chain in progress
+ * there, else the first offer.
+ */
 export function nextChain(where: ChainWhere, prefer?: string): string | null {
-  const live = Object.keys(P.story.chains).find(id => { const c = byId(id); return c && fits(c, where); });
-  if (live) return live;
   const offers = chainOffers(where);
-  return prefer && offers.includes(prefer) ? prefer : offers[0] ?? null;
+  if (prefer && chainFits(prefer, where) && allowed(prefer) && (P.story.chains[prefer] || offers.includes(prefer))) return prefer;
+  const live = Object.keys(P.story.chains).find(id => { const c = byId(id); return c && fits(c, where) && allowed(id); });
+  return live ?? offers[0] ?? null;
 }
 
 export interface ChainChoiceView { index: number; label: string; available: boolean; reason: string; }
@@ -82,6 +97,11 @@ export function onChainFinished(fn: Finished): () => void {
   finishedHooks.push(fn); return () => { const i = finishedHooks.indexOf(fn); if (i >= 0) finishedHooks.splice(i, 1); };
 }
 
+type Stepped = (chainId: string, finished: boolean) => void;
+const stepHooks: Stepped[] = [];
+/** Called after every resolved chain choice, with `finished` true on the last. Campaign expedition stages count here. */
+export function onChainStep(fn: Stepped): void { stepHooks.push(fn); }
+
 export interface ChainResult { outcome: OutcomeReport; /** the next step, or null when the chain ended */ view: ChainView | null; finished: boolean; }
 
 /**
@@ -95,9 +115,10 @@ export function chooseChain(id: string, index: number): ChainResult | null {
   let x = r.next(), o: ChainOutcome = ch.outcomes[0];
   for (const oc of ch.outcomes) { x -= oc.p; if (x <= 0) { o = oc; break; } }
   const outcome = applyOutcome(o, r);
-  if (o.next && c.steps.some(s => s.id === o.next)) { pr.step = o.next; return { outcome, view: chainView(id), finished: false }; }
+  if (o.next && c.steps.some(s => s.id === o.next)) { pr.step = o.next; for (const fn of [...stepHooks]) fn(id, false); return { outcome, view: chainView(id), finished: false }; }
   delete P.story.chains[id];
   if (!P.story.seen.includes(id)) P.story.seen.push(id);
+  for (const fn of [...stepHooks]) fn(id, true);
   for (const fn of [...finishedHooks]) fn(id);
   return { outcome, view: null, finished: true };
 }
