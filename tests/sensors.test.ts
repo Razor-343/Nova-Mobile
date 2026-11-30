@@ -1,7 +1,9 @@
 // ISL-62 (addendum C1): the sensor model. Detection ranges, the ping, narrowing, module effects, mission markers, and the AI
 // noticing a pinging player. Pure rules first (synthetic objects), then the live Arena.
 import { describe, it, expect, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { newPlayer, P } from '../src/sim/game/state';
+import { migrateSave } from '../src/save/migrate';
 import { MODULES } from '../src/content/tables';
 import { SENSOR_MODULES, CHANNELS, PING, NARROW, SIGS, validateSensors } from '../src/content/data/sensors';
 import { SensorSuite, sensorProfile, passiveRange, pingRange, pingReach, easyRatio, pingCost, type SpaceObject } from '../src/sim/game/sensors';
@@ -250,8 +252,21 @@ describe('crew hook and saves', () => {
     const d = obj('x:3:x0', 5000, 0, {}, { kind: 'anomaly', contactId: '3:x0' }); new SensorSuite().ping(prof(), 0, 0, [d]);
     expect(Object.values(P.looted).every(v => typeof v === 'number')).toBe(true);
     const copy = JSON.parse(JSON.stringify(P)); expect(copy.looted['sn:found:x:3:x0']).toBeGreaterThan(0);
-    expect(SAVE_VERSION).toBe(7); // unchanged by ISL-62 (v8 belongs to ISL-52/57)
+    expect(SAVE_VERSION).toBe(8); // ISL-62 adds no bump; v8 is ISL-52's (main 522410a)
   });
+});
+
+describe('saves across versions keep sensor finds', () => {
+  for (const f of ['save-v1', 'save-v7-m5']) {
+    it(`${f} migrates to the current version, and finds added afterwards survive a round trip`, async () => {
+      const { SAVE_VERSION } = await import('../src/sim/game/state');
+      const p = migrateSave(JSON.parse(readFileSync(`tests/fixtures/${f}.json`, 'utf8')))!;
+      expect(p).toBeTruthy(); expect(p.v).toBe(SAVE_VERSION);
+      p.looted['sn:found:x:3:x0'] = 42;
+      const again = migrateSave(JSON.parse(JSON.stringify(p)))!;
+      expect(again.looted['sn:found:x:3:x0']).toBe(42);
+    });
+  }
 });
 
 describe('the live arena', () => {
