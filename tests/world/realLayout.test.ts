@@ -12,6 +12,7 @@ import type { RealDetail, RealGameBody } from '../../src/sim/game/realDetail';
 import { ASTRO } from '../../src/content/data/astro';
 import { KM_PER_GU } from '../../src/sim/game/scale';
 import { ownerStuckSave } from '../fixtures/owner-stuck-save';
+import { buyCommodityToStorage, buyShipParked } from '../../src/sim/game/assets';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 afterEach(() => setLayout('legacy'));
@@ -54,6 +55,17 @@ describe('layout of a game', () => {
     newPlayer('A', 0, 'real'); const me: Player = P; const d = systemDetail(0);
     migrateSave(old);
     expect(P).toBe(me); expect(isReal()).toBe(true); expect(systemDetail(0)).toBe(d);
+  });
+  it('station storage and parked ships (save v8, ISL-55) keep their real-layout site ids through a save round trip', () => {
+    newPlayer('A', 0, 'real'); P.credits = 1e6;
+    const site = allSites(0).find(s => s.kind === 'station') ?? allSites(0)[0];
+    expect(site.id).not.toMatch(/^0:\d+$/);   // a structural real-layout id, not a legacy index
+    expect(buyCommodityToStorage(site, 'food', 3).ok).toBe(true);
+    expect(buyShipParked(site, P.ship, { mods: P.mods.slice(), price: 1000 }).ok).toBe(true);
+    const back = migrateSave(JSON.parse(JSON.stringify(P)))!;
+    expect(back.assets.storage[site.id]?.cargo.food).toBe(3);
+    expect(back.assets.ships.map(s => s.site)).toEqual([site.id]);
+    setPlayer(back); expect(isReal()).toBe(true); expect(findSite(site.id)?.site).toBe(site);
   });
 });
 
