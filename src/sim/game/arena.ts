@@ -48,6 +48,7 @@ import { trafficFaction } from './war';
 import { commitCrime, lawSpawns, valueOfSize } from './law';
 import { rearm } from './economy';
 import { syncWorld } from './worldTick';
+import { spawnStory, storyStep, storyShipDestroyed, STORY_TICKS, type StoryTag } from './arenaStory';
 import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
 
 export const CRUISE_MULT = 24;
@@ -86,6 +87,8 @@ export class SimShip implements Combatant {
   wing: WingRt | null = null;
   /** Police or bounty hunter spawned in answer to the player's legal status (8.5). */
   law = false;
+  /** Campaign objective ship or named rival (arenaStory.ts, ISL-50). */
+  story?: StoryTag;
   get ally(): boolean { return this.wing !== null; }
   /** Has been crippled at some point (counted once). */
   wasCrippled = false;
@@ -260,6 +263,7 @@ export class Arena {
       p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; p.rot = a + Math.PI; p.vx = Math.cos(p.rot) * st.speed; p.vz = Math.sin(p.rot) * st.speed;
     }
     this.spawnWingmen();
+    spawnStory(this); // first: required campaign ships must not lose their slots to ambient traffic
     this.populate();
     this.spawnLaw();
     this.spawnMissionTargets();
@@ -534,6 +538,7 @@ export class Arena {
     if (this.bodiesDirty || this.ships.length + this.roids.length + this.liveMissiles < this.sim.bodies.length) this.pruneBodies();
     if (this.target && (this.target as { dead: boolean }).dead) this.target = null;
     if (this.ambient) this.spawnTick(dt);
+    if (this.sim.tick % STORY_TICKS === 0) storyStep(this);
     this.updateContext();
     if (P.pos) { P.pos.x = this.player.x; P.pos.z = this.player.z; } else P.pos = { x: this.player.x, z: this.player.z };
     P.hull = this.player.hull;
@@ -756,7 +761,7 @@ export class Arena {
         // Fire control needs a sensor track (IR plume or radar return) before it can engage.
         if (best && worthEngaging(best as SimShip) && (s.hunt || c.seen.has(best.id) || (best.x - s.x) ** 2 + (best.z - s.z) ** 2 < 1200 ** 2)) { ai.tgt = best; ai.state = 'attack'; }
       }
-      if (ai.state === 'attack' && s.hull < st.hullMax * 0.22 && ai.role === 'pirate' && s.faction !== 'ashen') ai.state = 'flee';
+      if (ai.state === 'attack' && s.hull < st.hullMax * 0.22 && ai.role === 'pirate' && s.faction !== 'ashen' && !s.story?.rival) ai.state = 'flee'; // a rival's grudge sets their own break-off point
       if (ai.state === 'attack' && ai.tgt) this.chooseLoads(s, ai.tgt as SimShip);
     }
     const cruiseOK = !ai.tgt;
@@ -1645,6 +1650,7 @@ export class Arena {
     this.flash(s.x, s.z, 0xffc070, L * 5, 0.9); this.flash(s.x, s.z, 0xffffff, L * 2.5, 0.4);
     for (let i = 0; i < 4; i++) this.flash(s.x + this.rng.range(-L, L), s.z + this.rng.range(-L, L), 0xff8040, L * this.rng.range(1, 2.5), this.rng.range(0.4, 1));
     if (s.isPlayer) { P.hull = 0; this.on.dead(); return; }
+    if (s.story) storyShipDestroyed(this, s, by);
     if (by?.wing && !s.ally) { if (creditKill(by.wing.id, s.def.size)) this.on.toast(`${by.name} gained a level`); }
     if (s.wing) {
       const w = loseWingman(s.wing.id, this.det.sys.name);

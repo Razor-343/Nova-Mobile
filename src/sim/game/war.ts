@@ -151,3 +151,21 @@ export function applyWarEffort(sys: number, faction: string, amount: number): vo
   checkFlip(sys, P.day, true);
   refreshOwnership(sys);
 }
+
+/**
+ * Hands `systems` to `faction` for good (campaign endings, design 7.2 / 8.4): owner override in the diff, full control,
+ * every other claimant's control zeroed, and one news item. A seeded owner getting its system back clears the override.
+ */
+export function claimSystems(systems: readonly number[], faction: string, text: string): void {
+  if (!P || !FACTION[faction]) return;
+  const g = galaxy(); let first = -1;
+  for (const sys of systems) {
+    if (!Number.isInteger(sys) || !g[sys]) continue;
+    if (first < 0) first = sys;
+    if (g[sys].faction === faction) delete P.diff.owner[String(sys)]; else P.diff.owner[String(sys)] = faction;
+    for (const c of claimants(sys) ?? []) if (c !== faction) P.diff.strength[controlKey(sys, c)] = 0;
+    P.diff.strength[controlKey(sys, faction)] = capOf(faction);
+    refreshOwnership(sys);
+  }
+  if (first >= 0) pushNews({ day: P.day, kind: 'war', sys: first, text });
+}

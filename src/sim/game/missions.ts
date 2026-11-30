@@ -9,6 +9,7 @@ import { XP, MISSION_TRACK, PerkFx } from '../../content/data/progression';
 import { WAR } from '../../content/data/world';
 import { applyWarEffort, atWar, claimants, systemOwner } from './war';
 import { syncWorld } from './worldTick';
+import { campaignArrive } from './campaign';
 
 function nearbySystems(from: number, maxJumps: number): { id: number; jumps: number }[] {
   const g = galaxy(); const seen = new Map<number, number>([[from, 0]]); const q = [from];
@@ -183,6 +184,7 @@ export function arriveAt(site: Site): string[] {
     if (m.type === 'mining') { if ((P.cargo[m.cargo!.id] || 0) >= m.cargo!.qty) { removeCargo(m.cargo!.id, m.cargo!.qty); msgs.push(finish(m)); } }
     else if (m.type === 'delivery' || m.type === 'passenger' || m.type === 'smuggle') msgs.push(finish(m));
   }
+  msgs.push(...campaignArrive(site));
   return msgs;
 }
 export function jumpsTo(sysId: number): number { return sysId === P.sys ? 0 : route(P.sys, sysId).length; }

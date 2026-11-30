@@ -10,6 +10,8 @@
 //   4. ref           weapons, ammo, drive modules and armour modules carry { analogue, researchDoc }, the doc path is
 //                    under docs/research/ and (if fileExists is given) exists
 //   5. orphans       see below
+//   7. story (M5)    see validateStory below: Requires/Effects factions, flags, speakers, dialogue graphs, mission order
+//                    and act contiguity, patrons, codex ids, rival ships, template pool slots
 //   6. combat data   every weapon has a defaultAmmo; every ammo states strength, drawback and 0..1 suitability for each
 //                    engagement class (the A7 balance matrix inputs); availability names real factions; with `readDoc`,
 //                    each weapon/ammo id appears in backticks in its research document
@@ -23,8 +25,9 @@
 //   - chain step: not reachable from the chain's `start` by following `next` links.
 // Hulls, factions and events are roots (always reachable); they are not orphan-checked.
 
-import { SLOTS, QUALITY_TIERS, SIZE_CLASSES, SIZE_CLASS_HULL, STAT_KEYS, WEAPON_FAMILIES, HARDPOINT_SIZES, ENGAGEMENT_CLASSES, ARMOUR_MATERIALS, FUZE_KINDS, WARHEAD_KINDS, SEEKER_KINDS } from './schema';
-import type { ContentPack } from './schema';
+import { SLOTS, QUALITY_TIERS, SIZE_CLASSES, SIZE_CLASS_HULL, STAT_KEYS, WEAPON_FAMILIES, HARDPOINT_SIZES, ENGAGEMENT_CLASSES, ARMOUR_MATERIALS, FUZE_KINDS, WARHEAD_KINDS, SEEKER_KINDS, ENDINGS, PATRON_FACTIONS, RIVAL_EVENTS } from './schema';
+import type { ContentPack, ChainStep, DialogueNode, Effects, Requires } from './schema';
+import { POOL_SLOT, CHAIN_VARIANTS, MANUFACTURERS } from './generators';
 
 export interface ValidateOptions {
   fileExists?: (repoRelativePath: string) => boolean;
@@ -76,6 +79,44 @@ const OUTCOME_FIELDS: Record<string, Check> = {
 };
 const CHOICE_FIELDS: Record<string, Check> = { label: str, need: opt(str), needLabel: opt(str), cost: opt(nonneg) };
 
+/** Like obj, but unknown keys are errors too (a typo such as `flag:` would otherwise silently never match). */
+const strict = (fields: Record<string, Check>): Check => (v, p, e) => {
+  obj(fields)(v, p, e);
+  if (isObj(v)) for (const k of Object.keys(v)) if (!(k in fields)) e.push(`${p}.${k}: unknown key (expected ${Object.keys(fields).join('|')})`);
+};
+const oneOfNum = (opts: readonly number[]): Check => (v, p, e) => { if (!opts.includes(v as number)) e.push(`${p}: expected one of ${opts.join('|')}, got ${JSON.stringify(v)}`); };
+const posInt: Check = (v, p, e) => { if (!fin(v) || !Number.isInteger(v) || v < 1) e.push(`${p}: expected integer >= 1`); };
+const REQUIRES: Check = strict({
+  rep: opt(rec(num)), repBelow: opt(rec(num)), flags: opt(arr(str)), notFlags: opt(arr(str)), rank: opt(posInt), act: opt(oneOfNum([1, 2, 3])),
+  patron: opt(str), ending: opt(oneOf(ENDINGS)), credits: opt(nonneg),
+});
+const EFFECTS: Check = strict({
+  setFlags: opt(arr(str)), clearFlags: opt(arr(str)), rep: opt(rec(num)), credits: opt(num), codex: opt(arr(str)),
+  rival: opt(strict({ id: str, event: oneOf(RIVAL_EVENTS) })), patron: opt(str), ending: opt(oneOf(ENDINGS)),
+});
+const SYSREF: Check = strict({ rule: oneOf(['near', 'faction', 'frontier', 'gate']), faction: opt(str), jumps: opt(posInt) });
+const SITEREF: Check = strict({ rule: oneOf(['giver', 'faction', 'frontier', 'gate']), faction: opt(str) });
+const OBJECTIVE_FIELDS: Record<string, Record<string, Check>> = {
+  dialogue: {}, deliver: { cargo: str, qty: posInt, to: SITEREF }, go: { to: SITEREF },
+  bounty: { target: str, ship: str, sys: SYSREF }, escort: { sys: SYSREF, ships: posInt }, expedition: { sys: SYSREF, stages: posInt, chain: opt(str) },
+  blockade: { sys: SYSREF }, board: { sys: SYSREF, ship: str }, battle: { sys: SYSREF, waves: posInt },
+};
+const OBJECTIVE: Check = (v, p, e) => {
+  if (!isObj(v) || typeof v.kind !== 'string' || !(v.kind in OBJECTIVE_FIELDS)) { e.push(`${p}.kind: expected one of ${Object.keys(OBJECTIVE_FIELDS).join('|')}`); return; }
+  strict({ kind: str, ...OBJECTIVE_FIELDS[v.kind] })(v, p, e);
+};
+const NODE: Check = obj({ id: str, speaker: str, text: str, choices: arr(strict({ label: str, requires: opt(REQUIRES), effects: opt(EFFECTS), next: opt(str) })) });
+const DIALOGUE: Check = obj({ start: str, nodes: arr(NODE) });
+const CHAIN_STEPS: Check = arr(obj({ id: str, title: str, text: str, choices: arr(obj({ ...CHOICE_FIELDS, requires: opt(REQUIRES), outcomes: arr(obj({ ...OUTCOME_FIELDS, next: opt(str), effects: opt(EFFECTS) })) })) }));
+const LINES: Check = (v, p, e) => {
+  if (!isObj(v)) { e.push(`${p}: expected object`); return; }
+  for (const k of ['first', 'spared', 'robbed', 'helped', 'fled', 'beaten', 'killedAlly']) {
+    if (v[k] === undefined && k === 'killedAlly') continue;
+    arr(str)(v[k], `${p}.${k}`, e);
+    if (Array.isArray(v[k]) && v[k].length < 2) e.push(`${p}.${k}: needs at least 2 lines so repeat meetings differ`);
+  }
+};
+
 const SCHEMA = {
   faction: obj({ id: str, name: str, short: str, color: num, desc: str, pirate: opt(bool), enemies: arr(str), style: str, startRep: num, minor: opt(bool) }),
   commodity: obj({ id: str, name: str, base: pos, illegal: opt(bool), ore: opt(bool) }),
@@ -107,10 +148,22 @@ const SCHEMA = {
     strength: opt(str), drawback: opt(str), availability: opt(arr(str)), tracer: opt(bool), seeker: opt(oneOf(SEEKER_KINDS)), ecmSusceptibility: opt(unit), signature: opt(pos),
   }),
   event: obj({ id: str, where: oneOf(['ruins', 'wild', 'derelict']), title: str, text: str, choices: arr(obj({ ...CHOICE_FIELDS, outcomes: arr(obj(OUTCOME_FIELDS)) })) }),
-  chain: obj({
-    id: str, title: str, where: oneOf(['ruins', 'wild', 'derelict', 'any']), start: str,
-    steps: arr(obj({ id: str, title: str, text: str, choices: arr(obj({ ...CHOICE_FIELDS, outcomes: arr(obj({ ...OUTCOME_FIELDS, next: opt(str) })) })) })),
+  chain: obj({ id: str, title: str, where: oneOf(['ruins', 'wild', 'derelict', 'any']), requires: opt(REQUIRES), tags: opt(arr(str)), start: str, steps: CHAIN_STEPS }),
+  character: obj({ id: str, name: str, title: str, faction: str, portrait: (v, p, e) => { if (!fin(v) || !Number.isInteger(v) || v < 0) e.push(`${p}: expected integer >= 0`); }, oneLine: str }),
+  mission: obj({
+    id: str, act: oneOfNum([1, 2, 3]), order: posInt, title: str, summary: str, giver: str, requires: REQUIRES, brief: DIALOGUE, debrief: DIALOGUE,
+    objective: OBJECTIVE, reward: strict({ credits: nonneg, rep: opt(rec(num)), xp: opt(nonneg) }), onComplete: opt(EFFECTS), noRetry: opt(bool),
   }),
+  codex: obj({ id: str, category: oneOf(['faction', 'maker', 'precursor', 'star', 'commodity', 'character', 'place']), title: str, text: str,
+    unlock: strict({ by: oneOf(['start', 'scan', 'relic', 'campaign', 'faction', 'visit']), key: opt(str) }) }),
+  rival: obj({ id: str, name: str, callsign: opt(str), faction: str, portrait: (v, p, e) => { if (!fin(v) || !Number.isInteger(v) || v < 0) e.push(`${p}: expected integer >= 0`); },
+    ship: str, mods: opt(arr(str)), oneLine: str, lines: LINES, patrols: arr(str) }),
+  template: obj({ id: str, title: str, where: oneOf(['ruins', 'wild', 'derelict', 'any']), tags: opt(arr(str)), requires: opt(REQUIRES), pools: rec(arr(str)), start: str, steps: CHAIN_STEPS }),
+};
+/** M5 tables (ISL-26). Optional in the input so packs that predate them still validate; absent = empty. */
+const STORY_TABLES = ['characters', 'campaign', 'codex', 'rivals', 'chainTemplates'] as const;
+const STORY_SCHEMA: Record<typeof STORY_TABLES[number], Check> = {
+  characters: SCHEMA.character, campaign: SCHEMA.mission, codex: SCHEMA.codex, rivals: SCHEMA.rival, chainTemplates: SCHEMA.template,
 };
 
 const TABLES = ['factions', 'commodities', 'modules', 'hulls', 'weapons', 'ammo', 'events', 'chains'] as const;
@@ -130,11 +183,16 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
     if (!Array.isArray(rows)) { e.push(`${t}: expected array`); schemaOk = false; continue; }
     rows.forEach((r, i) => SCHEMA_OF[t](r, `${t}[${isObj(r) && typeof r.id === 'string' ? r.id : i}]`, e));
   }
+  for (const t of STORY_TABLES) {
+    const rows = input[t] ?? [];
+    if (!Array.isArray(rows)) { e.push(`${t}: expected array`); schemaOk = false; continue; }
+    rows.forEach((r, i) => STORY_SCHEMA[t](r, `${t}[${isObj(r) && typeof r.id === 'string' ? r.id : i}]`, e));
+  }
   if (!isObj(input.economies)) { e.push('economies: expected object'); schemaOk = false; }
   else for (const k of Object.keys(input.economies)) SCHEMA.economy(input.economies[k], `economies.${k}`, e);
   if (!schemaOk || e.length) return { ok: false, errors: e }; // cross-checks assume well-formed records
 
-  const pack = input as unknown as ContentPack;
+  const pack = { ...input, ...Object.fromEntries(STORY_TABLES.map(t => [t, input[t] ?? []])) } as unknown as ContentPack;
 
   // 2. unique ids -------------------------------------------------------
   for (const t of TABLES) {
@@ -203,13 +261,13 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
     if (ev.choices.length === 0) e.push(`events[${ev.id}]: no choices`);
     ev.choices.forEach((c, i) => checkOutcomes(`events[${ev.id}].choices[${i}]`, c.outcomes));
   }
-  for (const ch of pack.chains) {
+  const checkChain = (label: string, ch: { start: string; steps: ChainStep[] }) => {
     const stepIds = new Set<string>();
-    for (const s of ch.steps) { if (stepIds.has(s.id)) e.push(`chains[${ch.id}]: duplicate step id '${s.id}'`); stepIds.add(s.id); }
-    if (!stepIds.has(ch.start)) e.push(`chains[${ch.id}].start: unknown step '${ch.start}'`);
+    for (const s of ch.steps) { if (stepIds.has(s.id)) e.push(`${label}: duplicate step id '${s.id}'`); stepIds.add(s.id); }
+    if (!stepIds.has(ch.start)) e.push(`${label}.start: unknown step '${ch.start}'`);
     for (const s of ch.steps) {
-      if (s.choices.length === 0) e.push(`chains[${ch.id}].steps[${s.id}]: no choices`);
-      s.choices.forEach((c, i) => checkOutcomes(`chains[${ch.id}].steps[${s.id}].choices[${i}]`, c.outcomes, stepIds));
+      if (s.choices.length === 0) e.push(`${label}.steps[${s.id}]: no choices`);
+      s.choices.forEach((c, i) => checkOutcomes(`${label}.steps[${s.id}].choices[${i}]`, c.outcomes, stepIds));
     }
     // orphan steps: unreachable from start
     const byId = new Map(ch.steps.map(s => [s.id, s]));
@@ -218,8 +276,10 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
       const id = stack.pop()!; if (reach.has(id)) continue; reach.add(id);
       for (const c of byId.get(id)!.choices) for (const o of c.outcomes) if (o.next && byId.has(o.next)) stack.push(o.next);
     }
-    for (const s of ch.steps) if (!reach.has(s.id)) e.push(`chains[${ch.id}]: orphan step '${s.id}' is unreachable from start '${ch.start}'`);
-  }
+    for (const s of ch.steps) if (!reach.has(s.id)) e.push(`${label}: orphan step '${s.id}' is unreachable from start '${ch.start}'`);
+  };
+  for (const ch of pack.chains) checkChain(`chains[${ch.id}]`, ch);
+  for (const t of pack.chainTemplates) checkChain(`chainTemplates[${t.id}]`, t);
 
   // 4. ref + research docs ----------------------------------------------
   const checkRef = (path: string, r: { analogue: string; researchDoc: string } | undefined) => {
@@ -271,7 +331,149 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   for (const ec of Object.values(pack.economies)) for (const c of [...ec.out, ...ec.in]) usedCommodities.add(c);
   for (const c of pack.commodities) if (!usedCommodities.has(c.id)) e.push(`orphan: commodity '${c.id}' is not used by any economy or event cargo`);
 
+  validateStory(pack, e);
+
   return { ok: e.length === 0, errors: e };
+}
+
+/**
+ * 7. Story cross-references (ISL-50). Assumes the schema pass succeeded.
+ *   - unique ids in characters, campaign, codex, rivals, chainTemplates; `~` is reserved for generated chain ids
+ *   - every Requires / Effects: factions exist; `patron` names a PATRON_FACTIONS id; codex and rival ids exist;
+ *     `patron` / `ending` effects appear only in the campaign
+ *   - flags: a flag some Requires.flags needs but no Effects.setFlags anywhere sets is an error (set-but-unread is fine)
+ *   - characters: faction exists. Rivals: faction, ship, mods and patrol factions exist
+ *   - campaign: giver and speakers are characters ('narrator' allowed); node ids unique across the mission; dialogue
+ *     `start` / `next` resolve within the same dialogue; no orphan nodes; every reachable node can still reach an end;
+ *     no node whose every choice is gated by `requires`; acts are 1..n with no gap and orders within an act are 1..n
+ *     with no gap; objective commodities, ships, factions and chains exist; each of the three endings is set somewhere
+ *   - codex: `scan`/`faction`/`visit` entries have a key, `faction` (and `relic`, if keyed) name a faction, `visit` names
+ *     a faction, `sys:<n>`, `gate` or `frontier`; a `campaign` entry that no Effects.codex unlocks is unreachable
+ *   - chain templates: pools non-empty; every `{slot}` used in the template's text names one of its pools
+ */
+function validateStory(pack: ContentPack, e: string[]): void {
+  const factionIds = new Set(pack.factions.map(f => f.id));
+  for (const t of ['characters', 'campaign', 'codex', 'rivals', 'chainTemplates'] as const) {
+    const seen = new Set<string>();
+    for (const r of pack[t] as { id: string }[]) { if (seen.has(r.id)) e.push(`${t}: duplicate id '${r.id}'`); seen.add(r.id); }
+  }
+  const tplIds = new Set(pack.chainTemplates.map(t => t.id));
+  // `tpl~n` is a generated chain id: fine when the pack carries the template (expandChains output), reserved otherwise.
+  for (const c of pack.chains) if (c.id.includes('~') && !tplIds.has(c.id.slice(0, c.id.lastIndexOf('~')))) e.push(`chains[${c.id}]: '~' is reserved for generated chain ids`);
+  for (const t of pack.chainTemplates) if (t.id.includes('~')) e.push(`chainTemplates[${t.id}]: '~' is reserved for generated chain ids`);
+  const charIds = new Set(pack.characters.map(c => c.id)), codexIds = new Set(pack.codex.map(c => c.id)), rivalIds = new Set(pack.rivals.map(r => r.id));
+  const hullIds = new Set(pack.hulls.map(h => h.id)), moduleIds = new Set(pack.modules.map(m => m.id)), commodityIds = new Set(pack.commodities.map(c => c.id));
+  const makerIds = new Set(MANUFACTURERS.map(m => m.id));
+  const chainIds = new Set([...pack.chains.map(c => c.id), ...pack.chainTemplates.flatMap(t => Array.from({ length: CHAIN_VARIANTS }, (_, n) => `${t.id}~${n}`))]);
+  const flagReads = new Map<string, string>(), flagSets = new Set<string>(), codexUnlocked = new Set<string>();
+  const endingsSet = new Set<string>();
+  const faction = (path: string, f: string) => { if (!factionIds.has(f)) e.push(`${path}: unknown faction '${f}'`); };
+  const patron = (path: string, f: string) => { if (!PATRON_FACTIONS.includes(f)) e.push(`${path}: '${f}' is not a patron (expected ${PATRON_FACTIONS.join('|')})`); };
+  const req = (path: string, r: Requires | undefined) => {
+    if (!r) return;
+    for (const f of Object.keys(r.rep ?? {})) faction(`${path}.rep`, f);
+    for (const f of Object.keys(r.repBelow ?? {})) faction(`${path}.repBelow`, f);
+    for (const fl of r.flags ?? []) if (!flagReads.has(fl)) flagReads.set(fl, path);
+    if (r.patron !== undefined) patron(`${path}.patron`, r.patron);
+  };
+  const fx = (path: string, x: Effects | undefined, campaign: boolean) => {
+    if (!x) return;
+    for (const fl of x.setFlags ?? []) flagSets.add(fl);
+    for (const f of Object.keys(x.rep ?? {})) faction(`${path}.rep`, f);
+    for (const c of x.codex ?? []) { codexUnlocked.add(c); if (!codexIds.has(c)) e.push(`${path}.codex: unknown codex entry '${c}'`); }
+    if (x.rival && !rivalIds.has(x.rival.id)) e.push(`${path}.rival: unknown rival '${x.rival.id}'`);
+    if (x.patron !== undefined) { if (!campaign) e.push(`${path}.patron: only campaign effects may set the patron`); patron(`${path}.patron`, x.patron); }
+    if (x.ending !== undefined) { if (!campaign) e.push(`${path}.ending: only campaign effects may set the ending`); endingsSet.add(x.ending); }
+  };
+  const chainLike = (label: string, ch: { requires?: Requires; steps: ChainStep[] }) => {
+    req(`${label}.requires`, ch.requires);
+    for (const s of ch.steps) s.choices.forEach((c, i) => {
+      req(`${label}.steps[${s.id}].choices[${i}].requires`, c.requires);
+      c.outcomes.forEach((o, j) => fx(`${label}.steps[${s.id}].choices[${i}].outcomes[${j}].effects`, o.effects, false));
+    });
+  };
+  for (const c of pack.chains) chainLike(`chains[${c.id}]`, c);
+  for (const t of pack.chainTemplates) chainLike(`chainTemplates[${t.id}]`, t);
+
+  for (const c of pack.characters) faction(`characters[${c.id}].faction`, c.faction);
+  for (const r of pack.rivals) {
+    const p = `rivals[${r.id}]`;
+    faction(`${p}.faction`, r.faction);
+    if (!hullIds.has(r.ship)) e.push(`${p}.ship: unknown hull '${r.ship}'`);
+    for (const m of r.mods ?? []) if (!moduleIds.has(m)) e.push(`${p}.mods: unknown module '${m}'`);
+    for (const f of r.patrols) faction(`${p}.patrols`, f);
+    if (!r.patrols.length) e.push(`${p}.patrols: needs at least one faction (where they can be met)`);
+  }
+
+  // campaign
+  const dialogue = (path: string, d: { start: string; nodes: DialogueNode[] }) => {
+    const byId = new Map(d.nodes.map(n => [n.id, n]));
+    if (!byId.has(d.start)) e.push(`${path}.start: unknown node '${d.start}'`);
+    for (const n of d.nodes) {
+      const np = `${path}.nodes[${n.id}]`;
+      if (n.speaker !== 'narrator' && !charIds.has(n.speaker)) e.push(`${np}.speaker: unknown character '${n.speaker}'`);
+      if (!n.choices.length) e.push(`${np}: no choices (a node needs at least one way on or out)`);
+      else if (n.choices.every(c => c.requires)) e.push(`${np}: every choice has requires; add an unconditional choice so the conversation cannot stall`);
+      n.choices.forEach((c, i) => {
+        if (c.next !== undefined && !byId.has(c.next)) e.push(`${np}.choices[${i}].next: unknown node '${c.next}'`);
+        req(`${np}.choices[${i}].requires`, c.requires); fx(`${np}.choices[${i}].effects`, c.effects, true);
+      });
+    }
+    const reach = new Set<string>(); const stack = byId.has(d.start) ? [d.start] : [];
+    while (stack.length) { const id = stack.pop()!; if (reach.has(id)) continue; reach.add(id); for (const c of byId.get(id)!.choices) if (c.next && byId.has(c.next)) stack.push(c.next); }
+    for (const n of d.nodes) if (!reach.has(n.id)) e.push(`${path}: orphan node '${n.id}' is unreachable from start '${d.start}'`);
+    // Every reachable node must be able to reach an ending choice (no `next`), else the talk loops forever.
+    const ends = new Set(d.nodes.filter(n => n.choices.some(c => !c.next)).map(n => n.id));
+    for (let grew = true; grew;) { grew = false; for (const n of d.nodes) if (!ends.has(n.id) && n.choices.some(c => c.next && ends.has(c.next))) { ends.add(n.id); grew = true; } }
+    for (const id of reach) if (!ends.has(id)) e.push(`${path}.nodes[${id}]: dead end, no path from here ends the conversation`);
+  };
+  const sysRef = (path: string, r: { rule: string; faction?: string }) => {
+    if (r.faction !== undefined) faction(`${path}.faction`, r.faction);
+    else if (r.rule === 'faction') e.push(`${path}.faction: required when rule is 'faction'`);
+  };
+  for (const m of pack.campaign) {
+    const p = `campaign[${m.id}]`;
+    if (!charIds.has(m.giver)) e.push(`${p}.giver: unknown character '${m.giver}'`);
+    req(`${p}.requires`, m.requires); fx(`${p}.onComplete`, m.onComplete, true);
+    for (const f of Object.keys(m.reward.rep ?? {})) faction(`${p}.reward.rep`, f);
+    const ids = new Set<string>();
+    for (const n of [...m.brief.nodes, ...m.debrief.nodes]) { if (ids.has(n.id)) e.push(`${p}: duplicate node id '${n.id}' (node ids are unique across the mission)`); ids.add(n.id); }
+    dialogue(`${p}.brief`, m.brief); dialogue(`${p}.debrief`, m.debrief);
+    const o = m.objective;
+    if (o.kind === 'deliver' && !commodityIds.has(o.cargo)) e.push(`${p}.objective.cargo: unknown commodity '${o.cargo}'`);
+    if ((o.kind === 'bounty' || o.kind === 'board') && !hullIds.has(o.ship)) e.push(`${p}.objective.ship: unknown hull '${o.ship}'`);
+    if (o.kind === 'expedition' && o.chain !== undefined && !chainIds.has(o.chain)) e.push(`${p}.objective.chain: unknown chain '${o.chain}'`);
+    if ('sys' in o) sysRef(`${p}.objective.sys`, o.sys);
+    if ('to' in o) sysRef(`${p}.objective.to`, o.to);
+  }
+  if (pack.campaign.length) {
+    const acts = [...new Set(pack.campaign.map(m => m.act))].sort();
+    acts.forEach((a, i) => { if (a !== i + 1) e.push(`campaign: acts must run 1..${acts.length} with no gap, found ${acts.join(',')}`); });
+    for (const a of acts) {
+      const orders = [...new Set(pack.campaign.filter(m => m.act === a).map(m => m.order))].sort((x, y) => x - y);
+      if (orders.some((o, i) => o !== i + 1)) e.push(`campaign: act ${a} orders must run 1..${orders.length} with no gap, found ${orders.join(',')}`);
+    }
+    for (const end of ENDINGS) if (!endingsSet.has(end)) e.push(`campaign: no effect sets ending '${end}' (all three endings must be reachable)`);
+  }
+
+  for (const [fl, path] of flagReads) if (!flagSets.has(fl)) e.push(`${path}.flags: flag '${fl}' is required but no effect ever sets it`);
+
+  for (const c of pack.codex) {
+    const p = `codex[${c.id}].unlock`; const { by, key } = c.unlock;
+    if ((by === 'scan' || by === 'faction' || by === 'visit') && !key) e.push(`${p}.key: required for '${by}'`);
+    if (key && (by === 'faction' || by === 'relic')) faction(`${p}.key`, key);
+    if (key && by === 'visit' && !factionIds.has(key) && !/^sys:\d+$/.test(key) && key !== 'gate' && key !== 'frontier' && !commodityIds.has(key) && !makerIds.has(key)) e.push(`${p}.key: '${key}' is not a faction, sys:<id>, gate, frontier, commodity or maker`);
+    if (by === 'campaign' && !codexUnlocked.has(c.id)) e.push(`orphan: codex '${c.id}' unlocks by campaign but no effect unlocks it`);
+  }
+
+  for (const t of pack.chainTemplates) {
+    const p = `chainTemplates[${t.id}]`;
+    for (const [k, v] of Object.entries(t.pools)) if (!v.length) e.push(`${p}.pools.${k}: empty pool`);
+    const texts = [t.title, ...t.steps.flatMap(s => [s.title, s.text, ...s.choices.flatMap(c => [c.label, c.needLabel ?? '', ...c.outcomes.map(o => o.text)])])];
+    const missing = new Set<string>();
+    for (const x of texts) for (const m of x.matchAll(POOL_SLOT)) if (!(m[1] in t.pools)) missing.add(m[1]);
+    for (const k of missing) e.push(`${p}: text uses {${k}} but there is no pool '${k}'`);
+  }
 }
 
 /** Addendum A1 content minimums. Pass the pack and it returns one error per missed target (empty = all met). */

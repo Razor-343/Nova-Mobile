@@ -56,6 +56,8 @@ describe('point-defence saturation (A7 curve)', () => {
   });
 });
 
+const instrumented = (): boolean => !!(globalThis as { __vitest_worker__?: { config?: { coverage?: { enabled?: boolean } } } }).__vitest_worker__?.config?.coverage?.enabled;
+
 describe('step budget (A2: <= 4 ms at Medium-tier load)', () => {
   it('40 ships, 60 missiles and ~1,500 projectiles step inside the budget', () => {
     const sb = battle(9, MAX_SHIPS / 2, { projectileCapacity: MAX_PROJECTILES, missileCapacity: 60 });
@@ -83,7 +85,8 @@ describe('step budget (A2: <= 4 ms at Medium-tier load)', () => {
     expect(sb.ships.length).toBe(MAX_SHIPS);
     expect(peakProjectiles).toBeGreaterThanOrEqual(MAX_PROJECTILES - 50);
     expect(peakMissiles).toBeGreaterThan(20);
-    expect(avg).toBeLessThan(4);
+    // As in a7.test.ts: the budget is asserted on uninstrumented runs (npx vitest run); V8 coverage slows src/ several-fold.
+    expect(avg).toBeLessThan(instrumented() ? 25 : 4);
   });
 });
 
