@@ -6,9 +6,9 @@ import type { World } from '../render/scene';
 import { FILTERS, FILTER_LABEL, MARKER_MIN_PX, type FilterId } from '../content/data/sensors';
 import { rangeText, type ContactView } from '../sim/game/sensors';
 import { P } from '../sim/game/state';
-import { edgePoint, avoidRects, offscreen, type Rect } from '../render/hudmath';
+import { edgePoint, avoidRects, offscreen, spreadOnEdge, type Rect } from '../render/hudmath';
 import { css, txt, cls, attr, el } from './dom';
-import { registerWindow, requestLayout } from './layout/manager';
+import { hudBlocks, registerWindow, requestLayout } from './layout/manager';
 
 const MARKERS = 24, ROWS = 24;
 let w: World;
@@ -92,11 +92,9 @@ export function pick(id: string, go: boolean): void {
 // ---------------------------------------------------------------- per frame
 
 const ICON_OF = (v: ContactView) => GLYPH[v.filter] ?? GLYPH.unknown;
-let blocks: Rect[] = [], blocksAt = 0;
-function measure(): void {
-  if (performance.now() - blocksAt < 1000) return; blocksAt = performance.now();
-  blocks = ['lcol', 'radar', 'btns', 'tgt', 'navbox'].map(id => document.getElementById(id)?.getBoundingClientRect()).filter((r): r is DOMRect => !!r && r.width > 0).map(r => ({ l: r.left - 4, t: r.top - 4, r: r.right + 4, b: r.bottom + 4 }));
-}
+let blocks: Rect[] = [];
+/** Everything the layout system has placed, grown by half a marker so an edge marker never touches the HUD. */
+function measure(): void { blocks = hudBlocks(17); }
 
 export function updateContactsHud(inset: { l: number; t: number; r: number; b: number }): void {
   const a = w.arena, p = w.player, s = a.sensors, W = window.innerWidth, H = window.innerHeight;
@@ -110,7 +108,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
   measure();
   const area: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
   const nav = a.nav, tgt = a.target;
-  let used = 0;
+  let used = 0; const edgeSpots: { x: number; y: number }[] = []; // off-screen markers already placed this frame
   for (const v of frameViews) {
     if (used >= MARKERS) break;
     const m = marks[used];
@@ -123,7 +121,8 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
     else {
       const c = w.project(p.x, 0, p.z); const q = w.project(p.x + (v.x - p.x) * 1e-3, 0, p.z + (v.z - p.z) * 1e-3);
       const dx = s2 ? s2.x - W / 2 : q && c ? q.x - c.x : v.x - p.x, dy = s2 ? s2.y - H / 2 : q && c ? q.y - c.y : v.z - p.z;
-      const e = edgePoint(dx, dy, W, H, inset); const r = avoidRects(e, blocks, area); x = r.x; y = r.y; ang = e.angle;
+      const e = edgePoint(dx, dy, W, H, inset); const tg = Math.abs(Math.cos(e.angle)) > Math.abs(Math.sin(e.angle)) ? { x: 0, y: 1 } : { x: 1, y: 0 };
+      const f = spreadOnEdge(e, tg, edgeSpots, blocks, area) ?? avoidRects(e, blocks, area); x = f.x; y = f.y; ang = e.angle; edgeSpots.push(f); // fanned out along the edge, clear of the HUD
     }
     css(m, 'transform', `translate(${x.toFixed(0)}px,${y.toFixed(0)}px) translate(-50%,-50%)`); css(m, 'display', 'flex');
     m.dataset.id = v.id; cls(m, 'off', off); cls(m, 'mis', v.mission); cls(m, 'hos', v.hostile); cls(m, 'unk', !v.resolved);

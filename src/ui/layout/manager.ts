@@ -8,8 +8,10 @@ import { HUD_LAYOUT_KEY, StoredLayout, clampWindow, parseStored, resizeFrom, ser
 export type Region = 'top-left' | 'top-right' | 'top-center' | 'bottom-left' | 'bottom-right' | 'lane' | 'window';
 
 interface Base { id: string; el: HTMLElement; region: Region; }
+interface Late { id: string; domId: string; region: Region; anchor: Anchor; opts: Parameters<typeof registerFloat>[4]; }
+const late: Late[] = [];
 interface FixedReg extends Base { kind: 'fixed'; }
-interface FloatReg extends Base { kind: 'float'; anchor: Anchor; /** Widths to try, widest first; default is the element's own CSS width. */ widths?: number[]; /** Fixed box (lane): used as is, not measured. */ box?: (vw: number, vh: number) => { w: number; h: number }; dx?: number; dy?: number; /** Element whose height is elastic: the float may shrink until only ELASTIC_KEEP px of it remain (it then scrolls). */ elastic?: HTMLElement; /** Prefer the spot just under the fixed element with this id. */ below?: string; }
+interface FloatReg extends Base { kind: 'float'; anchor: Anchor; /** Widths to try, widest first; default is the element's own CSS width. */ widths?: number[]; /** Fixed box (lane): used as is, not measured. */ box?: (vw: number, vh: number) => { w: number; h: number; minH?: number }; dx?: number; dy?: number; /** Element whose height is elastic: the float may shrink until only ELASTIC_KEEP px of it remain (it then scrolls). */ elastic?: HTMLElement; /** Prefer the spot just under the fixed element with this id. */ below?: string; }
 export interface WindowOptions {
   id: string; title: string; root: HTMLElement; titleBar: HTMLElement; body: HTMLElement; closeBtn: HTMLElement;
   /** Starting size and anchor before the player has moved or resized it. */
@@ -29,6 +31,11 @@ let hud: HTMLElement | null = null, probe: HTMLElement | null = null, stored: St
 const live = new Map<string, { x: number; y: number; w: number; h: number }>();
 let lastPlaced: Record<string, { l: number; t: number; w: number; h: number }> = {};
 let lastBounds: Rect = { l: 0, t: 0, r: 0, b: 0 };
+let lastFixed: Rect[] = [];
+let lastSig = '';
+const listeners = new Set<() => void>();
+/** Called after a layout pass whenever some HUD rect moved or resized (world-anchored indicators re-avoid the HUD at once, not on the next frame). */
+export function onLayoutChange(f: () => void): () => void { listeners.add(f); return () => { listeners.delete(f); }; }
 
 const storage = (): Storage | null => { try { return localStorage; } catch { return null; } };
 const visible = (el: HTMLElement) => el.getClientRects().length > 0;
@@ -51,6 +58,11 @@ export function registerFixed(el: HTMLElement, id: string, region: Region): void
 export function registerFloat(el: HTMLElement, id: string, region: Region, anchor: Anchor, opts: { widths?: number[]; box?: FloatReg['box']; dx?: number; dy?: number; below?: string; elastic?: HTMLElement } = {}): void {
   el.dataset.hud = id; el.dataset.hudRegion = region; el.classList.add('hud-placed'); floats.push({ kind: 'float', id, el, region, anchor, ...opts });
 }
+/** Like registerFloat for an element that does not exist yet (the tutorial coach line is created after the HUD): joins the layout once it is in the DOM. */
+export function registerFloatWhenPresent(domId: string, id: string, region: Region, anchor: Anchor, opts: Parameters<typeof registerFloat>[4] = {}): void {
+  late.push({ id, domId, region, anchor, opts });
+}
+
 /** A movable, resizable window (docked as a sheet on phones). The caller owns open/closed state (hidden or display:none = closed). */
 export function registerWindow(o: WindowOptions): void {
   const { root } = o;
@@ -136,6 +148,7 @@ function measureWindow(w: WinReg, vw: number, vh: number, area: Rect) {
 
 export function runLayout(): void {
   if (!hud) return;
+  for (let i = late.length - 1; i >= 0; i--) { const l = late[i], el = document.getElementById(l.domId); if (el) { late.splice(i, 1); registerFloat(el, l.id, l.region, l.anchor, l.opts); } }
   const vw = window.innerWidth, vh = window.innerHeight;
   if (!visible(hud)) return;
   const inset = insets(), area = usableArea({ w: vw, h: vh, inset });
@@ -147,7 +160,7 @@ export function runLayout(): void {
   for (const f of floats) {
     if (!visible(f.el) && !f.box) { if (f.el.dataset.placed) { delete f.el.dataset.placed; } continue; }
     let sizes: SizeOption[];
-    if (f.box) { const b = f.box(vw, vh); sizes = [{ w: b.w, h: b.h }]; f.el.style.width = b.w + 'px'; f.el.style.height = b.h + 'px'; }
+    if (f.box) { const b = f.box(vw, vh); sizes = [{ w: b.w, h: b.h, minH: b.minH }]; }
     else {
       f.el.style.height = ''; f.el.style.maxHeight = ''; const widths = f.widths ?? [0];
       sizes = widths.map(w => { f.el.style.width = w ? Math.min(w, area.r - area.l) + 'px' : ''; return { w: f.el.offsetWidth, h: f.el.offsetHeight, minH: f.elastic ? Math.max(1, f.el.offsetHeight - Math.max(0, f.elastic.offsetHeight - ELASTIC_KEEP)) : undefined }; });
@@ -169,7 +182,7 @@ export function runLayout(): void {
   const input: LayoutInput = { viewport: { w: vw, h: vh, inset }, fixed: fixedItems, floats: floatItems, windows: winItems };
   const res = computeLayout(input);
   lastBounds = res.bounds;
-  lastPlaced = {};
+  lastPlaced = {}; lastFixed = fixedItems.map(f => f.rect);
   // 4. write back (only what changed)
   const apply = (el: HTMLElement, id: string, extra?: (p: { l: number; t: number; w: number; h: number; shrunk: boolean; cramped: boolean }) => void) => {
     const p = res.placed[id];
@@ -181,7 +194,7 @@ export function runLayout(): void {
     if (p.shrunk) el.dataset.shrunk = '1'; else delete el.dataset.shrunk;
     extra?.(p);
   };
-  for (const f of shown) apply(f.el, f.id, p => { if (!f.box) { f.el.style.width = Math.round(p.w) + 'px'; if (p.shrunk) f.el.style.height = Math.round(p.h) + 'px'; } });
+  for (const f of shown) apply(f.el, f.id, p => { f.el.style.width = Math.round(p.w) + 'px'; if (p.shrunk || f.box) f.el.style.height = Math.round(p.h) + 'px'; });
   const maxFront = Math.max(0, ...open.map(w => w.front));
   for (const w of open) {
     const { root } = w.o;
@@ -192,10 +205,18 @@ export function runLayout(): void {
     root.style.zIndex = String(6 + w.front % 1000);
     if (w.front === maxFront) root.dataset.front = '1'; else delete root.dataset.front;
   }
+  const sig = JSON.stringify([lastFixed.map(r => [r.l, r.t, r.r, r.b].map(Math.round)), Object.entries(lastPlaced).map(([k, p]) => [k, p.l, p.t, p.w, p.h].map(v => typeof v === 'number' ? Math.round(v) : v))]);
+  if (sig !== lastSig) { lastSig = sig; for (const f of listeners) f(); }
+}
+
+/** Screen rects currently taken by HUD elements (fixed clusters and everything placed), grown by `pad`: for world-anchored indicators that must not land on the HUD. */
+export function hudBlocks(pad = 0): Rect[] {
+  return [...lastFixed, ...Object.values(lastPlaced).map(p => rectOf(p.l, p.t, p.w, p.h))].map(r => ({ l: r.l - pad, t: r.t - pad, r: r.r + pad, b: r.b + pad }));
 }
 
 /** Forgets every registered element (the HUD markup is rebuilt for each new game). */
-export function clearLayoutRegistry(): void { fixed.length = 0; floats.length = 0; wins.length = 0; live.clear(); lastPlaced = {}; }
+export function clearLayoutRegistry(): void {
+  listeners.clear(); lastSig = ''; fixed.length = 0; floats.length = 0; wins.length = 0; late.length = 0; live.clear(); lastPlaced = {}; }
 
 export function initLayout(hudRoot: HTMLElement): void {
   hud = hudRoot; load();

@@ -1,7 +1,6 @@
 // Tutorial runtime (design 7.1): stages the cold open in the arena, watches the player's inputs and the event bus,
 // drives the persisted state machine, shows the coach line, and hands the station screens their mentor banner.
 // All text comes from the i18n tables. Gameplay code never imports this; panels and main wire it in.
-import { registerFloat } from '../layout/manager';
 import { app } from '../app';
 import { bus } from '../../core/events';
 import { t } from '../../core/i18n';
@@ -45,7 +44,6 @@ export function initTutorial(): void {
   coach = document.createElement('div'); coach.id = 'coach'; coach.setAttribute('role', 'status'); coach.setAttribute('aria-live', 'polite');
   coach.innerHTML = `<span id="coach-t"></span><button id="coach-skip" type="button">${esc(t('tut.skip'))}</button>`;
   document.getElementById('hud')!.appendChild(coach);
-  registerFloat(coach, 'coach', 'top-center', 'tc', { widths: [420, 300, 200] });
   coach.querySelector('#coach-skip')!.addEventListener('click', skipTutorial);
   bus.on('weaponFired', e => { if (e.shipId === String(player().id)) event('fired'); });
   bus.on('docked', () => event('docked'));

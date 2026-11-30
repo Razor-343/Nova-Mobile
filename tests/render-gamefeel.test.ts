@@ -1,7 +1,7 @@
 // ISL-32: game feel (design 6.1) and HUD maths are pure logic; these tests pin their behaviour.
 import { describe, it, expect } from 'vitest';
 import { hitStopMs, HitStop, Shake, PushIn, Popups, leadOffset, speedZoom, loadFeel, saveFeel, FEEL_KEY } from '../src/render/gamefeel';
-import { edgePoint, offscreen, arcAlpha, popupMotion, combatState, avoidRects } from '../src/render/hudmath';
+import { edgePoint, offscreen, arcAlpha, popupMotion, combatState, avoidRects, spreadOnEdge } from '../src/render/hudmath';
 import { newPlayer, P } from '../src/sim/game/state';
 import { Arena, DEFAULT_BUDGETS } from '../src/sim/game/arena';
 
@@ -95,5 +95,26 @@ describe('HUD geometry', () => {
     expect(arcAlpha(0)).toBe(1); expect(arcAlpha(1.2)).toBe(0); expect(arcAlpha(0.3)).toBeGreaterThan(arcAlpha(0.9));
     expect(popupMotion(0, 1).alpha).toBe(0); expect(popupMotion(0.4, 1).alpha).toBe(1); expect(popupMotion(1, 1).alpha).toBe(0); expect(popupMotion(1, 1).dy).toBeLessThan(popupMotion(0.1, 1).dy);
     expect(combatState(false, 1000)).toBe(true); expect(combatState(false, 2200)).toBe(false); expect(combatState(true, 2200)).toBe(true); expect(combatState(true, 3000)).toBe(false);
+  });
+});
+
+describe('edge marker spreading (ISL-72)', () => {
+  const area = { l: 0, t: 0, r: 400, b: 300 };
+  it('keeps the preferred point when it is free', () => {
+    expect(spreadOnEdge({ x: 100, y: 10 }, { x: 1, y: 0 }, [], [], area)).toEqual({ x: 100, y: 10 });
+  });
+  it('fans markers on the same bearing out along the edge, never closer than the spacing', () => {
+    const taken: { x: number; y: number }[] = [];
+    for (let i = 0; i < 5; i++) taken.push(spreadOnEdge({ x: 200, y: 10 }, { x: 1, y: 0 }, taken, [], area)!);
+    const xs = taken.map(t => t.x).sort((a, b) => a - b);
+    for (let i = 1; i < xs.length; i++) expect(xs[i] - xs[i - 1]).toBeGreaterThanOrEqual(32);
+    expect(new Set(xs).size).toBe(5);
+  });
+  it('slides past HUD blocks that cover the edge and stays inside the area', () => {
+    const q = spreadOnEdge({ x: 50, y: 100 }, { x: 0, y: 1 }, [], [{ l: -10, t: 0, r: 200, b: 160 }, { l: -10, t: 160, r: 200, b: 240 }], { l: 0, t: 0, r: 400, b: 300 })!;
+    expect(q).toEqual({ x: 50, y: 244 }); // first probe step past the block
+  });
+  it('returns null when the whole edge is taken', () => {
+    expect(spreadOnEdge({ x: 50, y: 100 }, { x: 0, y: 1 }, [], [{ l: -10, t: -10, r: 100, b: 400 }], area)).toBeNull();
   });
 });
