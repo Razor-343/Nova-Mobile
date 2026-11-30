@@ -4,26 +4,40 @@
 import { FACTION } from '../../content/tables';
 import { PATRON_FACTIONS } from '../../content/schema';
 import type { Effects, Requires } from '../../content/schema';
+import { t } from '../../core/i18n';
 import { rankOf } from '../progression';
 import { P, Player, adjustRep, addCredits, applyRepCeilings } from './state';
 import { unlockCodex } from './codex';
 import { noteRivalEvent } from './rivals';
 import { applyEnding } from './endings';
 
-/** Each unmet clause of `req` as a short reason (empty = met). Every present key must hold. */
-export function unmet(req: Requires | undefined, p: Player): string[] {
+/** One unmet clause of a Requires. `story` clauses (flags, patron, ending, act) are branch state the player cannot work towards. */
+export interface UnmetClause { story: boolean; debug: string; player: string; }
+
+export function unmetClauses(req: Requires | undefined, p: Player): UnmetClause[] {
   if (!req) return [];
-  const out: string[] = []; const s = p.story;
-  for (const [f, v] of Object.entries(req.rep ?? {})) if ((p.rep[f] ?? 0) < v) out.push(`${FACTION[f]?.short ?? f} standing ${v}`);
-  for (const [f, v] of Object.entries(req.repBelow ?? {})) if (!((p.rep[f] ?? 0) < v)) out.push(`${FACTION[f]?.short ?? f} standing below ${v}`);
-  for (const fl of req.flags ?? []) if (!s.flags.includes(fl)) out.push(`flag ${fl}`);
-  for (const fl of req.notFlags ?? []) if (s.flags.includes(fl)) out.push(`not flag ${fl}`);
-  if (req.rank !== undefined && rankOf(p) < req.rank) out.push(`rank ${req.rank}`);
-  if (req.act !== undefined && s.act < req.act) out.push(`act ${req.act}`);
-  if (req.patron !== undefined && s.patron !== req.patron) out.push(`patron ${req.patron}`);
-  if (req.ending !== undefined && s.ending !== req.ending) out.push(`ending ${req.ending}`);
-  if (req.credits !== undefined && p.credits < req.credits) out.push(`${req.credits} cr`);
+  const out: UnmetClause[] = []; const s = p.story;
+  const fac = (f: string) => FACTION[f]?.name ?? FACTION[f]?.short ?? f;
+  const add = (story: boolean, debug: string, player: string) => out.push({ story, debug, player });
+  for (const [f, v] of Object.entries(req.rep ?? {})) if ((p.rep[f] ?? 0) < v) add(false, `${FACTION[f]?.short ?? f} standing ${v}`, t('story.needRep', { faction: fac(f), n: v }));
+  for (const [f, v] of Object.entries(req.repBelow ?? {})) if (!((p.rep[f] ?? 0) < v)) add(false, `${FACTION[f]?.short ?? f} standing below ${v}`, t('story.needRepBelow', { faction: fac(f), n: v }));
+  for (const fl of req.flags ?? []) if (!s.flags.includes(fl)) add(true, `flag ${fl}`, t('story.notYet'));
+  for (const fl of req.notFlags ?? []) if (s.flags.includes(fl)) add(true, `not flag ${fl}`, t('story.notYet'));
+  if (req.rank !== undefined && rankOf(p) < req.rank) add(false, `rank ${req.rank}`, t('story.needRank', { n: req.rank }));
+  if (req.act !== undefined && s.act < req.act) add(true, `act ${req.act}`, t('story.notYet'));
+  if (req.patron !== undefined && s.patron !== req.patron) add(true, `patron ${req.patron}`, t('story.notYet'));
+  if (req.ending !== undefined && s.ending !== req.ending) add(true, `ending ${req.ending}`, t('story.notYet'));
+  if (req.credits !== undefined && p.credits < req.credits) add(false, `${req.credits} cr`, t('story.needCredits', { n: req.credits }));
   return out;
+}
+/** Each unmet clause of `req` as a short debug string (empty = met). For tests and logs, never for players: see `playerReason`. */
+export const unmet = (req: Requires | undefined, p: Player): string[] => unmetClauses(req, p).map(c => c.debug);
+/** True when an unmet clause is story state (the item should be hidden, not shown locked). */
+export const storyGated = (req: Requires | undefined, p: Player): boolean => unmetClauses(req, p).some(c => c.story);
+/** Player-readable reason `req` is unmet ('' when met). Never contains an internal id; story-state gates read "Not available yet". */
+export function playerReason(req: Requires | undefined, p: Player): string {
+  const u = unmetClauses(req, p); if (!u.length) return '';
+  return [...new Set(u.map(c => c.player))].join(', ');
 }
 export const meets = (req: Requires | undefined, p: Player): boolean => unmet(req, p).length === 0;
 

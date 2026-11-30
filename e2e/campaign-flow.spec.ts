@@ -118,3 +118,23 @@ test('Act I missions 1 and 2 play through the UI: deliver, then search the wreck
   expect(done.missions['a1_02_wrong_crate']).toBe('done'); expect(done.flags).toContain('a1_relic');
   expect(errors).toEqual([]);
 });
+
+// ISL-68: a branch the player did not take is not shown locked ("Needs flag a1_defied"); it is not shown at all.
+test('Customs Hold debrief with the logs shared offers only the logs line and "Good day."', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+  await start(page);
+  await page.evaluate(() => {
+    const s = (window as any).__game.P().story;
+    s.act = 1; s.flags = ['a1_relic', 'a1_02_wrong_crate_done', 'a1_scan_shared'];
+    for (const id of ['a1_01_dead_letter', 'a1_02_wrong_crate']) s.missions[id] = 'done';
+    s.missions['a1_03_customs'] = 'active'; s.obj['a1_03_customs'] = { met: true, stage: 0 };
+  });
+  await openMissions(page);
+  await page.locator('#overlay .story-active button[data-a="cmtalk"]').click();
+  const dlg = page.locator('#overlay .panel.dlg');
+  await expect(dlg.locator('.story')).toContainText('relic is a hazard');
+  const picks = dlg.locator('button[data-a="dlgpick"]');
+  await expect(picks).toHaveText(['You have my logs. Remember that.', 'Good day.']);
+  await expect(dlg).not.toContainText(/Write that down too|Needs|flag|a1_/);
+  expect(errors).toEqual([]);
+});

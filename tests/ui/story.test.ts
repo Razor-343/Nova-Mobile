@@ -67,9 +67,9 @@ describe('dialogue panel', () => {
     P.story.missions[m.id] = 'offered'; // bypass the offer rules; only the dialogue screen is under test
     P.story.talk = { mission: m.id, phase: 'brief', node: m.brief.nodes.find(n => n.choices.some(c => c.requires))!.id };
     const html = beginTalk(m.id) ? talkScreen() : '';
-    expect(html).toContain('disabled'); expect(html).toMatch(/Needs /);
+    expect(html).toContain('disabled'); expect(html).toMatch(/Requires /);
     const idx = startDialogue(m.id)!.choices.find(c => !c.available)!.index;
-    expect(choose(idx).error).toMatch(/Needs/);
+    expect(choose(idx).error).toMatch(/Requires/);
   });
   it('escapes dialogue text', () => {
     const base = STORY_FIXTURE.campaign; const first = offerable()[0];

@@ -170,7 +170,7 @@ addLocale('en', {
   'map.bestTrade': 'Best trade from here: {good} to {dest}, about {gain} cr per tonne', 'map.noTrade': 'No profitable run in range.', 'map.rangeNote': 'Lit systems are in fuel range.',
   // story: dialogue, campaign board, codex, rival hails (ISL-56)
   'story.brief': 'Briefing', 'story.debrief': 'Debrief', 'story.act': 'Act {act}', 'story.actNow': 'Act {act}', 'story.narrator': 'Narration',
-  'story.unavailable': 'Not available', 'story.leave': 'Leave conversation', 'story.continue': 'Continue', 'story.noTalk': 'The conversation has ended.',
+  'story.unavailable': 'Not available', 'story.notYet': 'Not available yet', 'story.needRank': 'Requires pilot rank {n}', 'story.needRep': 'Requires {faction} standing {n}', 'story.needRepBelow': 'Requires {faction} standing below {n}', 'story.needCredits': 'Requires {n} cr', 'story.leave': 'Leave conversation', 'story.continue': 'Continue', 'story.noTalk': 'The conversation has ended.',
   'story.accepted': 'Mission accepted', 'story.complete': 'Mission complete', 'story.objective': 'Objective', 'story.noReward': 'No further reward.',
   'story.credits': '{n} cr', 'story.rep': '{faction} standing {n}', 'story.xp': '{n} experience', 'story.codexNew': 'Codex entry unlocked: {title}',
   'story.patron': 'Patron: {faction}', 'story.actAdvance': 'Act {act} begins', 'story.ending': 'Ending reached: {ending}',
