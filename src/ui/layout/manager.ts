@@ -20,7 +20,7 @@ export interface WindowOptions {
   floorW: number; rowH: number; minRows: number;
   onClose: () => void;
 }
-interface WinReg { id: string; o: WindowOptions; grip: HTMLElement; front: number; min: { w: number; h: number }; }
+interface WinReg { id: string; o: WindowOptions; grip: HTMLElement; front: number; min: { w: number; h: number }; shown: boolean; }
 
 /** An elastic body keeps at least this much height (it scrolls vertically) before the float counts as cramped. */
 const ELASTIC_KEEP = 56;
@@ -70,7 +70,7 @@ export function registerWindow(o: WindowOptions): void {
   o.titleBar.classList.add('win-title'); o.body.classList.add('win-body'); o.closeBtn.classList.add('win-close');
   o.closeBtn.setAttribute('aria-label', `Close ${o.title}`); o.closeBtn.setAttribute('type', 'button');
   const grip = document.createElement('div'); grip.className = 'win-grip'; grip.setAttribute('aria-hidden', 'true'); root.appendChild(grip);
-  const reg: WinReg = { id: o.id, o, grip, front: frontSeq++, min: { w: o.floorW, h: 120 } };
+  const reg: WinReg = { id: o.id, o, grip, front: frontSeq++, min: { w: o.floorW, h: 120 }, shown: false };
   wins.push(reg);
   o.closeBtn.addEventListener('click', e => { e.stopPropagation(); o.onClose(); });
   root.addEventListener('pointerdown', () => bringToFront(reg), true);
@@ -172,7 +172,8 @@ export function runLayout(): void {
   const sheet = isSheetMode(vw, vh);
   const winItems: WindowItem[] = [], open: WinReg[] = [];
   for (const w of wins) {
-    const { root } = w.o; if (!visible(root)) { delete root.dataset.placed; continue; }
+    const { root } = w.o; if (!visible(root)) { delete root.dataset.placed; w.shown = false; continue; }
+    if (!w.shown) { w.shown = true; w.front = frontSeq++; } // a window that has just opened comes to the front
     root.dataset.winMode = sheet ? 'sheet' : 'float';
     measureWindow(w, vw, vh, area);
     const wanted = live.get(w.id) ?? wantedFor(stored, vw, vh, w.id);
