@@ -1,0 +1,102 @@
+// ISL-71: framing camera, safe rect and reticle maths (pure functions).
+import { describe, it, expect } from 'vitest';
+import { frameCombat, groundCam, pickFramingTarget, safeRect, shipPixels, MIN_SHIP_PX, BIAS_MAX } from '../../src/render/combatCamera';
+import { RETICLE_R, bracketSize, BRACKET_MIN, inFiringArc, reticleShape } from '../../src/ui/reticle';
+
+const VIEWS = {
+  portrait: { W: 390, H: 844, blocks: [{ l: 0, t: 0, r: 200, b: 110 }, { l: 270, t: 0, r: 390, b: 130 }, { l: 150, t: 600, r: 390, b: 844 }] },
+  landscape: { W: 844, H: 390, blocks: [{ l: 0, t: 0, r: 230, b: 90 }, { l: 724, t: 0, r: 844, b: 120 }, { l: 560, t: 150, r: 844, b: 390 }] },
+};
+const FOV = 48, RANGE = 3000, LEN = 40;
+
+describe('ground camera model', () => {
+  it('project and unproject are inverses and the look-at point is mid-screen', () => {
+    const cam = groundCam(120, -80, 500, FOV, 390, 844);
+    const s = cam.project(300, 40)!, u = cam.unproject(s.x, s.y)!;
+    expect(u.x).toBeCloseTo(300, 3); expect(u.z).toBeCloseTo(40, 3);
+    const c = cam.project(120, -80 - 0.06 * 500)!; expect(c.x).toBeCloseTo(195, 3); expect(c.y).toBeCloseTo(422, 3);
+  });
+});
+
+describe('frameCombat', () => {
+  for (const [name, v] of Object.entries(VIEWS)) {
+    const safe = safeRect(v.W, v.H, v.blocks);
+    it(`${name}: both ships stay inside the safe rect from 100 u to max weapon range, at any bearing`, () => {
+      for (const sep of [100, 300, 600, 1000, 1800, RANGE]) for (const a of [0, 0.7, 1.57, 2.4, 3.14, -1.2]) {
+        const player = { x: 50, z: -30 }, target = { x: 50 + Math.cos(a) * sep, z: -30 + Math.sin(a) * sep };
+        const r = frameCombat({ player, target, W: v.W, H: v.H, safe, fov: FOV, shipLen: LEN });
+        const cam = groundCam(r.cx, r.cz, r.h, FOV, v.W, v.H);
+        for (const p of [player, target]) {
+          const s = cam.project(p.x, p.z)!;
+          expect(s, `${name} sep ${sep} a ${a}`).not.toBeNull();
+          expect(s.x).toBeGreaterThanOrEqual(safe.l - 0.5); expect(s.x).toBeLessThanOrEqual(safe.r + 0.5);
+          expect(s.y).toBeGreaterThanOrEqual(safe.t - 0.5); expect(s.y).toBeLessThanOrEqual(safe.b + 0.5);
+        }
+      }
+    });
+    it(`${name}: the ship is drawn at least ${MIN_SHIP_PX}px whenever fitting the target allows, and shipSmall flags when it does not`, () => {
+      let kept = 0, small = 0;
+      for (const sep of [100, 200, 300, 500, 1000, 2000, RANGE]) {
+        const player = { x: 0, z: 0 }, target = { x: 0, z: -sep };
+        const r = frameCombat({ player, target, W: v.W, H: v.H, safe, fov: FOV, shipLen: LEN });
+        const px = shipPixels(groundCam(r.cx, r.cz, r.h, FOV, v.W, v.H), 0, 0, LEN);
+        if (r.shipSmall) { small++; expect(r.h).toBeGreaterThanOrEqual(r.hFit * 0.85 - 1e-6); } else { kept++; expect(px).toBeGreaterThanOrEqual(MIN_SHIP_PX - 0.5); }
+      }
+      expect(kept).toBeGreaterThan(0); expect(small).toBeGreaterThan(0);
+    });
+    it(`${name}: pinch bias zooms out only up to the cap and never drops the target out of the rect when zooming out`, () => {
+      const base = { player: { x: 0, z: 0 }, target: { x: 300, z: -200 }, W: v.W, H: v.H, safe, fov: FOV, shipLen: LEN };
+      const a = frameCombat(base), b = frameCombat({ ...base, bias: 1.5 }), c = frameCombat({ ...base, bias: 99 });
+      expect(b.h).toBeGreaterThan(a.h); expect(c.h).toBeLessThanOrEqual(a.hFit * BIAS_MAX + 1e-6);
+      for (const r of [a, b, c]) { const cam = groundCam(r.cx, r.cz, r.h, FOV, v.W, v.H), s = cam.project(300, -200)!; expect(s.x).toBeGreaterThan(safe.l); expect(s.x).toBeLessThan(safe.r); expect(s.y).toBeGreaterThan(safe.t); expect(s.y).toBeLessThan(safe.b); }
+    });
+  }
+});
+
+describe('safeRect', () => {
+  it('excludes every HUD block and falls back to the inset screen when nothing is left', () => {
+    for (const v of Object.values(VIEWS)) {
+      const s = safeRect(v.W, v.H, v.blocks);
+      for (const k of v.blocks) expect(k.r <= s.l || k.l >= s.r || k.b <= s.t || k.t >= s.b, JSON.stringify(k)).toBe(true);
+    }
+    expect(safeRect(400, 800, [{ l: 0, t: 0, r: 400, b: 800 }])).toEqual({ l: 8, t: 8, r: 392, b: 792 });
+  });
+});
+
+describe('pickFramingTarget', () => {
+  const player = { x: 0, z: 0 }, near = { x: 500, z: 0 }, far = { x: 2800, z: 0 };
+  it('prefers a selected hostile, otherwise the nearest hostile inside weapons range, with hysteresis', () => {
+    expect(pickFramingTarget(player, far, true, [near, far], 1500)).toBe(far);
+    expect(pickFramingTarget(player, far, false, [near, far], 1500)).toBe(near);
+    expect(pickFramingTarget(player, null, false, [far], 1500)).toBeNull();
+    expect(pickFramingTarget(player, null, false, [{ x: 1700, z: 0 }], 1500)).toBeNull();
+    expect(pickFramingTarget(player, null, false, [{ x: 1700, z: 0 }], 1500, true)).not.toBeNull();
+    expect(pickFramingTarget(player, { x: 9000, z: 0 }, true, [], 1500)).toBeNull();
+    expect(pickFramingTarget(player, { x: 1, z: 0, dead: true }, true, [], 1500)).toBeNull();
+  });
+});
+
+describe('reticle', () => {
+  it('has the same pixel radius whatever the camera height', () => {
+    const radii = [70, 260, 900, 3000, 9000].map(h => {
+      const cam = groundCam(0, 0, h, FOV, 390, 844), c = cam.project(0, 0)!, a = cam.project(0, -1)!;
+      return reticleShape({ nose: Math.atan2(a.y - c.y, a.x - c.x), vel: 0, speed: 50, assist: false, coneLo: -0.5, coneHi: 0.5 });
+    });
+    for (const s of radii) { expect(s.r).toBe(RETICLE_R); expect(Math.hypot(s.chevron.x, s.chevron.y)).toBeCloseTo(RETICLE_R, 6); expect(Math.hypot(s.prograde!.x, s.prograde!.y)).toBeCloseTo(RETICLE_R, 6); }
+  });
+  it('shows retrograde only with flight assist off, and no velocity marker when nearly stationary', () => {
+    const base = { nose: 0, vel: 1, coneLo: -0.25, coneHi: 0.25 };
+    expect(reticleShape({ ...base, speed: 50, assist: true }).retro).toBeNull();
+    expect(reticleShape({ ...base, speed: 50, assist: false }).retro).not.toBeNull();
+    const still = reticleShape({ ...base, speed: 1, assist: false }); expect(still.prograde).toBeNull(); expect(still.retro).toBeNull();
+  });
+  it('bracket never shrinks below its minimum, at any zoom', () => {
+    for (const h of [70, 500, 9000]) expect(bracketSize(8, 844, h)).toBeGreaterThanOrEqual(BRACKET_MIN);
+  });
+  it('lead pip is in arc only inside the gimbal angle', () => {
+    expect(inFiringArc(0, { x: 0, z: 0 }, { x: 100, z: 10 }, 0.25)).toBe(true);
+    expect(inFiringArc(0, { x: 0, z: 0 }, { x: 100, z: 60 }, 0.25)).toBe(false);
+    expect(inFiringArc(0, { x: 0, z: 0 }, { x: 100, z: 60 }, 0.6)).toBe(true);
+    expect(inFiringArc(Math.PI - 0.1, { x: 0, z: 0 }, { x: -100, z: -10 }, 0.25)).toBe(true); // wraps across ±PI
+  });
+});

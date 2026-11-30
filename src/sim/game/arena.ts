@@ -198,7 +198,7 @@ export class Arena {
   /** Visual effects requested by the simulation; the renderer drains this. */
   fx: FxEvent[] = [];
   player!: SimShip;
-  input = { jx: 0, jy: 0, jmag: 0, left: false, right: false, up: false, fire: false, fire2: false, touchAim: false };
+  input = { jx: 0, jy: 0, jmag: 0, left: false, right: false, up: false, fire: false, fire2: false, touchAim: false, face: false };
   /** Flight assist (player). Off = pure Newtonian drift. */
   assist = true;
   /** Fraction of max hull the player cannot be pushed below (the tutorial opener is a lesson, not a test); 0 = off. Enforced per hit, so a slow frame cannot let a volley through. */
@@ -699,6 +699,9 @@ export class Arena {
       p.bank += (d * 0.5 - p.bank) * 0.1; return true;
     }
     if (inp.jmag > 0.15) return Math.abs(this.turnTo(p, Math.atan2(inp.jy, inp.jx), rate, dt)) < 0.9;
+    // Face-target assist (ISL-71): with no stick or key turn input, bring the nose to the lead point at the ship's own turn rate.
+    const t = inp.face && this.target && isShip(this.target) && !this.target.dead ? this.target : null;
+    if (t) { const lp = this.leadPoint() ?? t; return Math.abs(this.turnTo(p, Math.atan2(lp.z - p.z, lp.x - p.x), rate, dt)) < 0.9; }
     this.spin(p, 0, dt); p.bank *= 0.9; return true;
   }
 
@@ -1905,6 +1908,9 @@ export class Arena {
     const sol = leadSolution(p.x, p.z, p.vx, p.vz, t.x, t.z, t.vx, t.vz, 0, 0, m.spec.muzzleSpeed, this.sol);
     return sol.t < 0 ? null : { x: sol.x, z: sol.y };
   }
+
+  /** Longest reach among the player's mounts (units); 0 when unarmed. Frames the combat camera. */
+  weaponRange(): number { let r = 0; for (const m of this.player.combat.mounts) if (m.def.role !== 'pd') r = Math.max(r, m.range); return r; }
 
   cycleTarget(hostileOnly = false): void {
     const p = this.player;

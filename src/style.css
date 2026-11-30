@@ -18,6 +18,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .hb .bl { width:34px; font-size:9px; font-weight:700; letter-spacing:.4px; flex:none; }
 #tgt .tx { position:absolute; left:-12px; top:-12px; width:36px; height:36px; border-radius:50%; pointer-events:auto; background:rgba(12,22,40,.88); border:1px solid rgba(110,160,230,.6); color:#dbe6f7; font-size:14px; line-height:1; touch-action:manipulation; }
 #lead { position:absolute; left:0; top:0; width:22px; height:22px; border:2px solid #ffd24a; border-radius:50%; pointer-events:none; display:none; opacity:.9; box-shadow:0 0 6px #000; }
+#lead.arc { border-color:#7dff9a; box-shadow:0 0 8px #7dff9a, 0 0 6px #000; background:rgba(125,255,154,.18); }
 #lead::after { content:''; position:absolute; left:50%; top:50%; width:4px; height:4px; margin:-2px; background:#ffd24a; border-radius:50%; }
 .hb { display:flex; align-items:center; gap:5px; margin-bottom:3px; color:var(--dim); }
 .hb .ic { width:12px; height:12px; }
@@ -36,7 +37,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .rb .ic { width:17px; height:17px; }
 #menu.open .rb { opacity:1; visibility:visible; transition:transform .18s ease-out, opacity .18s ease-out; }
 #menu.open .r0 { transform:translate(72px,12px); } #menu.open .r1 { transform:translate(46px,56px); } #menu.open .r2 { transform:translate(0,74px); }
-#menu.open .r3 { transform:translate(128px,44px) scale(.88); } #menu.open .r4 { transform:translate(44px,128px) scale(.88); }
+#menu.open .r3 { transform:translate(128px,44px) scale(.88); } #menu.open .r4 { transform:translate(44px,128px) scale(.88); } #menu.open .r5 { transform:translate(112px,112px) scale(.88); }
 .rb.tog.on { background:rgba(30,110,140,.85); border-color:var(--acc); color:#fff; }
 #radar { position:absolute; right:calc(8px + var(--sr)); top:calc(8px + var(--st)); width:120px; height:120px; }
 #tgt, #navbox { position:absolute; left:50%; transform:translateX(-50%); background:rgba(8,14,26,.7); border:1px solid rgba(110,160,230,.35); border-radius:8px; padding:5px 10px; text-align:center; min-width:150px; pointer-events:none; display:none; }
@@ -71,8 +72,15 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 #btns .ctx { display:none; min-width:150px; height:54px; background:rgba(30,80,200,.82); border-color:#8fb4ff; font-size:15px; flex-direction:column; gap:0; }
 #btns .ctx small { display:block; font-size:10px; font-weight:400; opacity:.85; max-width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #btns .ctx.off { background:rgba(40,50,70,.7); border-color:#56627a; color:#9aa6bc; }
-/* combat declutter: AUTO, CRUISE and zoom are for quiet moments */
+/* combat declutter: AUTO and CRUISE are for quiet moments; zoom stays (compact) and FACE appears */
 #hud.combat .nc { display:none; }
+#btns .fc { display:none; } #hud.combat #btns .fc { display:inline-flex; }
+#hud.combat #btns .zb { min-width:44px; padding:0 6px; }
+#btns .fc.on { background:rgba(30,110,140,.8); }
+/* player-ship reticle: fixed pixel size, whatever the camera zoom */
+#reticle { position:absolute; left:0; top:0; width:120px; height:120px; pointer-events:none; display:none; overflow:visible; fill:none; stroke-linecap:round; }
+#rt-ring { stroke:rgba(190,225,255,.45); stroke-width:1.5; } #rt-cone { fill:rgba(125,200,255,.10); stroke:rgba(125,200,255,.28); stroke-width:1; }
+#rt-nose { fill:#fff; stroke:#000; stroke-width:.8; } #rt-pro { stroke:#7de0c0; stroke-width:2; } #rt-retro { stroke:#ffb35a; stroke-width:2; }
 #toast { position:fixed; left:calc(10px + var(--sl)); bottom:calc(14px + var(--sb)); display:flex; flex-direction:column; gap:5px; align-items:flex-start; pointer-events:none; z-index:10; width:min(44vw,420px); }
 #toast div { background:rgba(8,16,30,.85); border:1px solid rgba(110,160,230,.4); border-radius:8px; padding:6px 12px; font-size:12px;  transition:opacity .5s; }
 #toast div.out { opacity:0; }

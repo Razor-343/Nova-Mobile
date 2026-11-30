@@ -76,6 +76,8 @@ addLocale('en', {
   'cmb.track.missile': 'MSL', 'cmb.track.torpedo': 'TORP', 'cmb.track.rocket': 'RKT', 'cmb.track.slug': 'SLUG',
   'cmb.ring.pd': 'Point-defence envelope', 'cmb.ring.gun': 'Gun envelope', 'cmb.ring.missile': 'Missile envelope', 'cmb.ring.threat': 'Hostile reach',
   'hud.menu': 'Menu', 'hud.shake': 'SHAKE', 'hud.damageNumbers': 'DMG#', 'hud.shakeOn': 'Screen shake on', 'hud.shakeOff': 'Screen shake off', 'hud.dmgOn': 'Damage numbers on', 'hud.dmgOff': 'Damage numbers off', 'hud.incoming': 'Incoming missile',
+  'hud.face': 'FACE', 'hud.faceOn': 'Face target: the nose follows the lead point', 'hud.faceOff': 'Face target off', 'hud.frame': 'FRAME', 'hud.frameOn': 'Combat framing on', 'hud.frameOff': 'Combat framing off', 'hud.zoomIn': 'Zoom in', 'hud.zoomOut': 'Zoom out',
+  'hud.reticle': 'Ship ring: chevron = nose, circle = where you are drifting, cross = reverse drift, wedge = where guns can follow',
   // in-flight menu
   'menu.tab.ship': 'Ship', 'menu.tab.cargo': 'Cargo', 'menu.tab.missions': 'Contracts', 'menu.tab.factions': 'Standing', 'menu.tab.log': 'Log', 'menu.tab.game': 'Game',
   'menu.resume': 'Resume',
@@ -108,7 +110,7 @@ addLocale('en', {
   'tut.step.steer': 'Turn the ship: drag on the left side of the screen, or use the arrow keys.',
   'tut.step.thrust': 'Assist is off for this lesson (ASSIST toggles it): hold thrust to build speed.',
   'tut.step.drift': 'Now let go of thrust: with no drag in space and assist off, the ship keeps drifting.',
-  'tut.step.fire': 'Raiders ahead: hold FIRE, or Space, to shoot them.',
+  'tut.step.fire': 'Raiders ahead: hold FIRE, aiming the nose ring at the pip.',
   'tut.step.pd': 'Missile inbound: point defence shoots it down for you, but only so many at once.',
   'tut.step.escape': 'More raiders are inbound, so jump out now.',
   'tut.step.dock': 'Fly to the station ahead and press DOCK.',

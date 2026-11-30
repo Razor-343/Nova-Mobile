@@ -1,0 +1,136 @@
+// Combat framing camera (ISL-71): pure maths that pick a camera height and centre so the player and the target both sit inside the
+// HUD-free safe rectangle. No DOM and no three.js; the scene feeds the result in as a smoothed bias on its usual camera.
+import { Rect } from './hudmath';
+
+/** The scene's fixed camera rig (scene.render): eye at (cx, h, cz + 0.62h) looking at (cx, 0, cz - 0.06h). */
+export const RIG = { back: 0.62, look: -0.06 } as const;
+export const MIN_SHIP_PX = 28;
+export const BIAS_MIN = 0.85, BIAS_MAX = 2.5;
+export const CAM_H_MIN = 70, CAM_H_MAX = 9000;
+
+interface V3 { x: number; y: number; z: number }
+const sub = (a: V3, b: V3): V3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const dot = (a: V3, b: V3) => a.x * b.x + a.y * b.y + a.z * b.z;
+const cross = (a: V3, b: V3): V3 => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
+const norm = (a: V3): V3 => { const l = Math.hypot(a.x, a.y, a.z) || 1; return { x: a.x / l, y: a.y / l, z: a.z / l }; };
+
+export interface GroundCam {
+  /** World ground point (x, z) to screen px, or null behind the camera. */
+  project(x: number, z: number): { x: number; y: number } | null;
+  /** Screen px to the ground point under it, or null above the horizon. */
+  unproject(sx: number, sy: number): { x: number; z: number } | null;
+}
+
+/** The scene camera at centre (cx, cz) and height h, as a ground-plane projection. `fov` is the vertical field of view in degrees. */
+export function groundCam(cx: number, cz: number, h: number, fov: number, W: number, H: number): GroundCam {
+  const eye: V3 = { x: cx, y: h, z: cz + h * RIG.back }, at: V3 = { x: cx, y: 0, z: cz + h * RIG.look };
+  const f = norm(sub(at, eye)), r = norm(cross(f, { x: 0, y: 1, z: 0 })), u = cross(r, f);
+  const th = Math.tan(fov * Math.PI / 360), ta = th * (W / H);
+  return {
+    project(x, z) {
+      const d = sub({ x, y: 0, z }, eye), zc = dot(d, f); if (zc <= 1e-6) return null;
+      return { x: (dot(d, r) / (zc * ta) + 1) / 2 * W, y: (1 - dot(d, u) / (zc * th)) / 2 * H };
+    },
+    unproject(sx, sy) {
+      const nx = (sx / W) * 2 - 1, ny = 1 - (sy / H) * 2;
+      const dx = f.x + r.x * nx * ta + u.x * ny * th, dy = f.y + r.y * nx * ta + u.y * ny * th, dz = f.z + r.z * nx * ta + u.z * ny * th;
+      if (dy >= -1e-9) return null;
+      const t = -eye.y / dy; return { x: eye.x + dx * t, z: eye.z + dz * t };
+    },
+  };
+}
+
+/** On-screen length in px of a hull `len` units long lying across the view, at ground point (x, z). */
+export function shipPixels(cam: GroundCam, x: number, z: number, len: number): number {
+  const a = cam.project(x - len / 2, z), b = cam.project(x + len / 2, z);
+  return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 0;
+}
+
+export interface FrameInput {
+  player: { x: number; z: number }; target: { x: number; z: number };
+  W: number; H: number; safe: Rect; fov: number;
+  /** Player hull length in world units, for the minimum-size cap. */
+  shipLen: number;
+  /** The player's own zoom, as a multiplier on the framed height (1 = exactly framed). Clamped to BIAS_MIN..BIAS_MAX. */
+  bias?: number;
+  /** Fraction of the safe rect's size kept as a margin around the two points. */
+  pad?: number;
+}
+export interface FrameResult {
+  cx: number; cz: number; h: number;
+  /** Height at which both points just fit, before the player's bias. */
+  hFit: number;
+  /** True when the minimum ship size could not be kept without losing the target; the fit wins and the reticle carries the ship. */
+  shipSmall: boolean;
+}
+
+/** Camera centre putting the screen-space middle of both points at the middle of the safe rect, at height h. */
+function centre(i: FrameInput, h: number, start: { x: number; z: number }): { x: number; z: number } {
+  let cx = start.x, cz = start.z;
+  const sc = { x: (i.safe.l + i.safe.r) / 2, y: (i.safe.t + i.safe.b) / 2 };
+  for (let k = 0; k < 4; k++) {
+    const cam = groundCam(cx, cz, h, i.fov, i.W, i.H), a = cam.project(i.player.x, i.player.z), b = cam.project(i.target.x, i.target.z);
+    if (!a || !b) break;
+    const from = cam.unproject((a.x + b.x) / 2, (a.y + b.y) / 2), to = cam.unproject(sc.x, sc.y);
+    if (!from || !to) break;
+    cx += from.x - to.x; cz += from.z - to.z;
+  }
+  return { x: cx, z: cz };
+}
+
+function fits(i: FrameInput, h: number, c: { x: number; z: number }): boolean {
+  const px = (i.safe.r - i.safe.l) * (i.pad ?? 0.08), py = (i.safe.b - i.safe.t) * (i.pad ?? 0.08);
+  const cam = groundCam(c.x, c.z, h, i.fov, i.W, i.H);
+  return [i.player, i.target].every(p => { const s = cam.project(p.x, p.z); return !!s && s.x >= i.safe.l + px && s.x <= i.safe.r - px && s.y >= i.safe.t + py && s.y <= i.safe.b - py; });
+}
+
+/** Camera centre and height that keep the player and the target both inside the safe rect (smallest height that fits, then the player's bias, then the ship-size cap). */
+export function frameCombat(i: FrameInput): FrameResult {
+  const mid = { x: (i.player.x + i.target.x) / 2, z: (i.player.z + i.target.z) / 2 };
+  const fitAt = (h: number) => { const c = centre(i, h, mid); return { c, ok: fits(i, h, c) }; };
+  let lo = CAM_H_MIN, hi = CAM_H_MAX, hFit: number;
+  if (fitAt(lo).ok) hFit = lo;
+  else if (!fitAt(hi).ok) hFit = hi;
+  else { for (let k = 0; k < 28; k++) { const m = Math.sqrt(lo * hi); if (fitAt(m).ok) hi = m; else lo = m; } hFit = hi; }
+  const bias = Math.min(BIAS_MAX, Math.max(BIAS_MIN, i.bias ?? 1));
+  let h = Math.min(CAM_H_MAX, Math.max(CAM_H_MIN, hFit * bias));
+  // Hull-size cap: the largest height that still draws the player's ship MIN_SHIP_PX long. Fitting the target outranks it.
+  const c0 = centre(i, hFit, mid), px0 = shipPixels(groundCam(c0.x, c0.z, hFit, i.fov, i.W, i.H), i.player.x, i.player.z, i.shipLen);
+  const hCap = px0 > 0 ? hFit * px0 / MIN_SHIP_PX : hFit;
+  const shipSmall = hFit > hCap;
+  h = Math.max(hFit * BIAS_MIN, Math.min(h, Math.max(hCap, hFit)));
+  const c = centre(i, h, c0);
+  return { cx: c.x, cz: c.z, h, hFit, shipSmall };
+}
+
+export interface Pt { x: number; z: number; dead?: boolean }
+/**
+ * Which ship the combat camera frames: the selected hostile if it is within `hold` units, otherwise the nearest hostile inside weapons
+ * range. `active` (already framing) widens both limits by 25% so the camera does not flicker at the boundary. Null when nothing qualifies.
+ */
+export function pickFramingTarget<T extends Pt>(player: Pt, selected: T | null, selectedHostile: boolean, hostiles: readonly T[], range: number, active = false, hold = 6000): T | null {
+  const k = active ? 1.25 : 1, d = (o: Pt) => Math.hypot(o.x - player.x, o.z - player.z);
+  if (selected && selectedHostile && !selected.dead && d(selected) <= hold * k) return selected;
+  let best: T | null = null, bd = range * k;
+  for (const s of hostiles) { if (s.dead) continue; const e = d(s); if (e <= bd) { bd = e; best = s; } }
+  return best;
+}
+
+/**
+ * The largest centred-ish part of the screen free of HUD blocks. Each block is cut away from whichever side loses the least screen area;
+ * the inset keeps the points off the very edge. Falls back to the inset screen if the blocks would leave less than a third of either side.
+ */
+export function safeRect(W: number, H: number, blocks: readonly Rect[], inset: Rect = { l: 8, t: 8, r: 8, b: 8 }): Rect {
+  let s: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
+  const base = { ...s };
+  for (const k of blocks) {
+    if (k.r <= s.l || k.l >= s.r || k.b <= s.t || k.t >= s.b) continue; // already clear
+    const w = s.r - s.l, h = s.b - s.t;
+    const cuts: [number, Rect][] = [
+      [w * (k.b - s.t), { ...s, t: k.b }], [w * (s.b - k.t), { ...s, b: k.t }],
+      [h * (k.r - s.l), { ...s, l: k.r }], [h * (s.r - k.l), { ...s, r: k.l }],
+    ];
+    s = cuts.sort((a, b) => a[0] - b[0])[0][1];
+  }
+  return s.r - s.l < (base.r - base.l) / 3 || s.b - s.t < (base.b - base.t) / 3 ? base : s;
+}
