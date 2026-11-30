@@ -302,8 +302,8 @@ export interface CampaignMission {
 export type CodexCategory = 'faction' | 'maker' | 'precursor' | 'star' | 'commodity' | 'character' | 'place';
 export interface CodexEntry {
   id: string; category: CodexCategory; title: string; text: string;
-  /** How it unlocks: `scan` (a star class or body kind id), `relic`, `campaign` (by Effects.codex), `faction` (first dealing) or `start`. */
-  unlock: { by: 'start' | 'scan' | 'relic' | 'campaign' | 'faction' | 'visit'; key?: string };
+  /** How it unlocks: `scan` (a star class or body kind id), `relic`, `campaign` (by Effects.codex), `faction` (first dealing), `find` (an anomaly contact id, or `void-storm`; ISL-27) or `start`. */
+  unlock: { by: 'start' | 'scan' | 'relic' | 'campaign' | 'faction' | 'visit' | 'find'; key?: string };
 }
 
 /** A named rival pilot template. Instances are seeded from the galaxy seed + id; memory is stored per rival in Player.story.rivals. */

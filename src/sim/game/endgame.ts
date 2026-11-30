@@ -12,7 +12,7 @@ import { rankOf, addXp } from '../progression';
 import { galaxy, GALAXY_SEED } from './galaxy';
 import { P, addCredits, addCargo, logLine } from './state';
 import { gateRegion } from './storyPlaces';
-import { codexView } from './codex';
+import { codexView, noteFind } from './codex';
 import { voidStorm, stormDrain } from './exploration';
 import type { Arena, SimShip } from './arena';
 
@@ -127,6 +127,7 @@ export function strongholdShipDestroyed(a: Arena, s: SimShip): void {
 export function voidStormStep(a: Arena, dt: number): void {
   if (!P.story || !gateRegion().includes(a.det.sys.id)) return;
   const k = voidStorm(a.det.sys.id, P.day); if (k <= 0) return;
+  if (!P.story.codex.includes('fd_void_storm')) noteFind('void-storm'); // codex entry for flying into a storm (ISL-27)
   const p = a.player; if (p.st.shieldMax <= 0 || p.dead) return;
   p.shield = Math.max(VOID_STORM.minShield, p.shield - stormDrain(k, p.st.shieldMax, dt));
 }

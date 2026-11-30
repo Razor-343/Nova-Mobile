@@ -9,6 +9,7 @@ import { galaxy } from './galaxy';
 import { P } from './state';
 import { systemOwner } from './war';
 import { eventPriceFactor } from './worldEvents';
+import { holdingPriceFactor } from './bases';
 
 export type TradeSide = 'buy' | 'sell';
 const key = (site: Site, cid: string) => `${site.id}|${cid}`;
@@ -47,7 +48,7 @@ export function pruneDepth(day: number): void {
  */
 export function worldPriceFactor(site: Site, cid: string, day: number): number {
   if (!P) return 1;
-  let f = eventPriceFactor(site.sysId, cid, day);
+  let f = eventPriceFactor(site.sysId, cid, day) * holdingPriceFactor(site, cid); // ISL-27: a player station with a market undercuts what it holds
   const owner = systemOwner(site.sysId);
   if (owner !== galaxy()[site.sysId].faction && site.faction === owner && FACTION[owner]) f *= 1 + WAR.tariff * ((hashStr(owner + '|' + cid) % 201) / 100 - 1);
   return f;

@@ -29,6 +29,10 @@ import { SLOTS, QUALITY_TIERS, SIZE_CLASSES, SIZE_CLASS_HULL, STAT_KEYS, WEAPON_
 import type { ContentPack, ChainStep, DialogueNode, Effects, Requires } from './schema';
 import { POOL_SLOT, CHAIN_VARIANTS, MANUFACTURERS } from './generators';
 import { validateBoarding } from './validateBoarding';
+import { CONTACTS } from './data/exploration';
+
+/** What a `find` codex entry can key on: each anomaly contact type (ISL-60) and the void storm. */
+export const FIND_KEYS: ReadonlySet<string> = new Set([...CONTACTS.filter(c => c.kind === 'anomaly').map(c => c.id), 'void-storm']);
 
 export interface ValidateOptions {
   fileExists?: (repoRelativePath: string) => boolean;
@@ -156,7 +160,7 @@ const SCHEMA = {
     objective: OBJECTIVE, reward: strict({ credits: nonneg, rep: opt(rec(num)), xp: opt(nonneg) }), onComplete: opt(EFFECTS), noRetry: opt(bool),
   }),
   codex: obj({ id: str, category: oneOf(['faction', 'maker', 'precursor', 'star', 'commodity', 'character', 'place']), title: str, text: str,
-    unlock: strict({ by: oneOf(['start', 'scan', 'relic', 'campaign', 'faction', 'visit']), key: opt(str) }) }),
+    unlock: strict({ by: oneOf(['start', 'scan', 'relic', 'campaign', 'faction', 'visit', 'find']), key: opt(str) }) }),
   rival: obj({ id: str, name: str, callsign: opt(str), faction: str, portrait: (v, p, e) => { if (!fin(v) || !Number.isInteger(v) || v < 0) e.push(`${p}: expected integer >= 0`); },
     ship: str, mods: opt(arr(str)), oneLine: str, lines: LINES, patrols: arr(str) }),
   template: obj({ id: str, title: str, where: oneOf(['ruins', 'wild', 'derelict', 'any']), tags: opt(arr(str)), requires: opt(REQUIRES), pools: rec(arr(str)), start: str, steps: CHAIN_STEPS }),
@@ -465,8 +469,12 @@ function validateStory(pack: ContentPack, e: string[]): void {
     if ((by === 'scan' || by === 'faction' || by === 'visit') && !key) e.push(`${p}.key: required for '${by}'`);
     if (key && (by === 'faction' || by === 'relic')) faction(`${p}.key`, key);
     if (key && by === 'visit' && !factionIds.has(key) && !/^sys:\d+$/.test(key) && key !== 'gate' && key !== 'frontier' && !commodityIds.has(key) && !makerIds.has(key)) e.push(`${p}.key: '${key}' is not a faction, sys:<id>, gate, frontier, commodity or maker`);
+    if (by === 'find' && (!key || !FIND_KEYS.has(key))) e.push(`${p}.key: 'find' needs an anomaly contact id or 'void-storm', got '${key ?? ''}'`);
     if (by === 'campaign' && !codexUnlocked.has(c.id)) e.push(`orphan: codex '${c.id}' unlocks by campaign but no effect unlocks it`);
   }
+
+  // ISL-27: every anomaly type, and the void storm, has a codex entry that unlocks when it is found
+  if (pack.codex.length) for (const k of FIND_KEYS) if (!pack.codex.some(c => c.unlock.by === 'find' && c.unlock.key === k)) e.push(`codex: no entry unlocks on finding '${k}' (every anomaly type and the void storm need one)`);
 
   for (const t of pack.chainTemplates) {
     const p = `chainTemplates[${t.id}]`;

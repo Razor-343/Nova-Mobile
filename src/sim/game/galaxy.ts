@@ -4,6 +4,7 @@ import { ECON, COMMODITIES, COMMODITY, FACTION, GALAXY_SEED, registerMinors } fr
 import { ECON_SPREAD } from '../../content/data/commodities';
 import { WAR } from '../../content/data/world';
 import { depthFactor, depthValue, worldPriceFactor } from './market';
+import { overlayHoldings } from './bases'; // the player's own sites (ISL-27)
 import { claimants, controlOf, systemOwner } from './war';
 
 export { GALAXY_SEED };
@@ -19,6 +20,8 @@ export interface Sys {
 export interface Site {
   id: string; name: string; kind: string; econ: string; services: string[]; tech: number; faction: string;
   desc: string; bodyIdx: number; sysId: number; fee: number; minRep: number;
+  /** Id of the player's holding this site is (ISL-27 outposts and stations, added by the bases overlay; never seeded). */
+  holding?: string;
 }
 
 export interface Body {
@@ -191,9 +194,10 @@ export function route(from: number, to: number): number[] {
  * and open a black market, and shipyards stay shut while a siege keeps the owner's control low.
  */
 export function systemDetail(id: number): SysDetail {
-  const hit = detailCache.get(id); if (hit) { overlayOwner(hit); return hit; }
-  const det = generateDetail(id); overlayOwner(det); return det;
+  const hit = detailCache.get(id); if (hit) { overlayOwner(hit); overlayHoldings(hit); return hit; }
+  const det = generateDetail(id); overlayOwner(det); overlayHoldings(det); return det;
 }
+
 
 /** Re-applies the owner overlay to `sysId` if its detail is cached (war.ts calls this whenever control changes). */
 export function refreshOwnership(sysId: number): void { const hit = detailCache.get(sysId); if (hit) overlayOwner(hit); }

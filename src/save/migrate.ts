@@ -5,6 +5,8 @@ import { galaxy } from '../sim/game/galaxy';
 import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, WorldEvent, DepthEntry } from '../sim/game/living';
 import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, Impound } from '../sim/game/holdings';
+import { BasesState, Holding, BaseModuleState, basesDefaults } from '../sim/game/baseTypes';
+import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
 import { CREW_ROLES, CREW_TRAITS, FLEET_LIMITS } from '../content/data/crew';
 import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp, escortCeiling } from '../sim/progression';
 import { storyDefaults, emptyRivalMemory, MISSION_STATUSES, StoryState, ObjectiveProgress, ChainProgress } from '../sim/game/storyState';
@@ -58,6 +60,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 5 -> 6 */ o => ({ ...o, v: 6, ...livingDefaults(Number.isFinite(o.day) ? o.day : 1) }),
   /* 6 -> 7 */ o => ({ ...o, v: 7, story: storyDefaults() }), // M5 story state (ISL-50); start codex entries are granted on load
   /* 7 -> 8 */ o => ({ ...o, v: 8, assets: isObj(o.assets) ? o.assets : assetsDefaults(Number.isFinite(o.day) ? o.day : 1) }), // storage, owned ships, crews (ISL-55)
+  /* 8 -> 9 */ o => ({ ...o, v: 9, bases: isObj(o.bases) ? o.bases : basesDefaults(Number.isFinite(o.day) ? o.day : 1) }), // outposts and stations (ISL-27)
 ];
 
 /**
@@ -255,6 +258,43 @@ function cleanAssets(v: unknown, nSys: number, day: number): AssetsState {
   return out;
 }
 
+// ---- bases section (v9)
+function cleanBaseModule(m: unknown): BaseModuleState | null {
+  if (!isObj(m) || typeof m.id !== 'string' || !BASE_MODULE[m.id]) return null;
+  const d = BASE_MODULE[m.id], built = m.state !== 'building';
+  const need: Record<string, number> = built ? {} : numRecord(m.need, k => !!d.materials[k]);
+  for (const k in need) { need[k] = Math.min(Math.floor(need[k]), d.materials[k]); if (need[k] <= 0) delete need[k]; }
+  return {
+    id: m.id as BaseModuleState['id'], level: Math.floor(num(m.level, 1, 1, d.maxLevel)), state: built ? 'built' : 'building', need,
+    days: built ? 0 : Math.floor(num(m.days, d.days, 0, d.days)), downUntil: built ? Math.floor(num(m.downUntil, 0, 0, 1e7)) : 0,
+  };
+}
+function cleanBases(v: unknown, nSys: number, day: number): BasesState {
+  const out = basesDefaults(day); if (!isObj(v)) return out;
+  out.nextId = Math.floor(num(v.nextId, 1, 1, 1e9)); out.day = Math.floor(num(v.day, day, 0, 1e7));
+  if (isObj(v.ledger)) out.ledger = { spent: Math.floor(num(v.ledger.spent, 0, 0, 1e13)), earned: Math.floor(num(v.ledger.earned, 0, 0, 1e13)) };
+  const ids = new Set<string>(), bodies = new Set<string>();
+  if (Array.isArray(v.list)) for (const h of v.list) {
+    if (!isObj(h) || typeof h.id !== 'string' || !ID.test(h.id) || ids.has(h.id) || !Number.isInteger(h.sys) || h.sys < 0 || h.sys >= nSys) continue;
+    const idx = typeof h.body === 'string' && h.body.startsWith(`${h.sys}:`) ? Number(h.body.split(':')[1]) : NaN;
+    if (!Number.isInteger(idx) || idx < 0 || idx > 200 || bodies.has(h.body)) continue; // one holding per body
+    const kind: Holding['kind'] = h.kind === 'station' ? 'station' : 'outpost';
+    const cap = kind === 'station' ? BASE_LIMITS.stationModules : BASE_LIMITS.outpostModules;
+    const mods: BaseModuleState[] = [];
+    if (Array.isArray(h.modules)) for (const m of h.modules) { const c = cleanBaseModule(m); if (c && c.id !== undefined && BASE_MODULE[c.id].where !== (kind === 'station' ? 'outpost' : 'station') && mods.length < cap) mods.push(c); }
+    ids.add(h.id); bodies.add(h.body);
+    out.list.push({
+      id: h.id, name: cleanName(h.name).slice(0, 24) || 'Holding', sys: h.sys, body: h.body, mode: h.mode === 'orbit' ? 'orbit' : 'ground', kind, since: Math.floor(num(h.since, 1, 1, 1e7)),
+      modules: mods, sell: h.sell !== false, besiegedUntil: Math.floor(num(h.besiegedUntil, 0, 0, 1e7)), raidsHeld: Math.floor(num(h.raidsHeld, 0, 0, 1e6)),
+      raidsLost: Math.floor(num(h.raidsLost, 0, 0, 1e6)), last: String(h.last ?? '').replace(/[<>&"'`]/g, '').slice(0, 200),
+    });
+  }
+  // Limits for 1.0: keep the oldest claims if a save holds more than the content allows.
+  let st = 0, ou = 0;
+  out.list = out.list.filter(h => h.kind === 'station' ? ++st <= BASE_LIMITS.stations : ++ou <= BASE_LIMITS.outposts);
+  return out;
+}
+
 /**
  * Validates and, where possible, repairs a parsed save. Returns null when it cannot be trusted.
  * A destroyed ship (hull <= 0) is repaired to 25% hull rather than loaded dead.
@@ -287,7 +327,7 @@ export function migrateSave(raw: unknown): Player | null {
     xp: cleanXp(o.xp), paid: numRecord(o.paid, k => !!cargo[k]),
     fleet: cleanFleet(o.fleet), bounty: numRecord(o.bounty, k => !!FACTION[k]), news: cleanNews(o.news), worldEvents: cleanWorldEvents(o.worldEvents, nSys),
     depth: cleanDepth(o.depth), lastTick: Math.floor(num(o.lastTick, o.day, 0, 1e7)), insured: o.insured === true, fakeUntil: Math.floor(num(o.fakeUntil, 0, 0, 1e7)),
-    story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, Math.floor(num(o.day, 1, 1, 1e7))),
+    story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, Math.floor(num(o.day, 1, 1, 1e7))), bases: cleanBases(o.bases, nSys, Math.floor(num(o.day, 1, 1, 1e7))),
   };
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);

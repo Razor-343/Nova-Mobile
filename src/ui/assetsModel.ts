@@ -7,6 +7,7 @@ import { P, computeStats, shipValue } from '../sim/game/state';
 import { FLAGSHIP } from '../sim/game/holdings';
 import { crewRoleName, ownedShipValue, siteLabel, storageCapOf, storageUsed, rentPerDay, sysOfSite } from '../sim/game/assets';
 import { systemOwner } from '../sim/game/war';
+import { holdingSiteId, holdingValue, runStates, staffOf } from '../sim/game/bases';
 
 export type AssetKind = 'funds' | 'ship' | 'storage' | 'crew' | 'fleet' | 'outpost';
 export interface AssetLine { kind: AssetKind; label: string; detail: string; value: number }
@@ -66,7 +67,11 @@ export function buildAssets(): AssetsSummary {
     const l = owned ? siteLoc(owned.site) : c.at && findSite(c.at) ? siteLoc(c.at) : here;
     add(l, 'crew', c.name, `${crewRoleName(c.role)} · skill ${c.skill} · ${owned ? `aboard the ${SHIP[owned.ship].name}${owned.captain === c.id ? ' (captain)' : ''}` : 'ashore'}`, 0);
   }
-  for (const o of P.diff.outposts) add(at(`sys:${o.sys}`, `${galaxy()[o.sys]?.name ?? 'Unknown'}`, o.sys), 'outpost', `Outpost (${o.kind})`, 'on ' + o.body, 0);
+  for (const h of P.bases.list) {  // ISL-27: outposts and stations; their stores are listed under the holding's own site
+    const built = h.modules.filter(m => m.state === 'built').length, rs = runStates(h).filter(r => r.running).length;
+    add(siteLoc(holdingSiteId(h)), 'outpost', h.kind === 'station' ? `Station: ${h.name}` : `Outpost: ${h.name}`,
+      `${built}/${h.modules.length} modules built, ${rs} running · ${staffOf(h).crew.length} staff${P.day < h.besiegedUntil ? ' · besieged' : ''}${h.last ? ' · ' + h.last : ''}`, holdingValue(h));
+  }
 
   const locations = [...locs.values()].filter(l => l.lines.length);
   locations.sort((a, b) => (a.key === 'funds' ? -1 : b.key === 'funds' ? 1 : 0) || (a.key === `sys:${P.sys}` ? -1 : b.key === `sys:${P.sys}` ? 1 : 0) || a.title.localeCompare(b.title));

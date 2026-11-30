@@ -61,6 +61,7 @@ export const CODEX_FIXTURE: CodexEntry[] = [
   { id: 'cx_gate', category: 'place', title: 'Gate space', text: 'Quiet.', unlock: { by: 'visit', key: 'gate' } },
   { id: 'cx_relic', category: 'precursor', title: 'Relics', text: 'Worth something.', unlock: { by: 'relic' } },
   { id: 'cx_dig', category: 'precursor', title: 'The dig', text: 'Deep.', unlock: { by: 'campaign' } },
+  ...['a_probe', 'a_lens', 'a_ghost', 'a_rift', 'void-storm'].map((k): CodexEntry => ({ id: `cx_find_${k}`, category: 'place', title: k, text: 'Found.', unlock: { by: 'find', key: k } })),
 ];
 
 export const RIVALS_FIXTURE: RivalDef[] = [{
