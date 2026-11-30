@@ -13,6 +13,7 @@ import { CombatOverlay } from './combatOverlay';
 import type { CombatView } from '../sim/combat/view';
 import { bus } from '../core/events';
 import { disposeObject, removeAndDispose, keep, resourceCounts } from './dispose';
+import { fitOf, fitKey } from './shipFit';
 import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometry, ShipKit, ROID_COLORS } from './meshes';
 import { ProjectileRenderer } from './projectileRenderer';
 import { SkyBuilder, SkyHandle, skyParams } from './skybox';
@@ -195,7 +196,7 @@ export class World {
       let m: THREE.Object3D;
       if (b.kind === 'star') m = starMesh(b.radius, b.color);
       else if (b.kind === 'planet' || b.kind === 'moon') m = planetMesh(b);
-      else if (b.kind === 'station') m = stationMesh(b.sub, b.color, b.radius, b.faction || 'independent');
+      else if (b.kind === 'station') m = stationMesh(b.sub, b.color, b.radius, b.faction || 'independent', b.seed);
       else if (b.kind === 'field') m = new THREE.Mesh(asteroidGeometry(b.radius, b.seed), new THREE.MeshStandardMaterial({ color: ROID_COLORS[b.sub], roughness: 0.95, flatShading: true }));
       else { const d = SHIPS[b.seed % 12]; m = shipMesh(d, 'ashen', this.kit, false); m.scale.setScalar(2); m.rotation.set(0.5, b.seed % 6, 0.9); }
       this.scene.add(m); this.bodyMesh.push(m);
@@ -259,7 +260,9 @@ export class World {
     // ships: two merged meshes each (hull, lights)
     for (const s of arena.ships) {
       let m = this.shipMesh.get(s);
-      if (!m) { m = shipMesh(s.def, s.isPlayer ? 'player' : s.ally ? 'ally' : s.faction, this.kit); this.scene.add(m); this.shipMesh.set(s, m); }
+      // A refit changes what the hull shows (weapons, armour, pods): rebuild the player's and wingmen's meshes when the visible fit changes (NPC fits are fixed).
+      if (m && (s.isPlayer || s.ally) && m.userData.fit !== fitKey(fitOf(s.mods))) { removeAndDispose(m); this.shipMesh.delete(s); m = undefined; }
+      if (!m) { m = shipMesh(s.def, s.isPlayer ? 'player' : s.ally ? 'ally' : s.faction, this.kit, true, s.mods); this.scene.add(m); this.shipMesh.set(s, m); }
       m.userData.f = f;
       const [x, z, rot] = this.interp(s), k = (kick?.get(s) ?? 0) * (m.userData.len as number) * 0.04; // recoil kick: the hull jerks back along its heading
       m.position.set(x - Math.cos(rot) * k, 0, z - Math.sin(rot) * k); m.rotation.y = -rot; m.rotation.x = s.bank;
