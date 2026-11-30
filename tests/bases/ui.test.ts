@@ -3,7 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { advance, newGame } from './helpers';
 import { P } from '../../src/sim/game/state';
-import { findSite } from '../../src/sim/game/galaxy';
+import { findSite, systemDetail } from '../../src/sim/game/galaxy';
 import { initBasesActs } from '../../src/ui/basesActs';
 import { claimCard, holdingView } from '../../src/ui/basesPanel';
 import { BASE_MODULE } from '../../src/content/data/bases';
@@ -16,7 +16,7 @@ import { SHIP } from '../../src/content/tables';
 const setup = (c: ReturnType<typeof newGame>) => {
   const acts: Record<string, (a: string) => void> = {}; const said: string[] = []; let saves = 0;
   let siteRef: ReturnType<typeof findSite> | null = null;
-  initBasesActs(acts, { site: () => siteRef!.site, body: () => c.orbit, say: m => said.push(m), save: () => { saves++; } });
+  initBasesActs(acts, { site: () => siteRef!.site, body: () => c.orbit, say: m => said.push(m), save: () => { saves++; }, refresh: () => { systemDetail(c.orbit.sysId); } });
   return { acts, said, saves: () => saves, land: (id: string) => { siteRef = findSite(id); return siteRef!.site; } };
 };
 
@@ -64,7 +64,7 @@ describe('claim -> build -> haul -> staff -> produce -> trade, by the UI actions
   });
   it('an outpost shows the upgrade-to-station card and hides station modules; converting reveals them', () => {
     const c = newGame(5e6); const acts: Record<string, (a: string) => void> = {}; let siteRef: ReturnType<typeof findSite> | null = null;
-    initBasesActs(acts, { site: () => siteRef!.site, body: () => c.ground, say: () => { }, save: () => { } });
+    initBasesActs(acts, { site: () => siteRef!.site, body: () => c.ground, say: () => { }, save: () => { }, refresh: () => { } });
     expect(claimCard(c.ground, 'ground')).toMatch(/data-a="bclaim" data-v="ground"/);
     acts.bclaim('ground'); const h = P.bases.list[0]; expect(h.kind).toBe('outpost'); siteRef = findSite(holdingSiteId(h));
     let html = holdingView(siteRef!.site); expect(html).toMatch(/Upgrade to a station/); expect(html).not.toMatch(/data-v="market"/); expect(html).toMatch(/data-a="border" data-v="rig"/);
@@ -74,5 +74,14 @@ describe('claim -> build -> haul -> staff -> produce -> trade, by the UI actions
     expect(h.modules.every(m => m.state === 'built')).toBe(true);
     acts.bconvert(''); expect(h.kind).toBe('station'); html = holdingView(siteRef!.site);
     expect(html).toMatch(/data-a="border" data-v="core"/); expect(html).not.toMatch(/Upgrade to a station/);
+  });
+});
+
+describe('claim screen refresh (ISL-27 review)', () => {
+  it('claiming an orbit puts the new station into the current body\'s landing list', () => {
+    const c = newGame(5e6); const u = setup(c);
+    expect(c.orbit.sites.some(s => s.holding)).toBe(false);
+    u.acts.bclaim('orbit');
+    expect(c.orbit.sites.some(s => s.holding === P.bases.list[0].id)).toBe(true);
   });
 });

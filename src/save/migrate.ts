@@ -281,7 +281,7 @@ function cleanBases(v: unknown, nSys: number, day: number): BasesState {
     const kind: Holding['kind'] = h.kind === 'station' ? 'station' : 'outpost';
     const cap = kind === 'station' ? BASE_LIMITS.stationModules : BASE_LIMITS.outpostModules;
     const mods: BaseModuleState[] = [];
-    if (Array.isArray(h.modules)) for (const m of h.modules) { const c = cleanBaseModule(m); if (c && c.id !== undefined && BASE_MODULE[c.id].where !== (kind === 'station' ? 'outpost' : 'station') && mods.length < cap) mods.push(c); }
+    if (Array.isArray(h.modules)) for (const m of h.modules) { const c = cleanBaseModule(m); if (c && (kind === 'station' || BASE_MODULE[c.id].where !== 'station') && mods.length < cap) mods.push(c); }
     ids.add(h.id); bodies.add(h.body);
     out.list.push({
       id: h.id, name: cleanName(h.name).slice(0, 24) || 'Holding', sys: h.sys, body: h.body, mode: h.mode === 'orbit' ? 'orbit' : 'ground', kind, since: Math.floor(num(h.since, 1, 1, 1e7)),

@@ -172,3 +172,15 @@ describe('the assets overview', () => {
     const loc = a.locations.find(l => l.lines.some(x => x.kind === 'outpost'))!; expect(loc.lines.some(x => x.kind === 'storage')).toBe(true);
   });
 });
+
+describe('converted stations survive a save round-trip (ISL-27 review)', () => {
+  it('keeps the outpost structures a conversion inherits', async () => {
+    const { newGame, claimGround, buildNow } = await import('./helpers');
+    const { convertToStation } = await import('../../src/sim/game/bases');
+    const c = newGame(); const h = claimGround(c); buildNow(h, 'depot'); buildNow(h, 'hab');
+    expect(convertToStation(h).ok).toBe(true);
+    const p = migrateSave(JSON.parse(JSON.stringify(P)))!;
+    expect(p.bases.list[0].kind).toBe('station');
+    expect(p.bases.list[0].modules.map(m => m.id)).toEqual(['depot', 'hab']);
+  });
+});

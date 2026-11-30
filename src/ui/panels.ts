@@ -372,7 +372,7 @@ acts.sell = v => { const [id, q] = v.split('|'); if ((P.cargo[id] || 0) <= 0 || 
 acts.slot = v => { slotTab = v as Slot; };
 acts.fit = id => { if (!installModule(id)) return; app.world.refit(); msgs = []; };
 // unfit, sellfit, storage, crew and assets actions: see holdingsActs.ts (unfit now moves the module to storage; selling is explicit)
-initBasesActs(acts, { site: () => site, body: () => body, say: m => { msgs = [m]; }, save });
+initBasesActs(acts, { site: () => site, body: () => body, say: m => { msgs = [m]; }, save, refresh: () => { systemDetail(body.sysId); site = body.sites.find(x => x.id === site?.id) ?? site; } });
 initHoldingsActs(acts, { site: () => site, say: m => { msgs = [m]; }, refit: () => app.world.refit(), wingsChanged: () => crewChanged(), save });
 
 // shipyard: see shipyard.ts
