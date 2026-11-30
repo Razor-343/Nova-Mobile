@@ -43,7 +43,10 @@ import {
   AMMO_SWAP_S, LASER_PD_RETARGET, MIN_BURN_MJ, ammoFor, applyMunition, beamEnergyPerS, beamMJps, buildShipCombat, burnThroughMJ, mountsForModules,
 } from './arenaCombat';
 import { decide, chooseAmmo, engagementOf, fits, worthEngaging, IncomingThreat, TacticalSelf, TacticalTarget } from '../ai/tactics';
-import { detect, IR, RADAR, SensorEvent } from '../ai/sensors';
+import { detect, IR, RADAR, EM, SensorEvent } from '../ai/sensors';
+import { SensorSuite, sensorProfile, pingCost, type SensorProfile, type SpaceObject } from './sensors';
+import { gatherObjects, wreckObject } from './sensorObjects';
+import { scanStrength } from './exploration';
 import { trafficFaction } from './war';
 import { commitCrime, lawSpawns, valueOfSize } from './law';
 import { rearm } from './economy';
@@ -148,6 +151,12 @@ export const TOUCH_GIMBAL = 0.6;
 export const RCS_RADIUS = 8;
 /** Steps between sensor sweeps. */
 const SENSOR_INTERVAL = 10;
+/** Steps between passive sensing passes of the long-range picture (ISL-62): 4 Hz. */
+const SENSE_TICKS = 15;
+/** Wrecks kept per system visit. */
+const MAX_WRECKS = 40;
+/** How close (gu) the ship must be to investigate an anomaly, drifting derelict or scan site. */
+export const CONTACT_REACH = 500;
 const MAX_SENSOR_EVENTS = 512;
 
 /** Arena-wide combat counters (tests and debugging). */
@@ -199,7 +208,12 @@ export class Arena {
   target: SimShip | SimRoid | null = null;
   nav: SysBody | null = null;
   autopilot = false; cruise = false;
-  context: { label: string; kind: 'body' | 'jump' | 'board' | ''; body?: SysBody; ship?: SimShip; hint?: string } = { label: '', kind: '' };
+  context: { label: string; kind: 'body' | 'jump' | 'board' | 'contact' | ''; body?: SysBody; ship?: SimShip; contact?: string; hint?: string } = { label: '', kind: '' };
+  /** ISL-62: the long-range sensor picture (addendum C1). Rules in sensors.ts; the arena only feeds it objects and steps it. */
+  readonly sensors = new SensorSuite();
+  /** Wrecks left by ships destroyed in this system visit: cold objects, found with a ping. */
+  wrecks: SpaceObject[] = [];
+  private wreckN = 0;
   jumping = 0; jumpTo = -1;
   on = { toast: (_: string) => { }, dead: () => { }, jumped: (_from: number) => { }, missionDone: (_: Mission) => { }, loaded: (_sys: number, _from: number) => { }, wingLost: (_w: Wingman) => { } };
   rng = new RNG(1);
@@ -269,6 +283,7 @@ export class Arena {
     this.spawnLaw();
     this.spawnMissionTargets();
     this.spawnT = 4; this.ambushT = 30;
+    this.sensors.reset(); this.wrecks = []; this.wreckN = 0; this.senseNow();
   }
 
   /** Mass, thrusters and propellant for a ship, from its stats. */
@@ -520,6 +535,8 @@ export class Arena {
   step(dt: number = SIM_DT): void {
     P.clock += dt;
     updateOrbits(this.det, P.clock);
+    this.sensors.step(dt);
+    if (this.sim.tick % SENSE_TICKS === 0) this.senseNow();
     this.beginHostility();
     if (this.sim.tick % SENSOR_INTERVAL === 0) this.sensorSweep();
     this.refreshContacts();
@@ -1318,6 +1335,7 @@ export class Arena {
       // Radar cross-section relative to a light fighter (countermeasure signatures are on the same scale).
       k.radar = s.dead ? 0 : Math.sqrt(s.radius / RCS_RADIUS) * th.crossSection;
       k.ir = s.dead ? 0 : th.irSignature(Math.max(0, s.thrust));
+      if (s.isPlayer) { const b = this.sensors.sigBoost(); k.radar *= b; k.ir *= b; } // a ringing ping lights the ship up (ISL-62)
       k.jam = s.combat.jam;
     }
     const cm = this.cmContacts; cm.length = this.cms.count;
@@ -1419,13 +1437,14 @@ export class Arena {
       for (const t of this.ships) {
         if (t === o || t.dead) continue;
         const r = Math.hypot(t.x - o.x, t.z - o.z);
-        const mask = r > 6000 ? 0 : detect(r, t.contact.ir, t.contact.radar, t.combat.jam, o.combat.eccm);
+        const mask = r > 6000 ? 0 : detect(r, t.contact.ir, t.contact.radar, t.combat.jam, o.combat.eccm, t.isPlayer ? this.sensors.emission() : 0);
         const had = seen.get(t.id) ?? 0;
         if (mask) seen.set(t.id, mask); else if (had) seen.delete(t.id);
         const fresh = mask & ~had;
         if (fresh && this.hostileFast(o, t)) {
           if (fresh & IR) this.sensorEvent({ observer: o.id, contact: t.id, sensor: IR, range: r, tick });
           if (fresh & RADAR) this.sensorEvent({ observer: o.id, contact: t.id, sensor: RADAR, range: r, tick });
+          if (fresh & EM) this.sensorEvent({ observer: o.id, contact: t.id, sensor: EM, range: r, tick });
         }
       }
     }
@@ -1652,6 +1671,7 @@ export class Arena {
     this.flash(s.x, s.z, 0xffc070, L * 5, 0.9); this.flash(s.x, s.z, 0xffffff, L * 2.5, 0.4);
     for (let i = 0; i < 4; i++) this.flash(s.x + this.rng.range(-L, L), s.z + this.rng.range(-L, L), 0xff8040, L * this.rng.range(1, 2.5), this.rng.range(0.4, 1));
     if (s.isPlayer) { P.hull = 0; this.on.dead(); return; }
+    this.addWreck(s);
     if (s.story) storyShipDestroyed(this, s, by);
     if (by?.wing && !s.ally) { if (creditKill(by.wing.id, s.def.size)) this.on.toast(`${by.name} gained a level`); }
     if (s.wing) {
@@ -1743,6 +1763,7 @@ export class Arena {
 
   private updateContext(): void {
     const bc = boardContext(this); if (bc) { this.context = bc; return; } // a crippled ship alongside: BOARD (8.2)
+    const near = this.nearContact(); if (near) { this.context = { label: 'INVESTIGATE', kind: 'contact', contact: near.contactId, hint: near.label }; return; }
     const p = this.player; let best: SysBody | null = null, bd = Infinity;
     for (const b of this.det.bodies) {
       if (b.kind === 'star') continue;
@@ -1760,6 +1781,36 @@ export class Arena {
       return;
     }
     this.context = { label: '', kind: '' };
+  }
+
+  // ------------------------------------------------------------ sensors (ISL-62)
+
+  /** The player's sensor profile: fitted modules plus the scan strength (crew bonus included). */
+  sensorProfile(): SensorProfile { return sensorProfile(P.mods, scanStrength()); }
+  /** One passive pass over everything in the system. */
+  senseNow(): void { this.sensors.sense(this.sensorProfile(), this.player.x, this.player.z, gatherObjects(this)); }
+  /** The ping: power, cooldown, a ring, a louder ship. Returns the message to show. */
+  ping(): { ok: boolean; msg: string } {
+    const p = this.player, blk = this.sensors.pingBlock(p.energy, p.st.ecap); if (blk) return { ok: false, msg: blk };
+    p.energy -= pingCost(p.st.ecap);
+    const r = this.sensors.ping(this.sensorProfile(), p.x, p.z, gatherObjects(this));
+    bus.emit('scannerPing', { x: p.x, z: p.z });
+    return r;
+  }
+  /** Whether a system body should be listed and drawn: derelicts stay hidden until found (a ping, or close enough to see). */
+  bodyKnown(b: SysBody): boolean { return b.kind !== 'derelict' || this.sensors.isKnown(`b:${b.id}`) || !!P.looted['sn:found:b:' + b.id]; }
+  private addWreck(s: SimShip): void {
+    if (this.wrecks.length >= MAX_WRECKS) this.wrecks.shift();
+    this.wrecks.push(wreckObject(this.det.sys.id, this.wreckN++, { name: s.name, x: s.x, z: s.z, size: s.def.size }));
+  }
+  /** A resolved, uninvestigated contact site within reach of the ship (anomaly, drifting derelict, scan site). */
+  private nearContact(): { contactId: string; label: string } | null {
+    const p = this.player; if (p.cruiseF >= 0.2) return null;
+    for (const v of this.sensors.view(p.x, p.z, false)) {
+      if (!v.resolved || !v.contactId || v.dist > CONTACT_REACH || P.looted['xp:done:' + v.contactId]) continue;
+      return { contactId: v.contactId, label: v.label };
+    }
+    return null;
   }
 
   startJump(): void {
