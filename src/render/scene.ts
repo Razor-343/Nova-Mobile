@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { SHIP, SHIPS } from '../content/tables';
 import { Body, SysDetail } from '../sim/game/galaxy';
+import { starOf } from '../sim/game/starView';
 import { effectivePixelRatio, getQuality, onQualityChange, profileOf } from '../core/quality';
 import { P } from '../sim/game/state';
 import { RNG, TAU, clamp, angDiff } from '../core/util';
@@ -188,7 +189,7 @@ export class World {
     const far = real ? 1e10 : 1500000; if (this.camera.far !== far) { this.camera.far = far; this.camera.updateProjectionMatrix(); }
     // Per-system procedural nebula cubemap, rendered once, plus the PMREM environment lit from it (design 4.3.6, 4.4).
     if (this.skyBuilder) {
-      this.sky = this.skyBuilder.build(skyParams(sys.seed, sys.star.color), q);
+      this.sky = this.skyBuilder.build(skyParams(sys.seed, starOf(sys).color), q);
       this.scene.background = this.sky.background; this.scene.environment = this.sky.environment; this.scene.environmentIntensity = 0.55;
     } else this.scene.background = new THREE.Color(0x03050a);
     this.stars = starfield(sys.seed); this.scene.add(this.stars);
@@ -198,7 +199,7 @@ export class World {
     this.dust.frustumCulled = false; this.scene.add(this.dust);
     // Key light from the star, coloured by its class; a cool dim fill from the other side (design 4.4).
     this.scene.add(new THREE.HemisphereLight(0x6f8fd0, 0x161a28, 0.55));
-    this.sun = new THREE.DirectionalLight(new THREE.Color(sys.star.color).lerp(new THREE.Color(0xffffff), 0.3), 2.2 + sys.star.heat * 0.5);
+    this.sun = new THREE.DirectionalLight(new THREE.Color(starOf(sys).color).lerp(new THREE.Color(0xffffff), 0.3), 2.2 + starOf(sys).heat * 0.5);
     this.scene.add(this.sun); this.scene.add(this.sun.target);
 
     for (const b of det.bodies) {
@@ -399,7 +400,7 @@ export class World {
     if (this.beltRocks && rs) { const v = rs.beltAt(ix, iz); this.beltRocks.update(ix, iz, h * 4, v?.density ?? 0, rs.shiftX, rs.shiftZ, this.clock); }
     // Star proximity: heat shimmer in post and the player hull cooking orange.
     let heat = 0;
-    if (star) { const d = Math.hypot(star.x - ix, star.z - iz) - star.radius; heat = clamp(1 - d / (star.radius * 0.9 + 600), 0, 1) * clamp(this.det.sys.star.heat / 1.2, 0.5, 1.4); heat = clamp(heat, 0, 1); }
+    if (star) { const d = Math.hypot(star.x - ix, star.z - iz) - star.radius; heat = clamp(1 - d / (star.radius * 0.9 + 600), 0, 1) * clamp(starOf(this.det.sys).heat / 1.2, 0.5, 1.4); heat = clamp(heat, 0, 1); }
     this.heat += (heat - this.heat) * Math.min(1, dt * 2);
     this.post && (this.post.heat = this.heat); hullMaterials('player').heat.value = this.heat;
     if (this.heat > 0.4) this.shake.add(0.004 * this.heat);

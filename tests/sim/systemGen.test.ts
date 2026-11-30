@@ -195,7 +195,9 @@ describe('belts that are belts (AC4)', () => {
     for (const s of wide.slice(0, 500)) for (const r of s.belts.filter(b => b.kind === 'ring')) {
       const p = s.bodies.find(b => b.id === r.parent)!; expect(isGiant(p)).toBe(true); expect(p.ring).toBe(r.id);
       expect(r.outer / p.radiusKm).toBeLessThan(2.44);
-      expect(inBelt(r, r.inner)).toBe(false);
+      // Ring membership is in km around the planet (the ring's own unit): inside the span, not inside the planet or past it.
+      expect(inBelt(r, (r.inner + r.outer) / 2)).toBe(true); expect(inBelt(r, r.inner)).toBe(true);
+      expect(inBelt(r, r.inner * 0.9)).toBe(false); expect(inBelt(r, r.outer * 1.1)).toBe(false);
     }
     expect(all.filter(s => s.belts.some(b => b.kind !== 'ring' && b.kind !== 'trojan')).length / all.length).toBeGreaterThan(0.6);
   });

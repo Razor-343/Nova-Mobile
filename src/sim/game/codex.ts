@@ -11,6 +11,7 @@
 import type { CodexEntry } from '../../content/schema';
 import { bus } from '../../core/events';
 import { galaxy, findBody, findSite } from './galaxy';
+import { starOf } from './starView';
 import { P } from './state';
 import { story } from './storyContent';
 import { gateRegion } from './storyPlaces';
@@ -35,7 +36,7 @@ export function noteScan(bodyId: string): string[] {
   if (!galaxy()[Number(bodyId.split(':')[0])]) return []; // not a seeded body id
   const b = findBody(bodyId); if (!b) return [];
   const keys = [b.kind, b.sub];
-  if (b.kind === 'star') keys.push(galaxy()[b.sysId].star.cls);
+  if (b.kind === 'star') keys.push(starOf(galaxy()[b.sysId]).codex);
   return noteCodex('scan', keys.filter(Boolean));
 }
 /** Relics sold to `buyerFaction`. */

@@ -57,6 +57,7 @@ import { FLAGSHIP } from './holdings';
 import { boardContext, boardingStep } from './arenaBoarding';
 import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
 import { isReal } from './layout';
+import { starOf } from './starView';
 import type { RealDetail, RealGameBody } from './realDetail';
 import { AUTO_CRUISE_GU, DESPAWN_GU, LOCAL_GU, REBASE_GU, RealSpace, surfaceGu } from './arenaReal';
 import { ASTRO } from '../../content/data/astro';
@@ -824,7 +825,7 @@ export class Arena {
     // star heat
     const star = this.det.bodies[0]; const sd = this.starDist(p.x, p.z);
     if (sd < star.radius * 1.5) {
-      const dmg = (1 - sd / (star.radius * 1.5)) * 60 * this.det.sys.star.heat * (st.heat ? 0.25 / st.heat : 1) * dt;
+      const dmg = (1 - sd / (star.radius * 1.5)) * 60 * starOf(this.det.sys).heat * (st.heat ? 0.25 / st.heat : 1) * dt;
       this.damage(p, dmg, null, null);
       if (P.clock - this.heatToast > 4) { this.heatToast = P.clock; this.on.toast('Hull temperature critical: too close to the star'); }
     }

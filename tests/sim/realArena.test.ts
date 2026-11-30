@@ -125,6 +125,21 @@ describe('belts, traffic and determinism', () => {
     a.player.x += patch.radius * 3; a.step(SIM_DT); a.step(SIM_DT);
     expect(a.roids.length).toBe(0);
   });
+  it('a planetary ring is a live belt: rocks and the HUD read it at mid-ring, not inside the planet or beyond the ring', () => {
+    setLayout('real');
+    const sys = galaxy().find(s => systemDetail(s.id).bodies.some(b => (b as RealGameBody).realKind === 'planet' && b.ring))!;
+    expect(sys).toBeTruthy();
+    newPlayer('Tester', sys.id, 'real'); P.hull = 1e9;
+    const a = new Arena(DEFAULT_BUDGETS); a.load(P.sys, -1); quiet(a);
+    const pl = a.det.bodies.find(b => (b as RealGameBody).realKind === 'planet' && b.ring)!;
+    const gb = a.real!.det.belts.find(g => g.belt.kind === 'ring' && a.det.bodies[g.parentIdx] === pl)!;
+    const at = (gu: number) => a.real!.beltAt(pl.x + gu, pl.z);
+    const mid = at((gb.inner + gb.outer) / 2);
+    expect(mid?.belt.id).toBe(gb.belt.id); expect(mid!.density).toBeGreaterThan(0.5);
+    expect(a.real!.view(pl.x + (gb.inner + gb.outer) / 2, pl.z).belt?.kind).toBe('ring');
+    expect(at(gb.inner * 0.9)?.belt.id).not.toBe(gb.belt.id);
+    expect(at(gb.outer * 1.1)?.belt.id).not.toBe(gb.belt.id);
+  });
   it('NPCs ride the body they are near instead of drifting off at orbital speed', () => {
     const a = realStart(); quiet(a);
     // A moon or planet that is not the frame body moves through the arena; a ship parked beside it keeps its distance.

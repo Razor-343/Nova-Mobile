@@ -372,9 +372,10 @@ export function zoneAt(b: Boundaries, rAU: number): Zone {
   return 'interstellar';
 }
 
-/** True when an orbit radius (AU, around the star) lies inside a belt's ring and outside its gaps. */
+/** True when a radius lies inside a belt's ring and outside its gaps: AU around the star, or km around the planet for
+ *  planetary rings (the belt's own unit). */
 export function inBelt(belt: Belt, a: number): boolean {
-  if (belt.kind === 'ring' || a < belt.inner || a > belt.outer) return false;
+  if (a < belt.inner || a > belt.outer) return false;
   return !belt.gaps.some(([c, w]) => Math.abs(a - c) < w);
 }
 
