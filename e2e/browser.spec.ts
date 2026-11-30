@@ -108,12 +108,12 @@ test('fly, dock, save, reload and continue restores the same game', async ({ pag
   await page.waitForFunction(() => (window as any).__game.world.context.kind === 'body');
   await page.locator('#k-ctx').click();
   await expect(page.locator('#overlay button[data-a="depart"]')).toBeVisible();
-  const before = await page.evaluate(() => { const P = (window as any).__game.P(); return { credits: P.credits, day: P.day, sys: P.sys, name: P.name }; });
+  const before = await page.evaluate(() => { const P = (window as any).__game.P(); return { credits: P.credits, epoch: P.gclock.epoch, sys: P.sys, name: P.name }; });
   await page.locator('#overlay button[data-a="depart"]').click(); // saves
   await page.reload();
   await page.getByText('Continue').click();
   await page.waitForFunction(() => (window as any).__game);
-  const after = await page.evaluate(() => { const P = (window as any).__game.P(); return { credits: P.credits, day: P.day, sys: P.sys, name: P.name }; });
+  const after = await page.evaluate(() => { const P = (window as any).__game.P(); return { credits: P.credits, epoch: P.gclock.epoch, sys: P.sys, name: P.name }; });
   expect(after).toEqual(before);
   expect((await state()).tick).toBeGreaterThan(0);
   expect(errors).toEqual([]);

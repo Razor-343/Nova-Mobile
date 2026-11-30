@@ -9,6 +9,7 @@ import { controlKey } from './living';
 import { P } from './state';
 import { pushNews } from './news';
 import { addEvent } from './worldEvents';
+import { gameDay } from '../clock';
 
 const isPirate = (f: string) => !!FACTION[f]?.pirate;
 /** Enemy lists are one-directional in the data, so either side naming the other counts as war. */
@@ -148,7 +149,7 @@ export function applyWarEffort(sys: number, faction: string, amount: number): vo
   if (!P || !Number.isInteger(sys) || !Number.isFinite(amount) || !FACTION[faction]) return;
   const cl = claimants(sys); if (!cl || !cl.includes(faction)) return;
   setControl(sys, faction, controlOf(sys, faction) + clamp(amount, -30, 30));
-  checkFlip(sys, P.day, true);
+  checkFlip(sys, gameDay(), true);
   refreshOwnership(sys);
 }
 
@@ -167,5 +168,5 @@ export function claimSystems(systems: readonly number[], faction: string, text: 
     P.diff.strength[controlKey(sys, faction)] = capOf(faction);
     refreshOwnership(sys);
   }
-  if (first >= 0) pushNews({ day: P.day, kind: 'war', sys: first, text });
+  if (first >= 0) pushNews({ day: gameDay(), kind: 'war', sys: first, text });
 }

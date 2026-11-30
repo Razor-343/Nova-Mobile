@@ -1,6 +1,7 @@
 // Save storage: IndexedDB (localStorage fallback), three rolling autosave slots plus one manual slot,
 // corrupt-save quarantine, and export/import. The synchronous save()/load() facade at the bottom is what the game calls.
 import { P, setPlayer, Player } from '../sim/game/state';
+import { dayAt, pulse } from '../sim/clock';
 import { migrateSave } from './migrate';
 import {
   AUTO_SLOTS, MANUAL_SLOT, SLOTS, SlotName, KEY_PREFIX, LEGACY_KEY, CORRUPT_PREFIX, slotKey,
@@ -150,7 +151,7 @@ export class SaveManager {
     for (const slot of SLOTS) {
       const raw = await this.kv.get(slotKey(slot)); if (raw === null) continue;
       const rec = parseRecord(raw); const p = rec ? migrateSave(rec.player) : null;
-      out.push({ slot, savedAt: rec?.savedAt ?? 0, name: p?.name ?? '?', day: p?.day ?? 0, credits: p?.credits ?? 0, ship: p?.ship ?? '', valid: !!p });
+      out.push({ slot, savedAt: rec?.savedAt ?? 0, name: p?.name ?? '?', day: p ? dayAt(p.gclock.epoch, p.gclock.seen) : 0, credits: p?.credits ?? 0, ship: p?.ship ?? '', valid: !!p });
     }
     return out;
   }
@@ -196,12 +197,14 @@ export function saveManager(): SaveManager | null { return manager; }
  */
 export function save() {
   if (!P || !(P.hull > 0)) return;
+  pulse();
   try { localStorage.setItem(LEGACY_KEY, JSON.stringify(makeEnvelope(P, 'legacy', Date.now()))); cachedHas = true; } catch { /* storage may be unavailable */ }
   last = null;
   manager?.autosave(P).then(() => { cachedHas = true; }, () => { /* keep the legacy copy */ });
 }
 export async function saveManual(): Promise<boolean> {
   if (!P || !(P.hull > 0) || !manager) return false;
+  pulse();
   try { await manager.saveManual(P); cachedHas = true; return true; } catch { return false; }
 }
 

@@ -19,6 +19,7 @@ import { bus } from '../src/core/events';
 import { story } from '../src/sim/game/storyContent';
 import { CAMPAIGN } from '../src/content/campaign/missions';
 import { CODEX_ROUTE_ONLY } from '../src/content/data/exploration';
+import { gameDay, setGameDay } from '../src/sim/clock';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 beforeEach(() => { newPlayer('Tester', 0); X.resetExploration(); E.resetEndgame(); X.setScanStrengthBonus(null); });
@@ -120,9 +121,9 @@ describe('investigating and rewards', () => {
     P.cargo = { food: stats().cargo }; // full hold
     expect(X.investigate(c2.id).relics).toBe(0);
   });
-  it('a rift costs hull but never kills, and burns a day for the caller to spend', () => {
+  it('a rift costs hull but never kills, and no finding skips the galaxy clock', () => {
     const c = reveal(x => x.def.id === 'a_rift'); P.hull = 5;
-    const f = X.investigate(c.id); expect(f.days).toBe(1); expect(P.hull).toBeGreaterThanOrEqual(1); expect(f.hull).toBe(4);
+    const f = X.investigate(c.id); expect(f.days).toBe(0); expect(P.hull).toBeGreaterThanOrEqual(1); expect(f.hull).toBe(4);
   });
   it('a ghost signal reveals contacts in nearby systems', () => {
     const c = reveal(x => x.def.id === 'a_ghost');
@@ -196,7 +197,7 @@ describe('void storms', () => {
     const gate = gateRegion()[0]; const stormDay = Array.from({ length: 200 }, (_, i) => i + 1).find(d => X.voidStorm(gate, d) > 0)!;
     const clearDay = Array.from({ length: 200 }, (_, i) => i + 1).find(d => X.voidStorm(gate, d) === 0)!;
     for (const [day, drains] of [[stormDay, true], [clearDay, false]] as const) {
-      newPlayer('Tester', 0); P.sys = gate; P.pos = null; P.day = day; P.hull = 1e9;
+      newPlayer('Tester', 0); P.sys = gate; P.pos = null; setGameDay(day); P.hull = 1e9;
       const a = new Arena(DEFAULT_BUDGETS); a.on.toast = () => { }; a.load(gate, -1);
       const max = a.player.st.shieldMax; expect(max).toBeGreaterThan(0);
       a.player.shield = max; for (let i = 0; i < STORY_TICKS * 4; i++) a.step(SIM_DT);
@@ -213,7 +214,7 @@ describe('endgame unlock', () => {
     P.story.ending = null; P.story.act = 3; expect(E.endgameUnlocked()).toBe(false); // act III alone is not the end
   });
   it('a stronghold needs the rank as well', () => {
-    P.story.ending = 'seal'; const site = E.strongholdsOfWeek(E.weekOf(P.day))[0];
+    P.story.ending = 'seal'; const site = E.strongholdsOfWeek(E.weekOf(gameDay()))[0];
     expect(E.activeStronghold(site.sys)).toBeNull(); expect(E.strongholdBoard().every(r => !r.rankOk)).toBe(true);
     P.xp.combat = 1e7; expect(E.activeStronghold(site.sys)?.def.id).toBe(site.def.id);
     expect(E.strongholdBoard().every(r => r.rankOk)).toBe(true);
@@ -258,7 +259,7 @@ describe('weekly stronghold rotation', () => {
 describe('stronghold in the arena', () => {
   const arenaAt = (sys: number): Arena => { P.sys = sys; P.pos = null; P.hull = 1e9; const a = new Arena(DEFAULT_BUDGETS); a.on.toast = () => { }; a.load(sys, -1); return a; };
   it('spawns the boss and escorts only while the endgame is open and rank is met; killing the boss clears and pays it', () => {
-    const site = E.strongholdsOfWeek(E.weekOf(P.day))[0];
+    const site = E.strongholdsOfWeek(E.weekOf(gameDay()))[0];
     let a = arenaAt(site.sys); expect(a.ships.some(s => s.name === site.def.bossName)).toBe(false); // locked
     newPlayer('Tester', 0); P.story.ending = 'seal'; a = arenaAt(site.sys); expect(a.ships.some(s => s.name === site.def.bossName)).toBe(false); // rank
     newPlayer('Tester', 0); P.story.ending = 'seal'; P.xp.combat = 1e7;
@@ -335,8 +336,8 @@ describe('weekly board', () => {
 });
 
 describe('saves (no version bump)', () => {
-  it('this feature adds no migration of its own: the chain ends at the v8 of ISL-52', () => {
-    expect(SAVE_VERSION).toBe(8); expect(MIGRATIONS.length).toBe(7);
+  it('this feature adds no migration of its own: the chain ends at the v9 galaxy clock of ISL-65', () => {
+    expect(SAVE_VERSION).toBe(9); expect(MIGRATIONS.length).toBe(8);
   });
   it('a save without any exploration or endgame keys loads, with nothing discovered and the endgame locked', () => {
     const raw = JSON.parse(JSON.stringify(P)); for (const k of Object.keys(raw.looted)) if (k.startsWith('xp:')) delete raw.looted[k];

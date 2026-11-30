@@ -105,12 +105,20 @@ export const WAGES = { dismissAfter: 3 };
 export const TICK = { catchUpCap: 60 };
 
 /**
+ * While the app is closed (Addendum D1): the galaxy keeps running on the wall clock, but docked crew are on leave and nothing
+ * hostile touches an unattended ship. An absence is any gap of at least `minGapDays` galaxy days between two looks at the game.
+ * Wages and storage rent are charged for at most the last `chargeDays` days of an absence; no unpaid-day counters run, so nobody
+ * quits and no goods are impounded while the pilot is away.
+ */
+export const AWAY = { minGapDays: 1, chargeDays: 3 };
+
+/**
  * Balance sim (design 10.3, scripts/balance-sim.ts). Prices, depth, offers, bounties, ship costs, fuel, repairs, fees
  * and insurance come from the live game code; the numbers below are only the parts the headless agents abstract:
  * how long things take, how much ore a laser cuts, and what a fight costs. DAYS_PER_HOUR maps sim days to play time.
  */
 export const BALANCE = {
-  /** Game days per hour played: a jump costs 1 + distance/90 days (about 2), and a focused hour is ~15 jumps. */
+  /** Game days per hour played: a jump costs 1 + distance/90 days (about 2), and a focused hour is ~15 jumps. (The live game now runs 24 days per real hour, sim/clock.ts; this abstraction is the balance sim's own.) */
   daysPerHour: 30,
   hours: 30,
   dockDays: 2.2,              // in-system flight to a station, docking and the trade screens (about 4 minutes)

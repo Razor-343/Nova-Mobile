@@ -8,6 +8,7 @@ import { contestedSystems, controlOf, systemOwner, trafficFaction, applyWarEffor
 import { syncWorld } from '../../src/sim/game/worldTick';
 import { galaxy, allSites, systemDetail, price } from '../../src/sim/game/galaxy';
 import { fresh, lawfulFront, pirateFront } from './helpers';
+import { gameDay, setGameDay } from '../../src/sim/clock';
 
 beforeEach(() => { fresh(); });
 
@@ -37,14 +38,14 @@ describe('control flips', () => {
   it('war effort past the flip margin changes the owner, traffic, sites, prices and yards, and makes news', () => {
     const { sys, owner, enemy } = lawfulFront();
     const site = allSites(sys).find(s => s.faction === owner && s.services.includes('market'))!;
-    const before = price(site, 'arms', P.day);
+    const before = price(site, 'arms', gameDay());
     applyWarEffort(sys, owner, -30); applyWarEffort(sys, enemy, 30);
     expect(systemOwner(sys)).toBe(enemy); expect(trafficFaction(sys)).toBe(enemy);
     expect(P.diff.owner[String(sys)]).toBe(enemy);
     expect(site.faction).toBe(enemy);
     const flip = P.news.find(n => n.kind === 'war')!; expect(flip.text).toContain(galaxy()[sys].name); expect(flip.sys).toBe(sys); expect(flip.text).toContain(FACTION[enemy].short);
     expect(P.worldEvents.some(e => e.sys === sys && e.kind === 'war')).toBe(true);
-    expect(price(site, 'arms', P.day)).not.toBe(before);
+    expect(price(site, 'arms', gameDay())).not.toBe(before);
     // The seeded owner takes it back: the override is dropped, not stored.
     applyWarEffort(sys, enemy, -30); applyWarEffort(sys, owner, 30); applyWarEffort(sys, owner, 30);
     expect(systemOwner(sys)).toBe(owner); expect(P.diff.owner[String(sys)]).toBeUndefined(); expect(site.faction).toBe(owner);
@@ -88,10 +89,10 @@ describe('control flips', () => {
 });
 
 describe('daily war tick', () => {
-  const run = (days: number) => { fresh(); for (let d = 2; d <= days; d++) { P.day = d; syncWorld(); } return JSON.stringify({ diff: P.diff, news: P.news, ev: P.worldEvents }); };
+  const run = (days: number) => { fresh(); for (let d = 2; d <= days; d++) { setGameDay(d); syncWorld(); } return JSON.stringify({ diff: P.diff, news: P.news, ev: P.worldEvents }); };
   it('is deterministic from seed, day and diff', () => { expect(run(200)).toBe(run(200)); });
   it('moves control and flips systems over months, with siege news', () => {
-    fresh(); for (let d = 2; d <= 900; d++) { P.day = d; syncWorld(); }
+    fresh(); for (let d = 2; d <= 900; d++) { setGameDay(d); syncWorld(); }
     expect(Object.keys(P.diff.strength).length).toBeGreaterThan(10);
     expect(Object.keys(P.diff.owner).length).toBeGreaterThan(0);
     for (const k in P.diff.strength) { expect(P.diff.strength[k]).toBeGreaterThanOrEqual(0); expect(P.diff.strength[k]).toBeLessThanOrEqual(100); }
@@ -104,7 +105,7 @@ describe('daily war tick', () => {
     expect(challengers(sys)[0].faction).not.toBe(systemOwner(sys));
   });
   it('a weekly bulletin names the closest front', () => {
-    fresh(); for (let d = 2; d <= 120; d++) { P.day = d; syncWorld(); }
+    fresh(); for (let d = 2; d <= 120; d++) { setGameDay(d); syncWorld(); }
     expect(P.news.some(n => n.kind === 'war' && n.text.startsWith('Front line'))).toBe(true);
   });
 });

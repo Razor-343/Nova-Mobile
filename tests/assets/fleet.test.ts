@@ -12,8 +12,9 @@ import {
   assignCaptain, buyShipParked, crewById, escortCap, jobCap, jobCount, ownedShip, parkedShipQuote, releaseEscort, removeCaptain, roleBlock, setFleetRole, stopJob, storeAt, boardCrew,
 } from '../../src/sim/game/assets';
 import { FLAGSHIP } from '../../src/sim/game/holdings';
+import { advanceGameDays } from '../../src/sim/clock';
 
-const advance = (days: number) => { for (let i = 0; i < days; i++) { P.day += 1; syncWorld(); } };
+const advance = (days: number) => { for (let i = 0; i < days; i++) { advanceGameDays(1); syncWorld(); } };
 /** A parked skiff with a hired pilot as captain, ready for a role. */
 function captained(site: Site, hull = 'skiff'): string {
   expect(buyShipParked(site, hull, parkedShipQuote(SHIP[hull], site.tech)).ok).toBe(true);
@@ -90,7 +91,7 @@ describe('B3 off-screen results are deterministic for a seed and day range', () 
     storeAt(a.id).cargo.ferrous = 90; storeAt(b.id);
     const h = captained(site); setFleetRole(site, h, 'hauler', { from: a.id, to: b.id });
     const p = captained(site); setFleetRole(site, p, 'patrol'); const s = captained(site); setFleetRole(site, s, 'scout');
-    for (const d of stepDays) { P.day += d; syncWorld(); }
+    for (const d of stepDays) { advanceGameDays(d); syncWorld(); }
     return snapshot();
   };
   it('the same seed and days give the same results', () => { expect(scenario([30])).toBe(scenario([30])); });

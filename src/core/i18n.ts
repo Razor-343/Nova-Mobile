@@ -102,6 +102,7 @@ addLocale('en', {
   'start.welcome': 'Welcome, {name}. You own a Skiff and 6,000 credits.',
   'start.dockHint': 'Fly to the station ahead and press DOCK to find work.',
   'start.arrived': 'Arrived in {system}',
+  'start.awayReturn': 'Welcome back. {days} galaxy days passed while you were away ({time}). Your crew were on leave and no one touched your ships.',
   'start.saveRestored': 'A damaged save was set aside and an earlier one restored.',
   // tutorial (design 7.1): every instruction is one sentence
   'tut.skip': 'Skip tutorial', 'tut.mentor': 'Mentor', 'tut.coach': 'Tutorial',

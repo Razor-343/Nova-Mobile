@@ -10,6 +10,7 @@ import { P, addCargo, cargoFree, addCredits, adjustRep, localFaction, stats } fr
 import { syncWorld } from './worldTick';
 import { allChains } from './storyContent';
 import { applyEffects, meets, playerReason, storyGated, EffectReport } from './story';
+import { gameDay } from '../clock';
 
 export type ChainWhere = EventChain['where'];
 
@@ -68,7 +69,7 @@ export function chainView(id: string): ChainView | null {
 export function startChain(id: string): ChainView | null {
   if (P.story.chains[id]) return chainView(id);
   const c = byId(id); if (!c || P.story.seen.includes(id) || !meets(c.requires, P)) return null;
-  P.story.chains[id] = { step: c.start, seed: hashStr(`chain|${GALAXY_SEED}|${id}|${P.day}|${P.story.seen.length}`) };
+  P.story.chains[id] = { step: c.start, seed: hashStr(`chain|${GALAXY_SEED}|${id}|${gameDay()}|${P.story.seen.length}`) };
   return chainView(id);
 }
 
@@ -87,7 +88,7 @@ export function applyOutcome(o: ChainOutcome, r: RNG): OutcomeReport {
   if (o.data) { const v = Math.round(r.int(o.data[0], o.data[1]) * (1 + st.probes * 0.25)); P.data += v; rep.data = v; }
   if (o.rep) { const f = o.rep[0] === 'local' ? localFaction() : o.rep[0]; if (FACTION[f]) { adjustRep(f, o.rep[1]); rep.rep = { faction: f, delta: o.rep[1] }; } }
   if (o.fuel) { const v = Math.min(st.fuelMax - P.fuel, o.fuel); P.fuel += v; rep.fuel = v; }
-  if (o.days) { P.day += o.days; rep.days = o.days; syncWorld(); }
+  // `o.days` is flavour text now: the galaxy clock runs on the wall clock and no outcome can skip it (ISL-65, Addendum D1).
   if (o.effects) rep.effects = applyEffects(o.effects);
   return rep;
 }

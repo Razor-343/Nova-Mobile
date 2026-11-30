@@ -11,6 +11,7 @@ import { Site, galaxy } from './galaxy';
 import { P, Mission, addCredits, adjustRep, logLine, stats, hasIllegal } from './state';
 import { pushNews } from './news';
 import { systemOwner } from './war';
+import { gameDay } from '../clock';
 
 export type CrimeKind = 'smuggling' | 'assault' | 'murder' | 'boarding' | 'trespass' | 'evasion' | 'fraud';
 export type ScanOption = 'comply' | 'bribe' | 'run' | 'dump';
@@ -30,7 +31,7 @@ const BY_RANK: LegalStatus[] = ['clean', 'suspect', 'wanted', 'kos'];
 const lawful = (f: string) => !!FACTION[f] && !FACTION[f].pirate;
 const short = (f: string) => FACTION[f]?.short ?? f;
 export const corruption = (f: string) => CORRUPTION[f] ?? (FACTION[f]?.pirate ? CORRUPTION.pirate : CORRUPTION.default);
-export const fakeActive = () => P.fakeUntil > P.day;
+export const fakeActive = () => P.fakeUntil > gameDay();
 
 function repStatus(rep: number): LegalStatus { return rep <= LAW.kosRep ? 'kos' : rep <= LAW.wantedRep ? 'wanted' : rep < LAW.suspectRep ? 'suspect' : 'clean'; }
 function bountyStatus(b: number): LegalStatus { return b >= LAW.kosBounty ? 'kos' : b >= LAW.wantedBounty ? 'wanted' : b >= LAW.suspectBounty ? 'suspect' : 'clean'; }
@@ -71,7 +72,7 @@ export function commitCrime(kind: CrimeKind, faction: string, sysId: number, vic
   logLine(`${short(faction)} bounty +${cr(add)} (${kind})`);
   if (RANK[after] > RANK[before] && RANK[after] >= RANK.wanted) {
     const where = galaxy()[sysId]?.name;
-    pushNews({ day: P.day, kind: 'law', sys: Number.isInteger(sysId) ? sysId : undefined,
+    pushNews({ day: gameDay(), kind: 'law', sys: Number.isInteger(sysId) ? sysId : undefined,
       text: `${short(faction)} authorities post a ${cr(P.bounty[faction])} bounty on ${P.name}${where ? `, last seen in ${where}` : ''}${after === 'kos' ? '. Patrols are cleared to fire on sight.' : '.'}` });
   }
 }
@@ -115,7 +116,7 @@ export function bribe(faction: string, site: Site): string {
   if (!lawful(faction)) return 'Nobody here keeps records worth bribing.';
   const t = bribeTerms(faction, b);
   if (P.credits < t.cost) return `The clerk wants ${cr(t.cost)}. You cannot cover it.`;
-  const roll = new RNG(`bribe|${site.id}|${faction}|${P.day}|${b}`).next();
+  const roll = new RNG(`bribe|${site.id}|${faction}|${gameDay()}|${b}`).next();
   if (roll < t.chance) {
     addCredits(-t.cost); delete P.bounty[faction];
     logLine(`Bribed a ${short(faction)} official (${cr(t.cost)})`);
@@ -130,7 +131,7 @@ export function bribe(faction: string, site: Site): string {
 export function buyFakeTransponder(site: Site): string {
   if (!site.services.includes('black')) return 'Nobody here sells that kind of hardware.';
   if (P.credits < LAW.fakeCost) return `A fake transponder costs ${cr(LAW.fakeCost)}. You cannot cover it.`;
-  addCredits(-LAW.fakeCost); P.fakeUntil = Math.max(P.fakeUntil, P.day) + LAW.fakeDays;
+  addCredits(-LAW.fakeCost); P.fakeUntil = Math.max(P.fakeUntil, gameDay()) + LAW.fakeDays;
   logLine('Bought a fake transponder');
   return `New transponder codes installed. Lawful scanners will read a clean record until day ${P.fakeUntil}, unless someone looks closely.`;
 }
