@@ -124,7 +124,7 @@ export function estimateTrip(from: Vec2, dest: string, wells: Well[], maxS = 360
   const env: CruiseEnv = { wells, dest, heading: [1, 0], hostileKm: Infinity };
   let s: CruiseState = { ...newCruise(from), mode: 'charging' }, t = 0, event: CruiseEvent = null;
   while (t < maxS) {
-    const dt = 0.1;
+    const dt = 0.1;   // numerics: integration step, s
     const r = cruiseStep(s, env, dt); s = r.state; t += dt;
     if (r.event && r.event !== 'engaged') { event = r.event; break; }
   }

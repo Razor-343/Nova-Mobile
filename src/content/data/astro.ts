@@ -28,7 +28,7 @@ export const ASTRO = {
   whiteDwarf: { mass: 0.6, radius: 0.0126, teffRange: [5000, 20000] } as const,
   /** Neutron star mass (solar) and radius (km): Lattimer & Prakash 2004, Özel & Freire 2016. */
   neutronStar: { mass: 1.4, radiusKm: 12, teffRange: [1e5, 1e6] } as const,
-  /** Red giant: progenitor mass range (solar), radius range (solar radii), luminosity range (solar). Arcturus, Aldebaran. */
+  /** Red giant (class K III): progenitor mass range (solar), radius range (solar radii), luminosity range (solar), T_eff (K). Arcturus, Aldebaran. */
   redGiant: { mass: [0.8, 2.5], radius: [10, 45], lum: [50, 450], teff: [3900, 4600] } as const,
   /** Star colours by effective temperature (K): blackbody sRGB, Charity (2001) "What color are the stars?". */
   starColors: [[2600, 0xffb46b], [3200, 0xffc38a], [3900, 0xffd2a1], [4500, 0xffdcb4], [5300, 0xffe7cc], [5800, 0xfff4ea],
@@ -153,6 +153,8 @@ export const ASTRO = {
   /** Dense mining patches per belt and their angular half-extent (degrees). Families and collisional clumps (Nesvorný 2015). */
   miningPatches: [2, 5] as readonly number[],
   miningPatchHalfAngleDeg: 4,
+  /** Share of patches made of the belt's main composition (asteroid families share one parent's composition: Nesvorný 2015). */
+  patchMainCompShare: 0.7,
   /** Dwarf planets in a belt [min, max] (Ceres in the main belt; Pluto, Haumea, Makemake, Eris beyond Neptune) and their mass, Earth masses. */
   dwarfPlanets: { main: [0, 1], kuiper: [1, 4] } as const,
   dwarfMass: [1e-4, 3e-3] as readonly number[],
@@ -168,8 +170,8 @@ export const ASTRO = {
   // ---- boundaries: astro-boundaries.md
   /** Solar heliopause distance in AU (Voyager 1: 121.6 AU, Voyager 2: 119 AU). */
   heliopauseSunAU: 120,
-  /** Hot-star wind momentum: Pi = hotWind[0] * (L / 1e5)^hotWind[1] in solar units (Kudritzki & Puls 2000; Vink et al. 2001). */
-  hotWind: [2.5e8, 1.8] as readonly number[],
+  /** Hot-star wind momentum: Pi = hotWind[0] * (L / hotWind[1])^hotWind[2] in solar units (Kudritzki & Puls 2000; Vink et al. 2001). */
+  hotWind: [2.5e8, 1e5, 1.8] as readonly number[],
   /** Heliopause may not exceed this share of the gravitational edge (the wind bubble stays inside the star's reach). */
   heliopauseMaxFrac: 0.5,
   /** Outer Oort cloud edge for the Sun, AU: where the Galactic tide strips comets (Oort 1950; Dones et al. 2004). */
@@ -186,7 +188,7 @@ export const ASTRO = {
   cruiseRate: 0.35,
   cruiseMaxC: 2000,
   /** Effective well distance divides by (M / M_earth)^cruiseWellExp, so stars slow you from much further out. */
-  cruiseWellExp: 1/5,
+  cruiseWellExp: 1 / 5,
   /** Mass lock: the drive cannot charge within this many km of a station or ship's hull. */
   cruiseMassLockKm: 2000,
   /** Arrival, and the drop-out zone of any body you close on: this many km or this many body radii, whichever is larger. */
@@ -224,7 +226,7 @@ export const ASTRO_DOCS: Record<AstroKey, string> = {
   hillStableFrac: MO, rocheCoeff: MO, satelliteMassFrac: MO, moonCount: MO, rockyMoonChance: MO, rockyMoonMassFrac: MO, moonPeriodRatio: MO, moonFirstRadii: MO,
   ringRadii: MO, giantRingChance: MO, moonEccSigma: MO, moonInclSigmaDeg: MO, giantMoonShare: MO,
   mainBeltEdges: BE, kirkwoodGaps: BE, kirkwoodHalfWidth: BE, trojanHalfAngleDeg: BE, trojanRadialFrac: BE, trojanCoreFrac: BE, beltEcc: BE, kuiperEdges: BE, debrisDiscFrac: BE,
-  scatteredPeri: BE, scatteredOuterAU: BE, mainBeltChance: BE, kuiperChance: BE, miningPatches: BE, miningPatchHalfAngleDeg: BE, dwarfPlanets: BE, dwarfMass: BE,
+  scatteredPeri: BE, scatteredOuterAU: BE, mainBeltChance: BE, kuiperChance: BE, miningPatches: BE, miningPatchHalfAngleDeg: BE, patchMainCompShare: BE, dwarfPlanets: BE, dwarfMass: BE,
   comets: BE, cometPeriFrost: BE, cometEcc: BE, dwarfEccSigma: BE, cometRadiusKm: BE,
   heliopauseSunAU: BO, hotWind: BO, heliopauseMaxFrac: BO, gravEdgeSunAU: BO, planetZoneMargin: BO,
   minBodyPx: SC,

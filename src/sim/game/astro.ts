@@ -28,7 +28,7 @@ export function stellarRadius(mass: number): number {
 }
 
 /** Effective temperature (K) from luminosity and radius (Stefan-Boltzmann, scaled to the Sun). */
-export function teff(lum: number, radius: number): number { return ASTRO.sunTeff * Math.pow(lum / (radius * radius), 0.25); }
+export function teff(lum: number, radius: number): number { return ASTRO.sunTeff * Math.pow(lum / (radius * radius), 0.25); }   // numerics: Stefan-Boltzmann fourth root
 
 /** Main-sequence lifetime (Gyr): fuel (mass) over burn rate (luminosity), scaled to the Sun's 10 Gyr. */
 export function lifetimeGyr(mass: number): number { return ASTRO.sunLifetimeGyr * mass / luminosity(mass); }
@@ -40,7 +40,7 @@ export function starColor(T: number): number {
   for (let i = 1; i < c.length; i++) if (T < c[i][0]) {
     const f = (T - c[i - 1][0]) / (c[i][0] - c[i - 1][0]), a = c[i - 1][1], b = c[i][1];
     const ch = (s: number) => Math.round(((a >> s) & 255) * (1 - f) + ((b >> s) & 255) * f) << s;
-    return ch(16) | ch(8) | ch(0);
+    return ch(16) | ch(8) | ch(0);   // numerics: RGB byte shifts
   }
   return c[c.length - 1][1];
 }
@@ -62,7 +62,7 @@ export function imfMass(u: number, lo = ASTRO.starMassRange[0], hi = ASTRO.starM
   for (const s of segs) {
     if (x > s.w && s !== segs[segs.length - 1]) { x -= s.w; continue; }
     const f = Math.min(1, x / s.w), e = 1 - s.al;
-    return Math.pow(Math.pow(s.a, e) + f * (Math.pow(s.b, e) - Math.pow(s.a, e)), 1 / e);
+    return Math.min(hi, Math.max(lo, Math.pow(Math.pow(s.a, e) + f * (Math.pow(s.b, e) - Math.pow(s.a, e)), 1 / e)));
   }
   return lo;
 }
@@ -70,7 +70,7 @@ const powInt = (a: number, b: number, alpha: number) => { const e = 1 - alpha; r
 
 /** Expected share of each main-sequence class under the IMF (for statistical tests). */
 export function imfClassShares(): Record<SpecClass, number> {
-  const out = { M: 0, K: 0, G: 0, F: 0, A: 0, B: 0, O: 0 }, N = 20000;
+  const out = { M: 0, K: 0, G: 0, F: 0, A: 0, B: 0, O: 0 }, N = 20000;   // numerics: quadrature points
   for (let i = 0; i < N; i++) out[specClass(imfMass((i + 0.5) / N))] += 1 / N;
   return out;
 }
@@ -114,7 +114,7 @@ export function habitableZone(lum: number): [number, number] {
   const [si, so] = ASTRO.hzSeff; return [Math.sqrt(lum / si), Math.sqrt(lum / so)];
 }
 /** Zero-albedo equilibrium temperature (K) at a AU. */
-export const equilibriumTemp = (lum: number, aAU: number) => ASTRO.teqAt1AU * Math.pow(lum, 0.25) / Math.sqrt(aAU);
+export const equilibriumTemp = (lum: number, aAU: number) => ASTRO.teqAt1AU * Math.pow(lum, 0.25) / Math.sqrt(aAU);   // numerics: fourth root
 
 /** Planet radius (Earth radii) from mass (Earth masses), Chen & Kipping (2017). */
 export function planetRadius(massE: number): number {
@@ -137,13 +137,13 @@ export const resonanceOuter = (aG: number, ratio: number) => aG * Math.pow(ratio
 /** Distances of L1..L5 for a secondary of mass ratio mu = m/(M+m) at separation a. L1-L3 on the line, L4/L5 at +-60 degrees. */
 export function lagrange(a: number, mu: number): { L1: number; L2: number; L3: number; L45: number } {
   const h = Math.cbrt(mu / 3);
-  return { L1: a * (1 - h), L2: a * (1 + h), L3: a * (1 + 5 * mu / 12), L45: a };
+  return { L1: a * (1 - h), L2: a * (1 + h), L3: a * (1 + 5 * mu / 12), L45: a };   // numerics: series expansion in mu (Murray & Dermott 1999, 3.8)
 }
 
 /** Solve Kepler's equation M = E - e sin E for the eccentric anomaly (Newton iteration). */
 export function eccentricAnomaly(M: number, e: number): number {
-  let E = e < 0.8 ? M : Math.PI;
-  for (let i = 0; i < 30; i++) { const d = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E)); E -= d; if (Math.abs(d) < 1e-12) break; }
+  let E = e < 0.8 ? M : Math.PI;   // numerics: starting guess (Danby 1988)
+  for (let i = 0; i < 30; i++) { const d = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E)); E -= d; if (Math.abs(d) < 1e-12) break; }   // numerics: Newton iterations
   return E;
 }
 /** Position in the orbital plane (same unit as a) at time t (s) for an ellipse with periapsis argument w and mean anomaly M0 at t=0. */
@@ -159,8 +159,8 @@ export function orbitPos(a: number, e: number, w: number, M0: number, period: nu
 
 /** Stellar wind momentum flux relative to the Sun: coronal winds scale with surface area; hot stars with L (radiative driving). */
 export function windMomentum(lum: number, radius: number): number {
-  const [k, p] = ASTRO.hotWind;
-  return Math.max(radius * radius, k * Math.pow(lum / 1e5, p));
+  const [k, l0, p] = ASTRO.hotWind;
+  return Math.max(radius * radius, k * Math.pow(lum / l0, p));
 }
 /** Gravitational edge (AU): where the Galactic tide wins, scaling as the Hill radius with M^(1/3). */
 export const gravitationalEdge = (totalMass: number) => ASTRO.gravEdgeSunAU * Math.cbrt(totalMass);

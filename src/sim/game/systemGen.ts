@@ -94,7 +94,7 @@ function drawStar(r: RNG, id: string, name: string, mass?: number, age?: number)
   if (ageGyr < life * (1 + ASTRO.giantPhaseFrac)) {
     const g = ASTRO.redGiant, T = between(r, g.teff), L = logUniform(r, g.lum);
     const R = Math.sqrt(L) * Math.pow(ASTRO.sunTeff / T, 2);          // Stefan-Boltzmann: L = R^2 T^4
-    return mk('giant', (T < 4200 ? 'K' : 'G') + ' III', 'Red giant', Math.min(g.mass[1], Math.max(g.mass[0], m)), L, R, T);
+    return mk('giant', 'K III', 'Red giant', Math.min(g.mass[1], Math.max(g.mass[0], m)), L, R, T);
   }
   if (m < ASTRO.neutronStarMinMass) {
     const w = ASTRO.whiteDwarf, T = logUniform(r, w.teffRange);
@@ -106,7 +106,7 @@ function drawStar(r: RNG, id: string, name: string, mass?: number, age?: number)
 
 /** The primary star of a system seed. Exported so the galaxy layer can show the same star the system generator builds. */
 export function primaryStar(seed: number, name = ''): Star { return drawStar(starRng(seed), `${seed}:s0`, name); }
-const starRng = (seed: number) => new RNG((hashStr('isl63-star') ^ Math.imul(seed, 2654435761)) >>> 0 || 1);
+const starRng = (seed: number) => new RNG(hashStr(`isl63-star:${seed}`));
 
 // ---------------------------------------------------------------- the generator
 
@@ -125,7 +125,7 @@ export function generateRealSystem({ id, seed, name }: SystemInput): RealSystem 
   const sr = starRng(seed);
   const primary = drawStar(sr, `${id}:s0`, name);
   // Generation after the primary uses its own stream, so adding a draw here never changes which star the galaxy shows.
-  const r = new RNG((hashStr('isl63-sys') ^ Math.imul(seed, 2246822519)) >>> 0 || 1);
+  const r = new RNG(hashStr(`isl63-sys:${seed}`));
   const stars: Star[] = [primary];
   const bodies: RBody[] = [], belts: Belt[] = [], lpts: LPoint[] = [];
 
@@ -139,7 +139,7 @@ export function generateRealSystem({ id, seed, name }: SystemInput): RealSystem 
     const q = between(r, ASTRO.binaryMassRatio);
     const m2 = Math.max(ASTRO.starMassRange[0], q * progenitor);
     const comp = drawStar(r, `${id}:s1`, `${name} B`, m2, primary.ageGyr);
-    const pDays = Math.pow(10, logP), total = primary.mass + comp.mass;
+    const pDays = 10 ** logP, total = primary.mass + comp.mass;
     const e = pDays < ASTRO.binaryCircularDays ? 0 : r.range(0, ASTRO.binaryEccMax);
     const aAU = semiMajorAU(pDays, total);
     const mu = comp.mass / total;
@@ -327,7 +327,7 @@ function beltOf(r: RNG, id: string, kind: BeltKind, name: string, parent: string
   for (let i = 0; i < n; i++) {
     let a = r.range(inner, outer);
     for (const [c, w] of gaps) if (Math.abs(a - c) < w * ASTRO.beltClearance) a = c + Math.sign(a - c || 1) * w * ASTRO.beltClearance;   // nothing collects in a gap
-    b.patches.push({ id: `${id}f${i}`, aAU: a, angle: r.range(0, TAU), halfAngle: half, comp: r.chance(0.7) ? comp : r.pick(['rock', 'metal', 'ice', 'crystal']) });
+    b.patches.push({ id: `${id}f${i}`, aAU: a, angle: r.range(0, TAU), halfAngle: half, comp: r.chance(ASTRO.patchMainCompShare) ? comp : r.pick(['rock', 'metal', 'ice', 'crystal']) });
   }
   return b;
 }
