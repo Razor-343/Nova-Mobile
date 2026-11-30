@@ -63,6 +63,7 @@ for (const size of SIZES) {
     // and renders the scene (20 real scene builds). Loading all 200 is not possible on this runner: software GL builds a scene in
     // seconds even at 180 systems, so the cost there is the renderer, not the galaxy. Batches of 50 keep each evaluate short.
     const heapBefore = await heapMB(cdp);
+    const homeSys = await page.evaluate(() => (window as any).__game.P().sys as number);
     const plan = await page.evaluate(JUMPS => {
       const g = (window as any).__game; const n = g.galaxy().length; const P = g.P();
       const targets = [n - 1, 0, Math.floor(n / 2), 1]; const path: number[] = []; let at = P.sys;
@@ -91,6 +92,10 @@ for (const size of SIZES) {
     const soak = await page.evaluate(() => { const g = (window as any).__game; return { sectors: g.generatedSectors(), day: g.P().day, saveBytes: JSON.stringify(g.P()).length }; });
     Object.assign(soak, { jumps: plan.length, sceneLoads: loads, simMsTotal: simMs, worstSimJumpMs: worstSimMs, worstSceneLoadMs: worstLoadMs, heapPeak });
     const heapAfter = await heapMB(cdp);
+    // The soak ends in whatever system its route finished in, which can be a planet-filled software-GL scene far dearer than the home
+    // system the first sample saw. Return to the home system first so the before/after comparison measures leaks, not the scene.
+    await page.evaluate(home => { const g = (window as any).__game; const P = g.P(); const prev = P.sys; P.sys = home; P.pos = null; g.systemDetail(home); g.world.load(home, prev); g.world.render(0.016); }, homeSys);
+    await page.waitForTimeout(800);
     const idleAfter = await frames(page, 3000);
     const gpu = await page.evaluate(() => { const c = (window as any).__game.world.gpuCounts(); return { geometries: c.geometries, textures: c.textures }; });
     const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu };
