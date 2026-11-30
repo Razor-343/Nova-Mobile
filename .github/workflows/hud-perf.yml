@@ -1,0 +1,32 @@
+# ISL-69: one-off (runs only when this spec/workflow changes) before/after measurement of the full updateContactsHud cost in Chromium (baseline vs this ref, same runner).
+name: HUD perf
+on:
+  pull_request:
+    paths: ['e2e/hud-perf.spec.ts', '.github/workflows/hud-perf.yml']
+permissions:
+  contents: read
+jobs:
+  perf:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: pr }
+      - uses: actions/checkout@v4
+        with: { ref: '454f527', path: base }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+        working-directory: pr
+      - run: npm ci
+        working-directory: base
+      - run: npx playwright install --with-deps chromium
+        working-directory: pr
+      - name: Copy the perf spec into the baseline (it has no such spec)
+        run: cp pr/e2e/hud-perf.spec.ts base/e2e/ && cp pr/playwright.config.ts base/
+      - name: Measure (alternating, twice)
+        run: |
+          for round in 1 2; do
+            for d in base pr; do
+              (cd $d && HUD_PERF=1 HUD_LABEL=$d-$round npx playwright test e2e/hud-perf.spec.ts 2>&1 | grep -E "HUD_PERF|passed|failed|Error" || true)
+            done
+          done
