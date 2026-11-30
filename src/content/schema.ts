@@ -1,6 +1,7 @@
 // Content-pack schema (ISL-20, design-doc 3.3, combat-addendum A1/A3/A4).
 // These are the compile-time types. validate.ts re-checks the same shapes at runtime,
 // so data loaded from JSON, mods or generators gets the same scrutiny as the authored TS tables.
+import type { BoardingContent } from './boarding';
 
 /** Real-world analogue plus the research note that records the figures and how they are scaled.
  *  Real names live ONLY here and in docs/research; in-game names are original (addendum A8). */
@@ -343,4 +344,6 @@ export interface ContentPack {
   codex: CodexEntry[];
   rivals: RivalDef[];
   chainTemplates: ChainTemplate[];
+  /** M6 boarding (ISL-59): tuning and encounter text. Optional so packs that predate it still validate. */
+  boarding?: BoardingContent;
 }

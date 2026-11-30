@@ -35,6 +35,8 @@ import { engageRoute, cancelRoute } from './routeAuto';
 import { beginTalk, endTalk, pick, talkScreen, campaignBoard, campaignLog, giveUp } from './dialoguePanel';
 import { codexTab, newCodexCount, openCodex } from './codexPanel';
 import { hailScreen, spare } from './rivalHail';
+import { boardingScreen, boardPick, beginBoardingCard } from './boardingPanel';
+import type { BoardingEncounter } from '../sim/game/boarding';
 import type { Hail } from './storyModel';
 import { planRoute, reachable, bestMargin } from './routeModel';
 import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, tutorialBlock, acceptTutorial, showTip, setTips } from './tutorial/runtime';
@@ -589,6 +591,10 @@ acts.cmabandon = id => { if (confirm(t('story.confirmAbandon'))) { giveUp(id); m
 export function openHail(h: Hail) { open(() => hailScreen(h)); }
 acts.hailfight = () => close();
 acts.hailspare = id => { spare(id); app.toast(t('hail.spared')); close(); };
+/** Boarding (boardingPanel.ts, design 8.2): the clamp locked; the card pauses the game until the encounter ends. */
+export function openBoarding(e: BoardingEncounter) { beginBoardingCard(e); open(boardingScreen); }
+acts.boardpick = v => boardPick(v);
+acts.boardend = () => { save(); close(); };
 acts.jett = id => { delete P.cargo[id]; bus.emit('cargoChanged', {}); };
 acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) abandon(m); };
 let saveText = '';
