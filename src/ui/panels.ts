@@ -503,12 +503,12 @@ acts.cchoose = i => {
   if (!cv) return;
   const before = metCount(); const r = chooseChain(cv.chain, +i); if (!r) return;
   evResult = outcomeHtml(r.outcome);
+  app.world.player.hull = P.hull;
   if (r.finished) {
     if (metCount() > before) { logLine('Expedition objective complete. Report back.'); evNote += '<br><b class="pay">Expedition objective complete. Report back.</b>'; }
     evResult += evNote;
     cvDone = true; P.looted[evKey] = (P.looted[evKey] || 0) + 1; P.looted[evKey + 'd'] = P.day; advance(1);
     bus.emit('expeditionOutcome', { outcome: r.outcome.hull ? 'injury' : r.outcome.data ? 'discovery' : 'success' });
-    if (r.outcome.hull) app.world.player.hull = P.hull;
   } else cv = r.view;
   save();
 };
