@@ -88,6 +88,8 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .tabs, .chips { display:flex; flex-wrap:wrap; gap:4px; overflow-x:hidden; padding:8px 10px; border-bottom:1px solid var(--line); flex-shrink:0; }
 .chips { border:0; padding:8px 0; }
 .tabs button, .chips button { flex-shrink:0; padding:9px 13px; background:#101a2c; border:1px solid var(--line); border-radius:8px; color:var(--dim); }
+.tabs button, .chips button { white-space:nowrap; }
+@media (max-height:480px) { .tabs { padding:4px 8px; } .tabs button { padding:6px 9px; font-size:12px; } }
 .tabs button.on, .chips button.on { background:#17335e; color:#fff; border-color:#3f6cb8; }
 .body { flex:1; overflow-y:auto; padding:12px 14px; -webkit-overflow-scrolling:touch; touch-action:pan-y; }
 .panel footer { padding:10px 14px calc(10px + var(--sb)); border-top:1px solid var(--line); display:flex; gap:8px; justify-content:flex-end; }
