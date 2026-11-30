@@ -60,8 +60,8 @@ describe('pirate grade scales with the player and is capped by the band', () => 
   const skiff = combatStrength(SHIP.skiff, ['pulse1', 'shield1']);
   const warship = combatStrength(SHIP.warden, ['armor2', 'shield2', 'wm-rail40', 'wm-rail40', 'wm-torp533']);
   it('a starter fit is weak and a fitted warship is much stronger', () => { expect(warship).toBeGreaterThan(skiff * 4); });
-  it('a starter meets tier 1 and size 1 in every band, a single pirate outside null-sec (null-sec sends at least two, ISL-70 groupMin)', () => {
-    for (const band of [0, 1, 2]) { const g = pirateGrade(skiff, band); expect(g.tier).toBe(1); expect(g.maxSize).toBe(1); expect(g.group).toBe(band === 2 ? 2 : 1); }
+  it('a starter meets tier 1 and size 1 in every band, a single pirate', () => {
+    for (const band of [0, 1, 2]) { const g = pirateGrade(skiff, band); expect(g.tier).toBe(1); expect(g.maxSize).toBe(1); expect(g.group).toBe(1); }
   });
   it('a strong ship meets more in null-sec than in low-sec, and the band caps it', () => {
     const hi = pirateGrade(warship, 0), lo = pirateGrade(warship, 1), nu = pirateGrade(warship, 2);

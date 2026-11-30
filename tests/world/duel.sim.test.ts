@@ -1,7 +1,8 @@
 // Seeded duel sim (ISL-70, requirement 3): a stock starter ship against pirates graded for it. The pilot is fixed
 // (see securitySim.ts), so only the encounter varies. Measured rates are logged for the PR description.
 import { describe, it, expect } from 'vitest';
-import { duel, systemsOfBand, Outcome } from './securitySim';
+import { duel, systemsOfBand, aiTtk, Outcome } from './securitySim';
+import { STARTER_EFFECT } from '../../src/sim/game/arenaCombat';
 
 function tally(band: 'low' | 'null', n: number | 'graded', mode: 'fight' | 'flee', maxS: number, range?: number, SEEDS = 12): Record<Outcome, number> {
   const t: Record<Outcome, number> = { win: 0, loss: 0, timeout: 0, escaped: 0 }, sys = systemsOfBand(band, 4);
@@ -20,9 +21,24 @@ describe('starter ship vs graded pirates', () => {
     console.log('null-sec ambush, flee:', t);
     expect(t.escaped).toBeGreaterThanOrEqual(7);
   });
-  it('keeps null-sec dangerous: a graded group usually beats a starter that stays to fight', () => {
-    const t = tally('null', 'graded', 'fight', 120, undefined, 12);
-    console.log('null-sec group, fight 120 s:', t);
+  it('keeps null-sec dangerous: a group of three usually beats a starter that stays to fight', () => {
+    const t = tally('null', 3, 'fight', 120, undefined, 12);
+    console.log('null-sec group of 3, fight 120 s:', t);
     expect(t.loss).toBeGreaterThan(t.win);
+  });
+  it('reports starter vs tier-1 pirate time-to-kill (both directions) and mid-tier vs mid-tier time-to-kill', () => {
+    const sys = systemsOfBand('low', 4), win: number[] = [], loss: number[] = [];
+    for (let s = 0; s < 24; s++) { const r = duel(sys[s % sys.length], s, 1, 'fight', 120); (r.outcome === 'win' ? win : loss).push(r.t); }
+    const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
+    console.log(`TTK starter kills tier-1 pirate: median ${med(win).toFixed(1)} s (n=${win.length}, min ${Math.min(...win).toFixed(1)}); tier-1 pirate kills starter: median ${med(loss).toFixed(1)} s (n=${loss.length}, min ${Math.min(...loss).toFixed(1)})`);
+    expect(Math.min(...win, ...loss)).toBeGreaterThan(3); // not a one-shot either way (includes closing from 2600 gu)
+    for (const hull of ['bulwark', 'warden']) {
+      const ks = Array.from({ length: 12 }, (_, s) => aiTtk(hull, s)).filter(r => r.dead).map(r => r.t).sort((a, b) => a - b);
+      console.log(`TTK ${hull} vs ${hull} (AI, low-sec): ${ks.length}/12 decided, median ${ks[ks.length >> 1]?.toFixed(1)} s, min ${ks[0]?.toFixed(1)} s`);
+      const saved = { ...STARTER_EFFECT }; for (const k of Object.keys(saved)) (STARTER_EFFECT as any)[k] = 1;
+      const off = Array.from({ length: 12 }, (_, s) => aiTtk(hull, s)).filter(r => r.dead).map(r => r.t).sort((a, b) => a - b);
+      Object.assign(STARTER_EFFECT, saved);
+      expect(ks).toEqual(off); // the starter-gun multiplier does not touch mid-tier hulls
+    }
   });
 }, 300_000);

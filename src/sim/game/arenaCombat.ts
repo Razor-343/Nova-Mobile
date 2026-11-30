@@ -107,7 +107,7 @@ export function roleOf(f: WeaponFamily): MountRole {
 }
 
 /** A mount from weapon and ammo ids. Throws if the ammo does not fit. */
-export function mountDef(weaponId: string, ammoId?: string, o: { turret?: boolean; legacy?: WeaponDef | null; visual?: number; trigger?: Trigger } = {}): MountDef {
+export function mountDef(weaponId: string, ammoId?: string, o: { turret?: boolean; legacy?: WeaponDef | null; visual?: number; trigger?: Trigger; bridged?: boolean } = {}): MountDef {
   const weapon = weaponRecord(weaponId), ammo = ammoRecord(ammoId ?? weapon.defaultAmmo!);
   if (!fits(weapon, ammo)) throw new Error(`${ammo.id} does not fit ${weapon.id}`);
   const role = roleOf(weapon.family);
@@ -116,7 +116,7 @@ export function mountDef(weaponId: string, ammoId?: string, o: { turret?: boolea
     weapon, ammo, role, turret: o.turret ?? role === 'pd', legacy: o.legacy ?? null,
     trigger: o.trigger ?? (role === 'pd' ? 'auto' : launcher ? 'secondary' : o.turret ? 'auto' : 'primary'),
     visual: o.visual ?? familyOf(VISUAL[weapon.family]),
-    effect: STARTER_EFFECT[weapon.id] ?? 1,
+    effect: o.bridged ? STARTER_EFFECT[weapon.id] ?? 1 : 1, // only the bridged mark-1 modules (pulse1, auto1), not same-id wm- weapons
   };
 }
 
@@ -158,7 +158,7 @@ export function mountsForModule(m: RecordModule): MountDef[] {
   const w = weaponRecord(id);
   const role = roleOf(w.family);
   const visual = m.w.kind === 'beam' ? -1 : familyOf(m.id);
-  return [mountDef(id, b.ammo, { turret, legacy: m.w, visual, trigger: role === 'pd' ? 'auto' : role === 'missile' ? 'secondary' : turret ? 'auto' : 'primary' })];
+  return [mountDef(id, b.ammo, { turret, legacy: m.w, visual, bridged: true, trigger: role === 'pd' ? 'auto' : role === 'missile' ? 'secondary' : turret ? 'auto' : 'primary' })];
 }
 
 export const mountsForModules = (mods: readonly string[]): MountDef[] => mods.flatMap(id => (MODULE[id] ? mountsForModule(MODULE[id]) : []));

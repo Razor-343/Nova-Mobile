@@ -67,8 +67,17 @@ pirates keep their own hulls and fits.
 The mark-1 bridged guns (`coil20` for `pulse1`, `ac25` for `auto1`) put ~0.02 MJ into a hull holding ~30 MJ of structure, so a
 stock starter could not hurt even a thin pirate. `STARTER_EFFECT` in `src/sim/game/arenaCombat.ts` scales the energy of those two
 weapon ids' rounds (x60) for every ship that mounts them, player or AI. Mark-2/3 and record weapons are unchanged, so mid- and
-late-game time-to-kill does not move. `SECURITY.groupMin` makes null-sec send at least two pirates.
+late-game time-to-kill does not move.
 
-Measured (seeded, `tests/world/duel.sim.test.ts`, pilot with touch aim assist): starter vs one low-sec pirate, 24 seeds, 120 s:
-17 wins / 7 losses / 0 timeouts (was 0 wins in 24). Null-sec graded ambush, flee: 12/12 escaped. Null-sec group vs a starter
-that stays to fight: 3 wins / 9 losses.
+Measured (seeded, `tests/world/duel.sim.test.ts`, pilot with touch aim assist; the null-sec grading is unchanged from the first
+PR revision, a starter meets a single pirate in every band): starter vs one low-sec pirate, 24 seeds, 120 s: 17 wins / 7 losses /
+0 timeouts (was 0 wins in 24). Null-sec graded ambush, flee: 12/12 escaped. Null-sec group of three vs a starter that stays to
+fight: 0 wins / 12 losses.
+
+Time to kill (seconds, includes closing from 2600 gu): starter kills a tier-1 pirate in a median 7.4 s (n=17, min 5.0); a tier-1
+pirate kills the starter in a median 7.5 s (n=7, min 5.1). Mid-tier vs mid-tier (AI-flown, low-sec, same hull, 12 seeds):
+bulwark 7/12 decided, median 10.6 s, min 4.4 s; warden 6/12 decided, median 10.3 s, min 3.4 s. Those times are identical with
+the starter multiplier switched off (asserted in the test): the multiplier only applies to the bridged mark-1 modules.
+
+Caveat: size-1 hulls that autofit mark-1 bridged guns (halberd, stiletto) do get the multiplier too; in a 12-seed AI duel the
+halberd's median decided time dropped from 243 s to 10 s. Bulwark and warden fits are unaffected.

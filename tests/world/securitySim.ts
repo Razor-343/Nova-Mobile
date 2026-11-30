@@ -96,3 +96,18 @@ export function flyIn(sys: number, seed: number, minutes: number, clearance: num
   }
   return log;
 }
+
+/** Time to kill between two AI-flown hulls of the same class (one pirate, one lawful patrol) in a low-sec system: the first death, in seconds. */
+export function aiTtk(hull: string, seed: number, maxS = 300): { t: number; dead: 'pirate' | 'patrol' | null } {
+  const sys = systemsOfBand('low', 1)[0], a = freshArena(sys, seed); a.ambient = false;
+  for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.step(SIM_DT);
+  const p = a.player; p.x = 1e5; p.z = 1e5; // the player is parked well out of the fight
+  const pir = a.spawn('pirate', 'redwake', 0, 0, SHIP[hull]), pat = a.spawn('patrol', 'concord', 600, 0, SHIP[hull]);
+  pir.hunt = true; P.hull = 1e9; p.hull = 1e9;
+  for (let i = 0; i < maxS / SIM_DT; i++) {
+    a.step(SIM_DT);
+    if (pir.dead || pir.hull <= 0) return { t: i * SIM_DT, dead: 'pirate' };
+    if (pat.dead || pat.hull <= 0) return { t: i * SIM_DT, dead: 'patrol' };
+  }
+  return { t: maxS, dead: null };
+}
