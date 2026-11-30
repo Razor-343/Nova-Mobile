@@ -66,7 +66,7 @@ for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landsc
     await start(page);
     const t = await placeNearDerelict(page, 6000);
     await page.locator('#k-ping').click();
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(350);
     await page.screenshot({ path: info.outputPath(`${vp.name}-ping-ring.png`) });
     await expect(page.locator(`#cmarks .cm[data-id="${t.markerId}"]`)).toBeVisible();
     // The new buttons stay clear of the status block and the other controls.

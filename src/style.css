@@ -265,3 +265,8 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 @media (max-height:480px) { #clist { left:calc(190px + var(--sl)); top:calc(8px + var(--st)); width:min(300px, 40vw); max-height:calc(100vh - 100px - var(--st) - var(--sb)); } }
 @media (prefers-reduced-motion:reduce) { #sens button.ringing { transition:none; } }
 #menu { z-index:3; } /* the open radial menu sits over the sensor buttons beside it */
+#pulse { position:absolute; left:0; top:0; width:0; height:0; pointer-events:none; }
+#pulse i { position:absolute; left:-20px; top:-20px; width:40px; height:40px; border:2px solid #40e0ff; border-radius:50%; opacity:0; box-shadow:0 0 10px rgba(64,224,255,.6); }
+#pulse i.go { animation:pingout 1.2s ease-out; }
+@keyframes pingout { from { transform:scale(.4); opacity:.95; } to { transform:scale(16); opacity:0; } }
+@media (prefers-reduced-motion:reduce) { #pulse i.go { animation:pingfade .6s linear; } @keyframes pingfade { from { transform:scale(3); opacity:.8; } to { transform:scale(3); opacity:0; } } }

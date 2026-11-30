@@ -15,7 +15,7 @@ const $ = (id: string) => document.getElementById(id)!;
 const marks: HTMLButtonElement[] = [];
 const rows: HTMLButtonElement[] = [];
 let pingBtn: HTMLElement, contBtn: HTMLElement, list: HTMLElement, listBody: HTMLElement, chips: HTMLButtonElement[] = [];
-let open = false;
+let open = false, pulse: HTMLElement;
 let frameViews: ContactView[] = [];
 
 const GLYPH: Record<string, string> = { stations: 'c-station', ships: 'c-ship', derelicts: 'c-derelict', anomalies: 'c-anomaly', resources: 'c-resource', mission: 'c-mission', unknown: 'c-unknown' };
@@ -32,6 +32,7 @@ export function initContactsHud(world: World): void {
   const sens = el('div', '', '', row); sens.id = 'sens';
   sens.innerHTML = `<button id="k-ping" data-s="ping" aria-label="Ping: active scan">${icon('ping', 'ic lg')}<i class="cd"></i></button><button id="k-cont" data-s="list" aria-label="Contacts" aria-expanded="false" aria-controls="clist">${icon('contacts', 'ic lg')}<b id="k-cont-n"></b></button>`;
   pingBtn = $('k-ping'); contBtn = $('k-cont');
+  pulse = el('div', '', '', hud); pulse.id = 'pulse'; el('i', '', '', pulse);
   const layer = el('div', '', '', hud); layer.id = 'cmarks';
   for (let i = 0; i < MARKERS; i++) {
     const b = el('button', 'cm', '', layer); b.type = 'button'; b.tabIndex = -1;
@@ -70,6 +71,7 @@ export function initContactsHud(world: World): void {
 export function pingNow(): void {
   const r = w.arena.ping();
   app.toast(r.msg || (r.ok ? 'Ping' : 'Cannot ping'));
+  if (r.ok) { const i = pulse.firstElementChild as HTMLElement; i.classList.remove('go'); void i.offsetWidth; i.classList.add('go'); } // screen-space ripple: the world ring is usually off-screen when zoomed in
 }
 
 export function setList(on: boolean): void {
@@ -101,6 +103,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
   css(pingBtn.querySelector('.cd') as HTMLElement, 'height', (Math.min(1, cd) * 100).toFixed(0) + '%');
   cls(pingBtn, 'wait', s.cooldown > 0); cls(pingBtn, 'ringing', s.sweepR >= 0);
   txt($('k-cont-n'), frameViews.length ? String(Math.min(99, frameViews.length)) : '');
+  const ps = w.project(p.x, 0, p.z); if (ps) css(pulse, 'transform', `translate(${ps.x.toFixed(0)}px,${ps.y.toFixed(0)}px)`);
   measure();
   const area: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
   const nav = a.nav, tgt = a.target;
