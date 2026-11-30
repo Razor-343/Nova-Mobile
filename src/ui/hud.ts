@@ -69,6 +69,11 @@ export function initHud(world: World) {
       <div class="rowb"><button data-h="assist" id="k-assist" class="on">${i18n('hud.assist')}</button><button data-h="target" class="mid">${icon('target')}<span>${i18n('hud.target')}</span></button><button id="k-msl" class="mid">${icon('missile')}<span>${i18n('hud.missile')}</span></button><button id="k-fire" class="fire">${icon('fire')}<span>${i18n('hud.fire')}</span></button></div>
     </div>`;
   radar = ($('radar') as HTMLCanvasElement).getContext('2d')!;
+  // The combat panel fills the space under the left column, which grows with the real layout's readouts and the sensor
+  // row: publish where it ends (CSS --lcol-b) so the panel never climbs over the menu buttons.
+  const lcol = $('lcol'), lcolB = () => document.documentElement.style.setProperty('--lcol-b', `${Math.ceil(lcol.getBoundingClientRect().bottom)}px`);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(lcolB).observe(lcol);
+  addEventListener('resize', lcolB); lcolB();
   for (let i = 0; i < 14; i++) { const d = document.createElement('div'); d.className = 'lbl'; $('labels').appendChild(d); labels.push(d); }
   // Edge indicators, damage arcs and popups are pooled: created here, only restyled afterwards.
   for (const [k, cls] of [['nav', 'nav'], ['tgt', 'tgt'], ['m0', 'msl'], ['m1', 'msl'], ['m2', 'msl'], ['m3', 'msl']]) {
