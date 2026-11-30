@@ -3,9 +3,13 @@
 // system chart (belts, gaps, boundaries, "not to scale") and a flight through a belt, as screenshots in portrait and
 // landscape for the PR (docs/screenshots/isl-63/). Cruise runs on the one galaxy clock at 1x: the trip takes real time.
 import { test, expect, Page } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync } from 'node:fs';
 
 const OUT = 'docs/screenshots/isl-63';
+/** Saves a PR screenshot, with a copy in the test's output folder so CI's playwright-results artifact carries it. */
+async function shot(page: Page, name: string) {
+  const path = `${OUT}/${name}.png`; await page.screenshot({ path }); copyFileSync(path, test.info().outputPath(`${name}.png`));
+}
 const VIEWS = { landscape: { width: 844, height: 390 }, portrait: { width: 390, height: 844 } } as const;
 
 async function boot(page: Page, view: keyof typeof VIEWS) {
@@ -57,7 +61,7 @@ test('a cruise trip between two planets shows the zone and distance readouts and
     const h = await hud(page);
     if (h.cz === 'CRUISE' && !seen.cruise) {
       seen.cruise = true; seen.zone = h.zone; seen.sp = h.sp; seen.nav = h.nav;
-      await page.waitForTimeout(2500); await page.screenshot({ path: `${OUT}/cruise-landscape.png` });
+      await page.waitForTimeout(2500); await shot(page, `cruise-landscape`);
     }
     if (!(await page.evaluate(() => (window as any).__game.world.autopilot))) break;
     expect(Date.now() - t0, 'trip still running').toBeLessThan(420_000);
@@ -68,7 +72,7 @@ test('a cruise trip between two planets shows the zone and distance readouts and
   expect(seen.sp).toMatch(/(km\/s| c)$/);
   expect(seen.nav).toMatch(/(km|AU)/);
   await expect(page.locator('#k-ctx-l')).toHaveText('ORBIT', { timeout: 10_000 });
-  await page.screenshot({ path: `${OUT}/arrived-landscape.png` });
+  await shot(page, `arrived-landscape`);
   expect(errors).toEqual([]);
 });
 
@@ -78,7 +82,7 @@ for (const view of ['portrait', 'landscape'] as const) test(`real-layout HUD, sy
   mkdirSync(OUT, { recursive: true });
   // At the start: beside the capital's trade hub, the zone readout under the speed.
   await expect(page.locator('#i-zone')).toContainText(/Planetary zone · /, { timeout: 10_000 });
-  await page.screenshot({ path: `${OUT}/hud-${view}.png` });
+  await shot(page, `hud-${view}`);
   // The system chart: boundaries listed with light-time, the chart drawn.
   await page.keyboard.press('KeyN');
   await expect(page.getByText('Heliopause')).toBeVisible();
@@ -86,7 +90,7 @@ for (const view of ['portrait', 'landscape'] as const) test(`real-layout HUD, sy
   await expect(page.getByText(/bodies drawn far larger than true scale/)).toBeVisible();
   const chart = page.locator('#schart'); await expect(chart).toBeVisible();
   expect((await chart.boundingBox())!.width).toBeGreaterThan(200);
-  await page.screenshot({ path: `${OUT}/chart-${view}.png` });
+  await shot(page, `chart-${view}`);
   await page.locator('[data-a="close"]').first().click(); await page.waitForTimeout(300);
   // A system with a main belt: fly into a dense patch; mineable rocks and the belt's scenery rocks show around the ship.
   const inBelt = await page.evaluate(() => {
@@ -101,7 +105,7 @@ for (const view of ['portrait', 'landscape'] as const) test(`real-layout HUD, sy
   const st = await page.evaluate(() => { const w = (window as any).__game.world; return { roids: w.roids.length, belt: w.arena.real.beltAt(w.player.x, w.player.z)?.belt.name ?? '' }; });
   expect(st.roids).toBeGreaterThanOrEqual(4); expect(st.belt).not.toBe('');
   await expect(page.locator('#i-zone')).toContainText(st.belt);
-  await page.screenshot({ path: `${OUT}/belt-${view}.png` });
+  await shot(page, `belt-${view}`);
   console.log('BELT', view, inBelt, JSON.stringify(st));
   expect(errors).toEqual([]);
 });
