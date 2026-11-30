@@ -105,12 +105,12 @@ test('rival hail: the card pauses the game, shows their line and lets a beaten r
 test('expedition objective: a campaign mission completes through Explore and its event chain, with no progression hooks called', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
   await start(page);
-  // Park beside a derelict (searching the neighbours if this system has none), then activate Act I's expedition mission here.
+  // Park beside a derelict (searching the galaxy if this system has none), then activate Act I's expedition mission here.
   await page.evaluate(() => {
     const g = (window as any).__game, w = g.world, gal = g.galaxy(), P = g.P();
     const pick = () => w.det.bodies.find((b: any) => b.kind === 'derelict');
     let b = pick();
-    for (let i = 0; !b && i < gal.length; i++) { const from = P.sys; P.sys = gal[from].links[0]; P.pos = null; w.load(P.sys, from); b = pick(); }
+    for (let i = 0; !b && i < gal.length; i++) { const from = P.sys; P.sys = i; P.pos = null; w.load(P.sys, from); b = pick(); }
     w.player.x = b.x + b.radius + 60; w.player.z = b.z; w.player.vx = w.player.vz = 0; w.autopilot = false; w.cruise = false;
     P.story.flags.push('a1_01_dead_letter_done');
     P.story.missions['a1_02_wrong_crate'] = 'active'; P.story.obj['a1_02_wrong_crate'] = { sys: P.sys, site: null, n: 0, met: false };
