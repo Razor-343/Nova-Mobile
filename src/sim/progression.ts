@@ -1,7 +1,7 @@
 // Pilot rank, skill-track perks and faction reputation tiers (design 9.1, 9.2). Pure rules over a Player plus bus events;
 // the numbers live in content/data/progression.ts. UI subscribes to rankUp / perkUnlocked / repTierChanged / xpGained.
 import {
-  SkillTrack, SKILL_TRACKS, MAX_RANK, RANK_XP, PERK_XP, PERKS, PerkDef, PerkFx, BASE_FX, BASE_WINGMEN,
+  SkillTrack, SKILL_TRACKS, MAX_RANK, RANK_XP, PERK_XP, PERKS, PerkDef, PerkFx, BASE_FX, BASE_WINGMEN, BASE_ESCORTS,
   HULL_RANK_BY_CLASS, HULL_RANK_OVERRIDE, MISSION_RANK, BOUNTY_RANK_BY_CLASS, RepTier, REP_TIERS, REP_HOSTILE_MAX, REP_TIER_MIN, REP_UNLOCKS, RepUnlocks,
   FACTION_TITLES, REP_TIER_NAME, TRACK_NAME, XP,
 } from '../content/data/progression';
@@ -62,7 +62,11 @@ export function perkFx(p: HasXp): PerkFx {
   return fx;
 }
 /** Wingman slots: the fleet's own base (default BASE_WINGMEN) plus Command perks. The fleet's slot rule (M4 fleetCap) passes its base. */
-export const wingmanCap = (p: HasXp, base: number = BASE_WINGMEN): number => base + perkFx(p).wingmen;
+export const wingmanCap = (p: HasXp, base: number = BASE_WINGMEN): number => base + perkFx(p).wingmen + commandRankSlots(p);
+/** Extra wingman slots earned by Command rank itself: one each at tiers III and IV (tiers II and V add theirs through perks). */
+export const commandRankSlots = (p: HasXp): number => { const t = trackTier(p, 'command'); return (t >= 3 ? 1 : 0) + (t >= 4 ? 1 : 0); };
+/** Hard ceiling on escorts: BASE_ESCORTS, plus one per Command tier above I, so 8 at tier V. Save validation uses it too. */
+export const escortCeiling = (p: HasXp): number => BASE_ESCORTS + Math.min(4, Math.max(0, trackTier(p, 'command') - 1));
 /** Why the player cannot sign another wingman with `fleetSize` already hired, or ''. */
 export function wingmanBlock(p: HasXp, fleetSize: number, base: number = BASE_WINGMEN): string {
   const cap = wingmanCap(p, base);
