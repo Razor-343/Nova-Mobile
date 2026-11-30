@@ -56,6 +56,8 @@ export interface Player extends LivingState {
   pos: { x: number; z: number } | null; routeTo: number | null;
   depleted: Record<string, number>; looted: Record<string, number>; taken: Record<string, number>;
   log: string[]; rescues: number; diff: GalaxyDiff; tut: TutProgress;
+  /** Galaxy size chosen at new game (Addendum A1): 600, 2000 or 10000. Absent means the original 180 systems. Optional, so it needs no save-version bump. */
+  galaxySize?: number;
   /** Save v5 (progression): XP per skill track; pilot rank is derived from the sum (sim/progression.ts). */
   xp: Record<SkillTrack, number>;
   /** Save v5: average price paid per tonne of cargo held, by commodity, so a sale's profit can earn trade XP. */

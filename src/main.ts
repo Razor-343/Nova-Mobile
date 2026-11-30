@@ -2,7 +2,8 @@
 import './style.css';
 import { app } from './ui/app';
 import { World } from './render/scene';
-import { galaxy, systemDetail } from './sim/game/galaxy';
+import { galaxy, route, systemDetail } from './sim/game/galaxy';
+import { LEGACY_SIZE, generatedSectors, homeSystemId, isScaled, setGalaxySize } from './sim/game/galaxyScale';
 import { P, newPlayer } from './sim/game/state';
 import { loadBest, save, initSaves } from './save/store';
 import { t } from './core/i18n';
@@ -24,11 +25,13 @@ app.toast = (msg: string) => {
   setTimeout(() => d.classList.add('out'), 3200); setTimeout(() => d.remove(), 3800);
 };
 
-app.startGame = async (name: string | null, skipTutorial = false) => {
+app.startGame = async (name: string | null, skipTutorial = false, size: number = LEGACY_SIZE) => {
   const fresh = !!name;
   if (name) {
-    const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
-    newPlayer(name, home.id); beginTutorial(home.id, skipTutorial);
+    setGalaxySize(size);
+    const home = isScaled(size) ? galaxy()[homeSystemId()] : galaxy().find(s => s.capital && s.faction === 'concord')!;
+    newPlayer(name, home.id); if (isScaled(size)) P.galaxySize = size;
+    beginTutorial(home.id, skipTutorial);
     // Start beside the capital's trade hub so the first dock is seconds away.
     const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub') || systemDetail(home.id).bodies[1];
     P.pos = { x: hub.x + 250, z: hub.z + 110 };
@@ -59,7 +62,7 @@ app.startGame = async (name: string | null, skipTutorial = false) => {
   requestAnimationFrame(loop);
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail }; // debug handle, dev server only
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors }; // debug handle, dev server only
 };
 
 // Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.

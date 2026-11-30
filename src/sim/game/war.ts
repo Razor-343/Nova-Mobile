@@ -4,7 +4,8 @@
 import { FACTION, GALAXY_SEED } from '../../content/tables';
 import { WAR } from '../../content/data/world';
 import { RNG, clamp, hashStr } from '../../core/util';
-import { galaxy, refreshOwnership } from './galaxy';
+import { galaxy, refreshOwnership, type Sys } from './galaxy';
+import { activeSectors, galaxySize, isScaled, onGalaxyReset, sectorOf, sectorSystems } from './galaxyScale';
 import { controlKey } from './living';
 import { P } from './state';
 import { pushNews } from './news';
@@ -16,15 +17,17 @@ export const atWar = (a: string, b: string) => a !== b && !!FACTION[a] && !!FACT
 const short = (f: string) => FACTION[f]?.short ?? f;
 
 let contested: Map<number, string[]> | null = null;
+/** Contested systems per sector (scaled galaxies, Addendum B4): a sector's set depends only on the seed, never on where the player is. */
+const sectorContested = new Map<number, Map<number, string[]>>();
+let windowKey = '';
+/** Border systems a sector can have in dispute at once; the 180 galaxy keeps its own galaxy-wide cap (WAR.maxContested). */
+const SECTOR_CONTESTED = 20;
+onGalaxyReset(() => { contested = null; sectorContested.clear(); windowKey = ''; });
 
-/**
- * Contested systems and their claimants (seeded owner first, then up to two bordering enemies), from the seeded map.
- * Wars between lawful powers rank before pirate borders; ties break on more bordering links, then system id.
- */
-export function contestedSystems(): Map<number, string[]> {
-  if (contested) return contested;
+/** War rows for `list`: systems on a front between powers at war, scored lawful wars first. */
+function warRows(list: Iterable<Sys>): { id: number; score: number; claim: string[] }[] {
   const g = galaxy(); const rows: { id: number; score: number; claim: string[] }[] = [];
-  for (const s of g) {
+  for (const s of list) {
     if (!FACTION[s.faction]) continue;
     const borders = new Map<string, number>();
     for (const l of s.links) {
@@ -39,12 +42,36 @@ export function contestedSystems(): Map<number, string[]> {
     const lawfulWar = !isPirate(s.faction) && ch.some(c => !isPirate(c));
     rows.push({ id: s.id, score: (lawfulWar ? 100 : 0) + [...borders.values()].reduce((a, b) => a + b, 0), claim: [s.faction, ...ch] });
   }
-  rows.sort((a, b) => b.score - a.score || a.id - b.id);
+  return rows.sort((a, b) => b.score - a.score || a.id - b.id);
+}
+
+function sectorWar(si: number): Map<number, string[]> {
+  let m = sectorContested.get(si);
+  if (!m) { m = new Map(warRows(sectorSystems(si)).slice(0, SECTOR_CONTESTED).sort((a, b) => a.id - b.id).map(r => [r.id, r.claim])); sectorContested.set(si, m); }
+  return m;
+}
+
+/**
+ * Contested systems and their claimants (seeded owner first, then up to two bordering enemies), from the seeded map.
+ * Wars between lawful powers rank before pirate borders; ties break on more bordering links, then system id.
+ * In a scaled galaxy only the sectors near the player are fought system by system (the rest run as sector summaries, galaxyScale.ts).
+ */
+export function contestedSystems(): Map<number, string[]> {
+  if (isScaled(galaxySize())) {
+    const secs = activeSectors(P?.sys ?? 0); const key = secs.join(',');
+    if (contested && key === windowKey) return contested;
+    windowKey = key; contested = new Map();
+    for (const si of secs) for (const [id, cl] of sectorWar(si)) contested.set(id, cl);
+    return contested;
+  }
+  if (contested) return contested;
+  const rows = warRows(galaxy());
   contested = new Map(rows.slice(0, WAR.maxContested).sort((a, b) => a.id - b.id).map(r => [r.id, r.claim]));
   return contested;
 }
 /** Claimants of `sysId` (seeded owner first), or null when the system is not contested. */
-export const claimants = (sysId: number): string[] | null => contestedSystems().get(sysId) ?? null;
+export const claimants = (sysId: number): string[] | null =>
+  (isScaled(galaxySize()) ? (sysId >= 0 && sysId < galaxy().length ? sectorWar(sectorOf(sysId)).get(sysId) : undefined) : contestedSystems().get(sysId)) ?? null;
 
 /** Faction that holds `sysId` now: the seeded owner unless the galaxy diff overrides it. */
 export function systemOwner(sysId: number): string {

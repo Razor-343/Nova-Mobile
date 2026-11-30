@@ -5,6 +5,7 @@ import { ECON_SPREAD } from '../../content/data/commodities';
 import { WAR } from '../../content/data/world';
 import { depthFactor, depthValue, worldPriceFactor } from './market';
 import { claimants, controlOf, systemOwner } from './war';
+import { galaxySize, isScaled, lazyGalaxy, onGalaxyReset, routeScaled } from './galaxyScale';
 
 export { GALAXY_SEED };
 
@@ -33,7 +34,7 @@ export interface Body {
 }
 export interface SysDetail { sys: Sys; bodies: Body[]; extent: number; }
 
-const STARS = [
+export const STARS = [
   { cls: 'Red dwarf', color: 0xff7a4a, radius: 620, heat: 0.6, w: 30 },
   { cls: 'Orange star', color: 0xffa860, radius: 850, heat: 0.8, w: 22 },
   { cls: 'Yellow star', color: 0xffe9a0, radius: 1000, heat: 1.0, w: 20 },
@@ -81,7 +82,13 @@ const SITE_SERVICES: Record<string, string[]> = {
 let systems: Sys[] | null = null;
 const detailCache = new Map<number, SysDetail>();
 
+onGalaxyReset(() => { systems = null; detailCache.clear(); overlaid.clear(); });
+/** Detail of systems beyond the 180 galaxy is kept in a small LRU, so a long trip does not grow memory (Addendum B4). */
+const DETAIL_CAP = 48;
+
+/** Every system. At 180 this is the original array; larger sizes return a lazy array that generates a sector when an id inside it is read (galaxyScale.ts). */
 export function galaxy(): Sys[] {
+  if (isScaled(galaxySize())) return lazyGalaxy();
   if (systems) return systems;
   const r = new RNG(GALAXY_SEED);
   const out: Sys[] = [];
@@ -162,7 +169,7 @@ export function galaxy(): Sys[] {
   return out;
 }
 
-function weighted<T extends { w: number }>(r: RNG, arr: T[]): T {
+export function weighted<T extends { w: number }>(r: RNG, arr: T[]): T {
   let tot = 0; for (const a of arr) tot += a.w;
   let x = r.next() * tot;
   for (const a of arr) { x -= a.w; if (x <= 0) return a; }
@@ -173,6 +180,7 @@ export function sysDist(a: Sys, b: Sys) { return Math.hypot(a.x - b.x, a.y - b.y
 
 /** Shortest route by number of jumps. Returns system ids excluding the start. */
 export function route(from: number, to: number): number[] {
+  if (isScaled(galaxySize())) return routeScaled(from, to);
   const g = galaxy(); const prev = new Map<number, number>([[from, -1]]); const q = [from];
   while (q.length) {
     const c = q.shift()!;
@@ -191,8 +199,11 @@ export function route(from: number, to: number): number[] {
  * and open a black market, and shipyards stay shut while a siege keeps the owner's control low.
  */
 export function systemDetail(id: number): SysDetail {
-  const hit = detailCache.get(id); if (hit) { overlayOwner(hit); return hit; }
-  const det = generateDetail(id); overlayOwner(det); return det;
+  const hit = detailCache.get(id);
+  if (hit) { if (detailCache.size > 1 && isScaled(galaxySize())) { detailCache.delete(id); detailCache.set(id, hit); } overlayOwner(hit); return hit; }
+  const det = generateDetail(id); overlayOwner(det);
+  if (isScaled(galaxySize()) && detailCache.size > DETAIL_CAP) { const old = detailCache.keys().next().value!; detailCache.delete(old); overlaid.delete(old); }
+  return det;
 }
 
 /** Re-applies the owner overlay to `sysId` if its detail is cached (war.ts calls this whenever control changes). */
