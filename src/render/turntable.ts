@@ -31,10 +31,10 @@ export class Turntable {
   get usable(): boolean { return !!this.renderer && !this.disposed; }
 
   /** Shows `def` in `faction`'s livery, replacing the previous hull (its merged geometry is freed). */
-  setShip(def: ShipDef, faction: string): void {
+  setShip(def: ShipDef, faction: string, mods?: readonly string[]): void {
     if (!this.renderer || this.disposed) return;
     if (this.mesh) { this.scene.remove(this.mesh); this.mesh = null; this.kit.dispose(); }
-    const m = shipMesh(def, faction, this.kit, true);
+    const m = shipMesh(def, faction, this.kit, true, mods);
     const box = new THREE.Box3().setFromObject(m), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
     m.position.sub(c); const holder = new THREE.Group(); holder.add(m); holder.rotation.order = 'YXZ'; holder.rotation.x = 0.32;
     const r = Math.max(size.x, size.y, size.z) / 2 || 1; this.camera.position.set(0, r * 0.55, r * 3.6); this.camera.lookAt(0, 0, 0);
