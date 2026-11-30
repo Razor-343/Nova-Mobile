@@ -1,15 +1,17 @@
 // AI decisions: hull choice, destinations and target selection. Pure over plain data and an injected RNG.
-import { FACTION, SHIPS, ShipDef } from '../../content/tables';
-import type { RNG } from '../../core/util';
+import { FACTION, MODULE, SHIPS, ShipDef } from '../../content/tables';
+import { SECURITY } from '../../content/data/security';
+import { RNG, clamp } from '../../core/util';
 import type { Body } from './galaxy';
 import type { AIRole, Combatant } from './types';
 import { isHostile } from './combat';
 
-export function pickHull(faction: string, role: AIRole, maxSize: number, playerShipValue: number, rng: RNG): ShipDef {
+export function pickHull(faction: string, role: AIRole, maxSize: number, playerShipValue: number, rng: RNG, pirateCost?: number): ShipDef {
   const want = role === 'trader' ? ['trade', 'civ'] : role === 'miner' ? ['mine'] : ['war'];
-  const cap = role === 'pirate' ? Math.max(40000, playerShipValue * 2.2) : Infinity;
+  const cap = role === 'pirate' ? pirateCost ?? Math.max(40000, playerShipValue * 2.2) : Infinity;
   let pool = SHIPS.filter(s => want.includes(s.role) && s.size <= maxSize && s.cost <= cap && (s.faction === faction || (!s.faction && !FACTION[faction]?.pirate) || (FACTION[faction]?.pirate && !s.faction && s.size === 1 && role === 'pirate')));
   if (role !== 'trader' && role !== 'miner') { const own = pool.filter(s => s.faction === faction); if (own.length && rng.chance(0.6)) pool = own; }
+  if (!pool.length) pool = SHIPS.filter(s => !s.faction && s.size === 1 && (role === 'trader' || role === 'miner' ? want.includes(s.role) : s.role === 'war'));
   if (!pool.length) pool = SHIPS.filter(s => !s.faction && s.size === 1);
   // Small ships are far more common than capital ships.
   const w = pool.map(s => [1, 0.35, 0.08][s.size - 1]); const tot = w.reduce((a, b) => a + b, 0); let x = rng.next() * tot;
@@ -19,6 +21,34 @@ export function pickHull(faction: string, role: AIRole, maxSize: number, playerS
 
 /** Largest hull a pirate may fly given how much the player's ship is worth. */
 export function pirateMaxSize(playerShipValue: number): number { return playerShipValue < 90000 ? 1 : playerShipValue < 600000 ? 2 : 3; }
+
+/**
+ * How hard a ship hits and how much it takes, in comparable points: hull and shield for defence, fitted weapons (and
+ * the defensive modules) for offence, scaled by module cost so a better fit counts for more than a better price tag on
+ * the hull. A stock Skiff scores about 4; a fitted frigate several times that.
+ */
+export function combatStrength(def: ShipDef, mods: readonly string[]): number {
+  let off = 0, dfn = def.hull * 0.02;
+  for (const id of mods) {
+    const m = MODULE[id]; if (!m) continue;
+    if (m.weaponId || m.w) off += m.cost / 1000;
+    else if (m.s.shield || m.s.hull || m.s.resist || m.s.regen) dfn += m.cost / 1500;
+  }
+  return off + dfn;
+}
+
+/** What a pirate may be, given the system's security band (0 high, 1 low, 2 null) and the player's combat strength. */
+export interface PirateGrade { tier: number; maxSize: number; maxCost: number; group: number }
+export function pirateGrade(strength: number, band: number): PirateGrade {
+  const S = SECURITY;
+  const tier = clamp(1 + Math.floor(strength / S.tierStep), 1, S.tierCap[band]);
+  const sizeByStrength = 1 + S.sizeSteps.filter(x => strength >= x).length;
+  return {
+    tier, maxSize: Math.min(S.sizeCap[band], sizeByStrength),
+    maxCost: Math.max(S.hullCostFloor, strength * S.hullCostPerStrength),
+    group: Math.min(S.groupMax[band], 1 + Math.floor(strength / S.groupStep)),
+  };
+}
 
 /** Bodies with a market or fuel, where traders and miners head. */
 export function portBodies(bodies: Body[]): Body[] { return bodies.filter(b => b.sites.some(s => s.services.includes('market') || s.services.includes('fuel'))); }
