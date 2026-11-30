@@ -363,7 +363,7 @@ function generateDetail(id: number): SysDetail {
   return det;
 }
 
-function oreMix(r: RNG, sub: string): Record<string, number> {
+export function oreMix(r: RNG, sub: string): Record<string, number> {
   const m: Record<string, number> = { ferrous: r.range(0.1, 0.6) };
   if (sub === 'barren' || sub === 'lava') { m.ferrous += 0.3; m.rareearth = r.range(0.1, 0.7); }
   if (sub === 'ice') { m.ice = r.range(0.5, 1); }
@@ -371,7 +371,7 @@ function oreMix(r: RNG, sub: string): Record<string, number> {
   if (r.chance(0.12)) m.crystal = r.range(0.4, 0.9);
   return m;
 }
-function fieldMix(r: RNG, sub: string): Record<string, number> {
+export function fieldMix(r: RNG, sub: string): Record<string, number> {
   if (sub === 'metal') return { ferrous: 0.9, rareearth: r.range(0.3, 0.7) };
   if (sub === 'ice') return { ice: 1, ferrous: 0.1 };
   if (sub === 'crystal') return { crystal: r.range(0.5, 0.9), rareearth: 0.3, ferrous: 0.2 };
