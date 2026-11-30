@@ -31,7 +31,7 @@ describe('in-system cruise trip times (D2: about 1-5 minutes between planets)', 
     times.sort((x, y) => x - y);
     const q = (p: number) => times[Math.floor(p * (times.length - 1))];
     expect(times.length).toBeGreaterThan(200);
-    expect(q(0.05)).toBeGreaterThan(30); expect(q(0.5)).toBeGreaterThan(60); expect(q(0.5)).toBeLessThan(180); expect(q(0.95)).toBeLessThan(330);
+    expect(q(0.05)).toBeGreaterThan(30); expect(q(0.5)).toBeGreaterThan(60); expect(q(0.5)).toBeLessThan(180); expect(q(0.95)).toBeLessThan(300);
   }, 120000);
 });
 
@@ -51,10 +51,12 @@ describe('cruise rules', () => {
     expect(cruiseSpeed([PHYS.AU_KM, 6371], env(wells, null))).toBe(ASTRO.cruiseMinKms);
   });
   it('a station or ship mass-locks the drive; planets do not', () => {
-    expect(massLock([PHYS.AU_KM + 7500, 0], wells)?.id).toBe('dock');
-    expect(engage(newCruise([PHYS.AU_KM + 7500, 0]), env(wells, 'mars')).event).toBe('massLock');
+    const atDock: [number, number] = [PHYS.AU_KM + 7000 + ASTRO.cruiseMassLockKm * 0.5, 0];
+    expect(massLock(atDock, wells)?.id).toBe('dock');
+    expect(massLock([PHYS.AU_KM + 7000 + ASTRO.cruiseMassLockKm + 2, 0], wells)).toBeNull();
+    expect(engage(newCruise(atDock), env(wells, 'mars')).event).toBe('massLock');
     expect(massLock(nearEarth, wells)).toBeNull();
-    const charging = { ...newCruise([PHYS.AU_KM + 7500, 0]), mode: 'charging' as const };
+    const charging = { ...newCruise(atDock), mode: 'charging' as const };
     expect(cruiseStep(charging, env(wells, 'mars'), 0.1).event).toBe('massLock');
   });
   it('charges, engages, flies to the destination and arrives at a few hundred km/s or less', () => {
@@ -64,11 +66,12 @@ describe('cruise rules', () => {
     while (t < 900) { const r = cruiseStep(s, env(wells, 'mars'), 0.1); s = r.state; t += 0.1; if (r.event === 'engaged') engagedAt = t; else if (r.event) { ev = r.event; break; } }
     expect(engagedAt).toBeCloseTo(ASTRO.cruiseChargeS, 0);
     expect(ev).toBe('arrived'); expect(s.mode).toBe('off');
-    expect(Math.hypot(s.pos[0] - wells[2].pos[0], s.pos[1] - wells[2].pos[1])).toBeLessThan(ASTRO.cruiseArriveRadii * 3390 + 100);
+    expect(Math.hypot(s.pos[0] - wells[2].pos[0], s.pos[1] - wells[2].pos[1])).toBeCloseTo(3390 + ASTRO.cruiseDockKm, 3);
     expect(t).toBeGreaterThan(60); expect(t).toBeLessThan(300);
   });
   it('a hostile contact interdicts: no charging, and a cruising ship drops out', () => {
-    expect(engage(newCruise(nearEarth), env(wells, 'mars', 1000)).event).toBe('interdicted');
+    expect(engage(newCruise(nearEarth), env(wells, 'mars', ASTRO.cruiseInterdictKm * 0.5)).event).toBe('interdicted');
+    expect(engage(newCruise(nearEarth), env(wells, 'mars', ASTRO.cruiseInterdictKm * 2)).event).toBeNull();
     const s = { ...newCruise([1e8, 1e8]), mode: 'cruise' as const, speedKms: 1e5 };
     const r = cruiseStep(s, env(wells, 'mars', ASTRO.cruiseInterdictKm - 1), 0.1);
     expect(r.event).toBe('interdicted'); expect(r.state.mode).toBe('off'); expect(r.state.speedKms).toBeLessThanOrEqual(ASTRO.cruiseMinKms);

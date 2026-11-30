@@ -29,10 +29,11 @@ app.startGame = async (name: string | null, skipTutorial = false) => {
   const fresh = !!name;
   if (name) {
     const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
-    newPlayer(name, home.id); beginTutorial(home.id, skipTutorial);
-    // Start beside the capital's trade hub so the first dock is seconds away.
+    // New games fly the real star-system layout (ISL-63); saves from before it keep the legacy one (layout.ts).
+    newPlayer(name, home.id, 'real'); beginTutorial(home.id, skipTutorial);
+    // Start beside the capital's trade hub so the first dock is seconds away (measured from the hub: it orbits its world).
     const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub') || systemDetail(home.id).bodies[1];
-    P.pos = { x: hub.x + 250, z: hub.z + 110 };
+    P.pos = { x: 250, z: 110 }; P.frame = hub.id;
     save();
   } else if (!await loadBest()) { titleScreen(); return; }
   const world = new World(document.getElementById('gl') as HTMLCanvasElement);

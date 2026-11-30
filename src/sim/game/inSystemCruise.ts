@@ -27,9 +27,14 @@ export type CruiseEvent = 'engaged' | 'arrived' | 'massLock' | 'interdicted' | '
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const lockKm = (w: Well) => ASTRO.cruiseMassLockKm + w.radiusKm;
 
-/** Arrival at the destination, and the drop-out zone of any other body: a few radii, or a fixed floor for small ones. */
-const arriveKm = (w: Well) => Math.max(ASTRO.cruiseArriveKm, w.radiusKm * ASTRO.cruiseArriveRadii);
-const dropKm = arriveKm;
+/** The drop-out zone of a body that is not the destination: a few radii, or a fixed floor for small ones. */
+const dropKm = (w: Well) => Math.max(ASTRO.cruiseArriveKm, w.radiusKm * ASTRO.cruiseArriveRadii);
+/** Arrival at the destination: just above its surface, inside docking and orbit range, so the drive hands over to the
+ *  thrusters for the last few kilometres. Speed falls with the distance, so the last stretch takes seconds. */
+const arriveKm = (w: Well) => w.radiusKm + ASTRO.cruiseDockKm;
+/** A well whose drop-out zone holds the destination (the planet a station orbits) neither drops the ship out nor is
+ *  steered around: the ship is meant to go in. */
+const holds = (w: Well, dest: Well | null) => !!dest && w !== dest && dist(w.pos, dest.pos) < dropKm(w);
 /** Mass weighting: a well of mass M slows you as if it were (M / M_earth)^exp times nearer than an Earth-mass one. */
 const weight = (w: Well) => Math.pow(Math.max(w.massE, 1e-6), ASTRO.cruiseWellExp);
 
@@ -69,7 +74,7 @@ function steer(dir: Vec2, pos: Vec2, wells: Well[], dest: Well): Vec2 {
   const toDest = dist(pos, dest.pos);
   let block: { d: number; rx: number; ry: number; c: number } | null = null;
   for (const w of wells) {
-    if (w === dest) continue;
+    if (w === dest || holds(w, dest)) continue;
     const rx = w.pos[0] - pos[0], ry = w.pos[1] - pos[1], d = Math.hypot(rx, ry), c = dropKm(w) * ASTRO.cruiseAvoidFactor;
     const ahead = rx * dir[0] + ry * dir[1];
     if (ahead <= 0 || d - c > toDest) continue;                              // behind us, or beyond the target
@@ -112,7 +117,7 @@ export function cruiseStep(s: CruiseState, env: CruiseEnv, dt: number): { state:
   const next: CruiseState = { ...s, speedKms: speed, pos };
   if (dw && stepKm >= left) return { state: disengage(next), event: 'arrived' };
   // Entering any other body's drop-out zone drops the ship out at its edge; leaving the one you started at does not.
-  for (const w of env.wells) if (w !== dw && dist(pos, w.pos) < dropKm(w) && dist(s.pos, w.pos) >= dropKm(w)) return { state: disengage(next), event: 'nearBody' };
+  for (const w of env.wells) if (w !== dw && !holds(w, dw) && dist(pos, w.pos) < dropKm(w) && dist(s.pos, w.pos) >= dropKm(w)) return { state: disengage(next), event: 'nearBody' };
   return { state: next, event: null };
 }
 

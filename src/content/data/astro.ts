@@ -185,20 +185,23 @@ export const ASTRO = {
 
   // ---- in-system cruise drive: astro-cruise.md
   /** Cruise speed = cruiseRate * effective distance to the nearest gravity well (km/s per km), capped at cruiseMaxC * c. */
-  cruiseRate: 0.35,
+  cruiseRate: 0.45,
   cruiseMaxC: 2000,
   /** Effective well distance divides by (M / M_earth)^cruiseWellExp, so stars slow you from much further out. */
   cruiseWellExp: 1 / 5,
   /** Mass lock: the drive cannot charge within this many km of a station or ship's hull. */
-  cruiseMassLockKm: 2000,
-  /** Arrival, and the drop-out zone of any body you close on: this many km or this many body radii, whichever is larger. */
+  cruiseMassLockKm: 8,
+  /** The drop-out zone of any body you close on that is not your destination: this many km or this many body radii, whichever is larger. */
   cruiseArriveKm: 1500,
   cruiseArriveRadii: 3,
+  /** Arrival at the destination: this many km above its surface, inside the docking / orbit range (arena.ts context, 340 gu = 6.8 km). */
+  cruiseDockKm: 4,
   /** Speed can rise by at most this factor per second (spool-up) and the drive needs this many seconds to charge. */
   cruiseSpool: 1.6,
   cruiseChargeS: 4,
-  /** Hostile contact inside this range (km) forces a drop out (interdiction). */
-  cruiseInterdictKm: 25000,
+  /** Hostile contact inside this range (km) forces a drop out and stops the drive charging (interdiction): the arena's
+   *  combat bubble, so a fight can be run from (legacy cruise dropped out at 2,200 gu = 44 km). */
+  cruiseInterdictKm: 50,
   /** Autopilot keeps this many drop-out radii of clearance from bodies it passes (Elite-style route around planets), and
    *  turns this many radians outward of the tangent when it starts inside that clearance. */
   cruiseAvoidFactor: 1.5,
@@ -206,13 +209,21 @@ export const ASTRO = {
   cruiseAvoidHysteresis: 0.8,
   /** Fastest normal-space speed the drive drops to, km/s. */
   cruiseMinKms: 1,
+
+  // ---- stations and wrecks on the real layout: astro-sites.md
+  /** Orbital station altitude above a planet's surface, km, log-uniform: low orbit (ISS ~420 km) to geostationary (35,786 km). */
+  stationAltKm: [400, 36000] as readonly number[],
+  /** Share of derelicts drifting at a planet's L4 / L5 point (debris collects there) rather than on a free orbit of the star. */
+  derelictLagrangeShare: 0.5,
+  /** Star-orbiting stations with no planet to share an orbit with sit in the habitable zone at this fraction across it. */
+  stationHzFrac: [0.3, 0.7] as readonly number[],
 };
 
 export type AstroKey = keyof typeof ASTRO;
 
 const S = 'docs/research/astro-stars.md', B = 'docs/research/astro-binaries.md', O = 'docs/research/astro-orbits.md',
   MO = 'docs/research/astro-moons.md', BE = 'docs/research/astro-belts.md', BO = 'docs/research/astro-boundaries.md',
-  SC = 'docs/research/astro-scale.md', CR = 'docs/research/astro-cruise.md';
+  SC = 'docs/research/astro-scale.md', CR = 'docs/research/astro-cruise.md', SI = 'docs/research/astro-sites.md';
 
 /** Research note for every generator parameter. */
 export const ASTRO_DOCS: Record<AstroKey, string> = {
@@ -232,6 +243,8 @@ export const ASTRO_DOCS: Record<AstroKey, string> = {
   minBodyPx: SC,
   cruiseRate: CR, cruiseMaxC: CR, cruiseWellExp: CR, cruiseMassLockKm: CR, cruiseArriveKm: CR, cruiseArriveRadii: CR,
   cruiseSpool: CR, cruiseChargeS: CR, cruiseInterdictKm: CR, cruiseAvoidFactor: CR, cruiseAvoidOutward: CR, cruiseAvoidHysteresis: CR, cruiseMinKms: CR,
+  cruiseDockKm: CR,
+  stationAltKm: SI, derelictLagrangeShare: SI, stationHzFrac: SI,
 };
 
 /** Physical constants (CODATA 2018 / IAU 2012 and 2015 resolutions). Definitions, not tunable; see astro-scale.md. */

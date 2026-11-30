@@ -21,6 +21,8 @@ import { SkyBuilder, SkyHandle, skyParams } from './skybox';
 import { PostStack } from './post';
 import { hullMaterials, lightClock, uploadHullSets } from './materials';
 import { RoidField } from './roids';
+import { BeltRocks, BELT_ROCKS } from './beltRocks';
+import type { RealGameBody } from '../sim/game/realDetail';
 import { Vfx } from './vfx/effects';
 import { JumpTunnel } from './vfx/jump';
 import { HitStop, PushIn, Popups, Shake, FeelSettings, hitStopMs, leadOffset, loadFeel, saveFeel, speedZoom } from './gamefeel';
@@ -59,6 +61,8 @@ export class World {
   private ringPos: [number, number] = [0, 0];
   private vfx: Vfx | null = null;
   private roidField: RoidField | null = null;
+  /** Real layout: scenery rocks of the belt the ship is flying through (ISL-63). */
+  private beltRocks: BeltRocks | null = null;
   private kit = new ShipKit();
   private sky: SkyHandle | null = null;
   private skyBuilder: SkyBuilder | null = null;
@@ -163,12 +167,12 @@ export class World {
       bus.on('creditsChanged', e => { if (e.delta > 0) { const p = player(); if (p) this.popups.add(`+${Math.round(e.delta).toLocaleString('en-US')} cr`, p.x, p.z, 'credit', 1.6); } }),
     );
   }
-  dispose() { for (const u of this.unsub) u(); this.unsub = []; this.vfx?.dispose(); this.roidField?.dispose(); this.sky?.dispose(); this.skyBuilder?.dispose(); this.post?.dispose(); this.combatOverlay?.dispose(); this.kit.dispose(); }
+  dispose() { for (const u of this.unsub) u(); this.unsub = []; this.vfx?.dispose(); this.roidField?.dispose(); this.beltRocks?.dispose(); this.sky?.dispose(); this.skyBuilder?.dispose(); this.post?.dispose(); this.combatOverlay?.dispose(); this.kit.dispose(); }
 
   // ------------------------------------------------------------ system loading
 
   load(sysId: number, from = -1) {
-    this.vfx?.dispose(); this.vfx = null; this.roidField?.dispose(); this.roidField = null;
+    this.vfx?.dispose(); this.vfx = null; this.roidField?.dispose(); this.roidField = null; this.beltRocks?.dispose(); this.beltRocks = null;
     this.sky?.dispose(); this.sky = null; this.scene.background = null; this.scene.environment = null;
     disposeObject(this.scene); // geometry, materials and textures; shared resources are kept
     this.scene.clear();
@@ -178,7 +182,10 @@ export class World {
     this.shipMesh.clear(); this.pickupMesh.clear(); this.bodyMesh = []; this.popups.clear(); this.damageDirs.length = 0;
     this.arena.budgets = profileOf(getQuality());
     this.arena.load(sysId, from);
-    const det = this.det, sys = det.sys, q = getQuality();
+    const det = this.det, sys = det.sys, q = getQuality(), real = !!this.arena.real;
+    // Real layout: planets are thousands of km across and sit below the play plane, so the view reaches much further
+    // (the logarithmic depth buffer keeps precision); the legacy layout keeps its near range.
+    const far = real ? 1e10 : 1500000; if (this.camera.far !== far) { this.camera.far = far; this.camera.updateProjectionMatrix(); }
     // Per-system procedural nebula cubemap, rendered once, plus the PMREM environment lit from it (design 4.3.6, 4.4).
     if (this.skyBuilder) {
       this.sky = this.skyBuilder.build(skyParams(sys.seed, sys.star.color), q);
@@ -199,11 +206,13 @@ export class World {
       if (b.kind === 'star') m = starMesh(b.radius, b.color);
       else if (b.kind === 'planet' || b.kind === 'moon') m = planetMesh(b);
       else if (b.kind === 'station') m = stationMesh(b.sub, b.color, b.radius, b.faction || 'independent', b.seed);
+      else if (b.kind === 'field' && (b as RealGameBody).realKind === 'patch') m = new THREE.Group(); // a stretch of belt, not a rock: its rocks are the belt layer and the mineable cluster
       else if (b.kind === 'field') m = new THREE.Mesh(asteroidGeometry(b.radius, b.seed), new THREE.MeshStandardMaterial({ color: ROID_COLORS[b.sub], roughness: 0.95, flatShading: true }));
       else { const d = SHIPS[b.seed % 12]; m = shipMesh(d, 'ashen', this.kit, false); m.scale.setScalar(2); m.rotation.set(0.5, b.seed % 6, 0.9); }
       this.scene.add(m); this.bodyMesh.push(m);
     }
-    this.roidField = new RoidField(this.arena.roids); this.scene.add(this.roidField.group);
+    this.roidField = new RoidField(this.arena.roids, real ? 24 : 0); this.scene.add(this.roidField.group);
+    if (real && det.bodies.some(b => b.kind === 'field')) { this.beltRocks = new BeltRocks(BELT_ROCKS[q]); this.scene.add(this.beltRocks.mesh); }
     const budget = this.arena.budgets;
     this.vfx = new Vfx({ maxParticles: budget.maxParticles, maxDebris: profileOf(q).maxDebris, maxShips: budget.maxShips });
     this.vfx.onBoom = (x, z, mag) => { const p = this.arena.player, d = Math.hypot(x - p.x, z - p.z); this.shake.add(mag * Math.max(0, 1 - d / 3500)); };
@@ -344,14 +353,18 @@ export class World {
     // Near a large body, pull back and lean the view toward it so the world fills the frame under the ship.
     let lean = 0, lx = ix, ly = 0, lz = iz, star: Body | null = null;
     for (const b of this.det.bodies) {
-      if (b.kind === 'star') star = b;
+      if (b.kind === 'star' && !star) star = b;
       if (b.radius < 150) continue;
       const d = Math.hypot(b.x - ix, b.z - iz) - b.radius;
       let f = clamp(1 - d / (b.radius * 1.2 + 500), 0, 1); f = f * f * (3 - 2 * f);
-      if (f > lean) { lean = f; lx = b.x; ly = BODY_SINK(b) * 0.6; lz = b.z; want = Math.max(want, this.camH + (b.radius * (b.kind === 'star' ? 1.5 : 2.0) - this.camH) * f); }
+      // Real-layout worlds are thousands of km across: pull back only a few times the flight view, not to fit the world.
+      const fit = b.radius * (b.kind === 'star' ? 1.5 : 2.0), top = this.arena.real ? Math.min(fit, this.camH * 4) : fit;
+      if (f > lean) { lean = f; lx = b.x; ly = BODY_SINK(b) * 0.6; lz = b.z; want = Math.max(want, this.camH + (top - this.camH) * f); }
     }
     const lk = Math.min(1, dt * 2.5); this.lean[0] += (lean * 0.6 - this.lean[0]) * lk;
     if (lean > 0) { this.lean[1] = lx - ix; this.lean[2] = ly; this.lean[3] = lz - iz; }
+    // Leaning toward a world's centre thousands of km away would swing the view off the ship: real-layout leans stay near it.
+    if (this.arena.real) { const ll2 = Math.hypot(this.lean[1], this.lean[2], this.lean[3]), cap = this.camH * 3; if (ll2 > cap) { const k = cap / ll2; this.lean[1] *= k; this.lean[2] *= k; this.lean[3] *= k; } }
     const [tlx, tlz] = leadOffset(p.vx, p.vz, this.camHNow); const ll = Math.min(1, dt * 2.2);
     this.lead[0] += (tlx - this.lead[0]) * ll; this.lead[1] += (tlz - this.lead[1]) * ll;
     const cx = ix + this.lean[1] * this.lean[0] + this.lead[0], cy = this.lean[2] * this.lean[0], cz = iz + this.lean[3] * this.lean[0] + this.lead[1];
@@ -371,7 +384,7 @@ export class World {
     }
     dp.needsUpdate = true;
     // Sunlight always comes from the star's side, raised so ship tops are lit.
-    const sx = -ix, sz = -iz, sl = Math.hypot(sx, sz) || 1;
+    const st0 = this.det.bodies[0], sx = st0.x - ix, sz = st0.z - iz, sl = Math.hypot(sx, sz) || 1;
     this.sun.position.set(ix + sx / sl * 1000, 700, iz + sz / sl * 1000); this.sun.target.position.set(ix, 0, iz);
     const sun = new THREE.Vector3();
     for (let i = 0; i < this.det.bodies.length; i++) {
@@ -380,8 +393,10 @@ export class World {
       if (b.kind === 'derelict') m.rotation.y += dt * 0.05;
       const spin = m.userData.spin as THREE.Object3D | undefined; if (spin) spin.rotation.y += dt * (b.kind === 'station' ? 0.12 : 0.02);
       const planet = m.userData.planet as { tick(t: number, sun: THREE.Vector3): void } | undefined;
-      if (planet) { const d = Math.hypot(b.x, b.z) || 1; sun.set(-b.x / d, 0.16, -b.z / d).normalize(); planet.tick(this.clock, sun); }
+      if (planet) { const ex = st0.x - b.x, ez = st0.z - b.z, d = Math.hypot(ex, ez) || 1; sun.set(ex / d, 0.16, ez / d).normalize(); planet.tick(this.clock, sun); }
     }
+    const rs = this.arena.real;
+    if (this.beltRocks && rs) { const v = rs.beltAt(ix, iz); this.beltRocks.update(ix, iz, h * 4, v?.density ?? 0, rs.shiftX, rs.shiftZ, this.clock); }
     // Star proximity: heat shimmer in post and the player hull cooking orange.
     let heat = 0;
     if (star) { const d = Math.hypot(star.x - ix, star.z - iz) - star.radius; heat = clamp(1 - d / (star.radius * 0.9 + 600), 0, 1) * clamp(this.det.sys.star.heat / 1.2, 0.5, 1.4); heat = clamp(heat, 0, 1); }

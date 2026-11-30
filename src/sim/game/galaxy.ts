@@ -5,6 +5,8 @@ import { ECON_SPREAD } from '../../content/data/commodities';
 import { WAR } from '../../content/data/world';
 import { depthFactor, depthValue, worldPriceFactor } from './market';
 import { claimants, controlOf, systemOwner } from './war';
+import { isReal, onLayoutChange } from './layout';
+import { realSystemDetail } from './realSites';
 
 export { GALAXY_SEED };
 
@@ -69,7 +71,7 @@ export const STATION_TYPES: Record<string, { name: string; econ: string; service
   pirate: { name: 'Free Port', econ: 'pirate', services: ['market', 'black', 'outfit', 'shipyard', 'missions', 'repair', 'fuel', 'bar'], desc: 'No customs, no questions, no refunds.' },
 };
 
-const SITE_SERVICES: Record<string, string[]> = {
+export const SITE_SERVICES: Record<string, string[]> = {
   city: ['market', 'outfit', 'shipyard', 'missions', 'repair', 'fuel', 'bar', 'carto'],
   colony: ['market', 'missions', 'repair', 'fuel', 'bar'],
   outpost: ['market', 'fuel', 'repair'],
@@ -200,6 +202,13 @@ export function refreshOwnership(sysId: number): void { const hit = detailCache.
 
 const seedSites = new WeakMap<Site, { faction: string; services: string[] }>();
 const overlaid = new Map<number, string>();
+// A game on the other layout (ISL-63) must never see detail built for this one: each layout keeps its own cache.
+const stashed = new Map<string, [Map<number, SysDetail>, Map<number, string>]>();
+onLayoutChange((l, prev) => {
+  stashed.set(prev, [new Map(detailCache), new Map(overlaid)]);
+  detailCache.clear(); overlaid.clear();
+  const s = stashed.get(l); if (s) { for (const [k, v] of s[0]) detailCache.set(k, v); for (const [k, v] of s[1]) overlaid.set(k, v); }
+});
 function overlayOwner(det: SysDetail): void {
   const id = det.sys.id, owner = systemOwner(id);
   const yards = !claimants(id) || controlOf(id, owner) >= WAR.yardMinControl;
@@ -219,6 +228,7 @@ function overlayOwner(det: SysDetail): void {
 }
 
 function generateDetail(id: number): SysDetail {
+  if (isReal()) { const real = realSystemDetail(galaxy()[id]); detailCache.set(id, real); return real; }
   const sys = galaxy()[id];
   const r = new RNG(sys.seed);
   const bodies: Body[] = [];
@@ -397,7 +407,10 @@ export function findSite(siteId: string): { site: Site; body: Body } | null {
 }
 export function findBody(bodyId: string): Body | null {
   const [s, i] = bodyId.split(':').map(Number);
-  return systemDetail(s).bodies[i] || null;
+  if (!galaxy()[s]) return null;
+  const bodies = systemDetail(s).bodies;
+  // Legacy ids are `sys:index`; real-layout ids are structural (`sys:p2m1`, ISL-63).
+  return (Number.isInteger(i) ? bodies[i] : bodies.find(b => b.id === bodyId)) || null;
 }
 
 // ---------------------------------------------------------------- economy

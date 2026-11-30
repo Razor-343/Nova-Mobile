@@ -143,6 +143,12 @@ export class SensorSuite {
 
   /** New system or save load: forget everything seen here. Finds already kept in the save come back as logged tracks. */
   reset(): void { this.tracks.clear(); this.cooldown = 0; this.sweepR = -1; this.sigLeft = 0; this.time = 0; }
+  /** The arena's floating origin moved every position by (dx, dz) (ISL-63 real layout): move what the tracks remember.
+   *  Snapshots are copied, not moved in place, as a track can hold the arena's own object (a wreck), which it shifts itself. */
+  shift(dx: number, dz: number): void {
+    for (const t of this.tracks.values()) { t.ox += dx; t.oz += dz; t.obj = { ...t.obj, x: t.obj.x + dx, z: t.obj.z + dz }; }
+    this.sweepX += dx; this.sweepZ += dz;
+  }
 
   // ---- own signature: the ping makes the ship easier to see (A3 sensor rules)
   /** Multiplier on the ship's IR and radar signature while the ping rings. 1 at rest. */

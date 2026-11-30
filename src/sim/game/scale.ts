@@ -20,7 +20,7 @@ const sig = (n: number, d = 3) => n >= 100 ? group(n) : Number(n.toPrecision(d))
 export interface Readout { main: string; au: string; light: string }
 export function distanceReadout(km: number): Readout {
   const au = km / PHYS.AU_KM, ly = kmToLy(km), lmin = kmToLightMin(km);
-  const main = km < 1e6 ? `${group(km)} km` : km < 1e9 ? `${sig(km / 1e6)}M km` : ly < 0.1 ? `${sig(au)} AU` : `${sig(ly)} ly`;
+  const main = km < 10 ? `${sig(km, 2)} km` : km < 1e6 ? `${group(km)} km` : km < 1e9 ? `${sig(km / 1e6)}M km` : ly < 0.1 ? `${sig(au)} AU` : `${sig(ly)} ly`;
   const auS = au < 0.001 ? '' : `${sig(au)} AU`;
   const light = lmin < 1 ? `${sig(lmin * 60)} light-s` : lmin < 600 ? `${sig(lmin)} light-min` : ly < 0.1 ? `${sig(lmin / 60)} light-h` : `${sig(ly)} ly`;
   return { main, au: auS, light };
@@ -30,6 +30,8 @@ export function formatDistance(km: number): string {
   const r = distanceReadout(km);
   return [r.main, r.au && r.au !== r.main ? r.au : '', r.light].filter(Boolean).join(' · ');
 }
+/** HUD form: kilometres alone at combat and docking range (under 100,000 km), the full readout beyond. */
+export function hudDistance(km: number): string { return km < 1e5 ? distanceReadout(km).main : formatDistance(km); }
 /** Speed readout in km/s, or as a multiple of light speed in cruise. */
 export function formatSpeed(kms: number): string {
   return kms < PHYS.C_KMS * 0.5 ? `${sig(kms)} km/s` : `${sig(kms / PHYS.C_KMS)} c`;

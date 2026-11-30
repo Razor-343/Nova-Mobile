@@ -1,4 +1,5 @@
 // Player state, derived ship statistics, persistence.
+import { Layout, layoutOf, setLayout } from './layout';
 import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COMMODITY } from '../../content/tables';
 import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
@@ -65,6 +66,10 @@ export interface Player extends LivingState {
   story: StoryState;
   /** Save v8 (ISL-55): station storage, owned ships and crews (sim/game/assets.ts). */
   assets: AssetsState;
+  /** ISL-63 (optional, no version bump): 'real' for games started on the real star-system layout; absent = legacy layout. */
+  layout?: 'real';
+  /** ISL-63, real layout only: id of the body `pos` is measured from (orbits move bodies while docked, so `pos` is relative). */
+  frame?: string;
 }
 
 export interface Stats {
@@ -110,9 +115,11 @@ export function installBlock(def: ShipDef, mods: string[], m: ModuleDef): string
 }
 
 export let P: Player;
-export function setPlayer(p: Player) { P = p; }
+export function setPlayer(p: Player) { P = p; setLayout(layoutOf(p)); }
 
-export function newPlayer(name: string, startSys: number): Player {
+/** A fresh pilot. `layout` 'real' starts a game on the real star-system layout (ISL-63; the game's New Game does this). */
+export function newPlayer(name: string, startSys: number, layout: Layout = 'legacy'): Player {
+  setLayout(layout);
   const def = SHIP.skiff;
   const mods = ['reactor1', 'pulse1', 'shield1', 'thruster1', 'cargo1', 'scanner1'];
   P = {
@@ -122,6 +129,7 @@ export function newPlayer(name: string, startSys: number): Player {
     xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1),
   };
   P.story.codex = startCodex();
+  if (layout === 'real') P.layout = 'real';
   void autoFit;
   return P;
 }

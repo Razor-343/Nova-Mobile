@@ -47,12 +47,13 @@ export function missionSites(sysId: number, det: SysDetail): MissionSite[] {
 // ---------------------------------------------------------------- positions of ISL-60 contacts
 
 const sitePos = new Map<string, { x: number; z: number }>();
-/** Where an ISL-60 contact sits: seeded by the galaxy and the contact id, between the inner and outer system. Never moves. */
+/** Where an ISL-60 contact sits, from the star: seeded by the galaxy and the contact id, between the inner and outer system.
+ *  Never moves relative to the star (the real layout's arena puts the star wherever its co-moving frame does, ISL-63). */
 export function contactPos(c: Contact, det: SysDetail): { x: number; z: number } {
-  const hit = sitePos.get(c.id); if (hit) return hit;
+  const key = `${c.id}|${det.extent}`, hit = sitePos.get(key); if (hit) return hit;
   const r = new RNG(`xpos|${GALAXY_SEED}|${c.id}`);
   const a = r.range(0, Math.PI * 2), d = det.extent * (0.12 + 0.78 * Math.sqrt(r.next()));
-  const p = { x: Math.cos(a) * d, z: Math.sin(a) * d }; sitePos.set(c.id, p); return p;
+  const p = { x: Math.cos(a) * d, z: Math.sin(a) * d }; sitePos.set(key, p); return p;
 }
 export const resetSensorSites = () => sitePos.clear();
 
@@ -67,9 +68,9 @@ function bodyObject(b: Body): SpaceObject | null {
 
 const KIND_OF_CONTACT: Record<string, ObjKind> = { anomaly: 'anomaly', derelict: 'derelict', scansite: 'scansite' };
 function contactObject(c: Contact, det: SysDetail): SpaceObject {
-  const p = contactPos(c, det);
+  const p = contactPos(c, det), st = det.bodies[0];
   const base = c.def.kind === 'derelict' ? sig('contact_derelict') : sig(c.def.kind);
-  return { id: `x:${c.id}`, kind: KIND_OF_CONTACT[c.def.kind], name: c.def.name, x: p.x, z: p.z, radius: 60, sig: base, hard: c.def.scan, contactId: c.id };
+  return { id: `x:${c.id}`, kind: KIND_OF_CONTACT[c.def.kind], name: c.def.name, x: st.x + p.x, z: st.z + p.z, radius: 60, sig: base, hard: c.def.scan, contactId: c.id };
 }
 
 const lawful = (faction: string) => !FACTION[faction]?.pirate && faction !== 'redwake';
