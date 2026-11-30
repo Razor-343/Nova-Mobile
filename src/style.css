@@ -264,3 +264,4 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 @media (max-width:720px) { #clist { top:calc(196px + var(--st)); width:min(280px, 62vw); max-height:calc(100vh - 400px - var(--st) - var(--sb)); } }
 @media (max-height:480px) { #clist { left:calc(190px + var(--sl)); top:calc(8px + var(--st)); width:min(300px, 40vw); max-height:calc(100vh - 100px - var(--st) - var(--sb)); } }
 @media (prefers-reduced-motion:reduce) { #sens button.ringing { transition:none; } }
+#menu { z-index:3; } /* the open radial menu sits over the sensor buttons beside it */
