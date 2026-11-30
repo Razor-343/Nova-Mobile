@@ -15,8 +15,8 @@ export interface Wingman {
   xp: number; kills: number; level: number;          // levels from kills and survival; permadeath on loss
   order: WingOrder; hiredDay: number;
 }
-/** Hard cap at 1.0 (8.1). Below it, fleet.fleetCap() gives slots from kills plus the Command perks (9.1). */
-export const MAX_FLEET = 4;
+/** Absolute escort limit (Command tier V). Below it, progression.escortCeiling() rises 4 -> 8 with Command rank and fleet.fleetCap() gives slots from kills plus Command (9.1). */
+export const MAX_FLEET = 8;
 
 /** Law (8.5). One status per faction; bounty is credits owed to that faction. */
 export type LegalStatus = 'clean' | 'suspect' | 'wanted' | 'kos';

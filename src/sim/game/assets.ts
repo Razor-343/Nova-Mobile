@@ -12,7 +12,7 @@ import { P, addCargo, addCredits, cargoUsed, computeStats, installBlock, logLine
 import { tradeQuote } from './economy';
 import { recordTrade } from './market';
 import { pushNews } from './news';
-import { MAX_FLEET, Wingman } from './living';
+import { Wingman } from './living';
 import { NAMES, SURNAMES, PORTRAITS, maxFleetNow } from './fleet';
 import { applyWarEffort, claimants, systemOwner } from './war';
 import { hullAccess, moduleAccess, rankOf } from '../progression';
@@ -120,8 +120,11 @@ export function buyCommodityToStorage(site: Site, id: string, qty: number): Resu
 
 /** Daily rent: paid from credits when possible, otherwise it accrues and the goods are impounded after STORAGE.impoundAfter days. Nothing is ever deleted. */
 export function storageDay(day: number): void {
-  for (const siteId of Object.keys(P.assets.storage)) {
-    const st = P.assets.storage[siteId]; if (st.impound) continue;
+  // Every location that holds anything: stored goods, or hulls parked in the hangar (which may have no store record at all).
+  const sites = new Set(Object.keys(P.assets.storage)); for (const s of P.assets.ships) if (!s.job && !s.impounded) sites.add(s.site);
+  for (const siteId of sites) {
+    if (rentPerDay(siteId) <= 0 && !peekStore(siteId)) continue;
+    const st = storeAt(siteId); if (st.impound) continue;
     st.owed += rentPerDay(siteId);
     if (st.owed <= 0) { st.unpaid = 0; continue; }
     if (P.credits >= st.owed) { addCredits(-st.owed); st.owed = 0; st.unpaid = 0; continue; }
@@ -331,7 +334,7 @@ export function crewDay(day: number): void {
 /** Escorts fly with the player (the wingman rules); jobs run off-screen, with their own larger limit that grows with rank. */
 export const jobCap = (): number => clamp(FLEET_LIMITS.jobBase + FLEET_LIMITS.jobPerRank * (rankOf(P) - 1), FLEET_LIMITS.jobBase, FLEET_LIMITS.jobMax);
 export const jobCount = (): number => P.assets.ships.filter(s => !!s.job).length;
-export const escortCap = (): number => Math.min(MAX_FLEET, maxFleetNow());
+export const escortCap = (): number => maxFleetNow();
 
 /** Makes a pilot ashore at this site the captain of a parked ship here. */
 export function assignCaptain(site: Site, shipId: string, crewId: string): Result {

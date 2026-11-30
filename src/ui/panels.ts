@@ -10,7 +10,7 @@ import { setPlayer } from '../sim/game/state';
 import { bus } from '../core/events';
 import { t } from '../core/i18n';
 import { QUALITIES, getQuality, setQuality } from '../core/quality';
-import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, payLandingFee, customsCheck } from '../sim/game/economy';
+import { surveyBody, buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, payLandingFee, customsCheck } from '../sim/game/economy';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import { nextChain, startChain, chooseChain, chainView, OutcomeReport, ChainView } from '../sim/game/chains';
@@ -198,9 +198,7 @@ const SITE_KIND = new Proxy({} as Record<string, string>, { get: (_, k) => t('si
 
 acts.close = () => { save(); close(); };
 acts.scan = () => {
-  const st = stats(); const b = body; const sys = galaxy()[b.sysId];
-  const val = Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * flagCrewFx().scan * (sys.faction === 'none' ? 2.2 : 1));
-  P.scanned[b.id] = st.scan; P.data += val;
+  const b = body; const val = surveyBody(b);
   bus.emit('scannerPing', { x: app.world.player.x, z: app.world.player.z });
   msgs = [`Survey complete. Data worth about ${cr(val)} to a cartographer.`];
   for (const m of P.missions) if (m.type === 'survey' && m.bodyId === b.id && !m.done) { m.done = true; msgs.push(finish(m)); }

@@ -100,7 +100,7 @@ describe('B3 off-screen results are deterministic for a seed and day range', () 
 
 describe('B3 fleet limits', () => {
   it('off-screen jobs have their own, larger limit that grows with rank and tops out at 24', () => {
-    const site = docked(); expect(jobCap()).toBe(FLEET_LIMITS.jobBase); expect(jobCap()).toBeGreaterThan(MAX_FLEET);
+    const site = docked(); expect(jobCap()).toBe(FLEET_LIMITS.jobBase); expect(FLEET_LIMITS.jobMax).toBeGreaterThan(MAX_FLEET); expect(jobCap()).toBeGreaterThanOrEqual(MAX_FLEET);
     P.xp.command = 1e6; expect(jobCap()).toBe(24); P.xp.command = 0;
     const ids: string[] = []; for (let i = 0; i < jobCap(); i++) ids.push(captained(site));
     for (const id of ids.slice(0, jobCap())) expect(setFleetRole(site, id, 'scout').ok).toBe(true);

@@ -6,7 +6,7 @@ import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, Wo
 import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, Impound } from '../sim/game/holdings';
 import { CREW_ROLES, CREW_TRAITS, FLEET_LIMITS } from '../content/data/crew';
-import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp } from '../sim/progression';
+import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp, escortCeiling } from '../sim/progression';
 import { storyDefaults, emptyRivalMemory, MISSION_STATUSES, StoryState, ObjectiveProgress, ChainProgress } from '../sim/game/storyState';
 import { grantStartCodex } from '../sim/game/codex';
 import { ENDINGS, PATRON_FACTIONS } from '../content/schema';
@@ -239,13 +239,13 @@ function cleanAssets(v: unknown, nSys: number, day: number): AssetsState {
     if (!cap) { s.captain = null; s.role = null; s.job = null; }
   }
   void crewIds;
-  if (isObj(v.storage)) for (const k of Object.keys(v.storage).slice(0, 400)) {
+  if (isObj(v.storage)) for (const k of Object.keys(v.storage)) { // no cap: stored goods are paid for, rent (not deletion) is the limit
     const e = v.storage[k]; if (!siteKnown(k, nSys) || !isObj(e)) continue;
     const st: StationStore = emptyStore();
-    st.mods = strList(e.mods, m => !!MODULE[m], 400); st.cargo = goods(e.cargo);
+    st.mods = strList(e.mods, m => !!MODULE[m], Infinity); st.cargo = goods(e.cargo);
     st.owed = Math.floor(num(e.owed, 0, 0, 1e9)); st.unpaid = Math.floor(num(e.unpaid, 0, 0, 1e4));
     if (isObj(e.impound)) {
-      const im: Impound = { mods: strList(e.impound.mods, m => !!MODULE[m], 400), cargo: goods(e.impound.cargo), ships: strList(e.impound.ships, x => ids.has(x), 40) };
+      const im: Impound = { mods: strList(e.impound.mods, m => !!MODULE[m], Infinity), cargo: goods(e.impound.cargo), ships: strList(e.impound.ships, x => ids.has(x), FLEET_LIMITS.ownedMax) };
       if (im.mods.length || Object.keys(im.cargo).length || im.ships.length) st.impound = im;
     }
     out.storage[k] = st;
@@ -288,6 +288,7 @@ export function migrateSave(raw: unknown): Player | null {
     depth: cleanDepth(o.depth), lastTick: Math.floor(num(o.lastTick, o.day, 0, 1e7)), insured: o.insured === true, fakeUntil: Math.floor(num(o.fakeUntil, 0, 0, 1e7)),
     story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, Math.floor(num(o.day, 1, 1, 1e7))),
   };
+  p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);
   for (const k in p.bounty) if (p.bounty[k] <= 0) delete p.bounty[k];
   if (!p.visited.includes(p.sys)) p.visited.push(p.sys);

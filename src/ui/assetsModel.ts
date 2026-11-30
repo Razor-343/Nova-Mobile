@@ -44,7 +44,7 @@ export function buildAssets(): AssetsSummary {
   const here = at(`sys:${P.sys}`, `${galaxy()[P.sys].name} (your position)`, P.sys);
   const ship = SHIP[P.ship];
   add(here, 'ship', `${ship.name} (flying)`, `${hullText(P.ship, P.mods, P.hull)} · ${modsText(P.mods)} · ${cargoText(P.cargo)}`, shipValue() + cargoValue(P.cargo));
-  for (const w of P.fleet) add(here, 'fleet', `${w.name}, escort`, `${SHIP[w.ship].name} · ${hullText(w.ship, w.mods, w.hull)} · skill ${w.skill}`, 0);
+  for (const w of P.fleet) add(here, 'fleet', `${w.name}, escort`, `${SHIP[w.ship].name} · ${hullText(w.ship, w.mods, w.hull)} · ${modsText(w.mods)} · skill ${w.skill}`, ownedShipValue(w));
   for (const c of P.assets.crew.filter(x => x.ship === FLAGSHIP)) add(here, 'crew', c.name, `${crewRoleName(c.role)} · skill ${c.skill} · aboard`, 0);
 
   for (const s of P.assets.ships) {

@@ -5,7 +5,7 @@ import { FACTION, SHIP, SHIPS, ShipDef, autoFit } from '../../content/tables';
 import { RNG, clamp, hashStr } from '../../core/util';
 import { MAX_FLEET, NEWS_CAP, WING_ORDERS, WingOrder, Wingman } from './living';
 import { P, addCredits, computeStats, logLine } from './state';
-import { wingmanCap, wingmanBlock, wingmanHired, wingmanKill } from '../progression';
+import { escortCeiling, wingmanCap, wingmanBlock, wingmanHired, wingmanKill } from '../progression';
 
 export { MAX_FLEET, WING_ORDERS };
 export type { WingOrder, Wingman };
@@ -30,7 +30,7 @@ const LINES: Record<string, string[]> = {
 export const killSlots = (kills: number): number => (kills >= 80 ? 4 : kills >= 35 ? 3 : kills >= 10 ? 2 : 1);
 /** Wingman slots the player may use: the kill record's base plus Command II and V (progression.wingmanCap, 9.1). */
 export function fleetCap(kills: number = P.kills): number { return wingmanCap(P, killSlots(kills)); }
-export const maxFleetNow = (): number => clamp(fleetCap(), 1, MAX_FLEET);
+export const maxFleetNow = (): number => clamp(fleetCap(), 1, Math.min(MAX_FLEET, escortCeiling(P)));
 
 /** Credits per day (a sink, 10.1): grows with skill and with the size of the hull they fly. */
 export const wageFor = (skill: number, def: ShipDef): number => Math.round(12 + skill * 9 + def.size * def.size * 8);
@@ -74,7 +74,7 @@ export const findWing = (id: string): Wingman | undefined => P.fleet.find(w => w
 /** Why `c` cannot be hired right now, or ''. */
 export function hireBlock(c: Candidate): string {
   if (P.fleet.some(w => w.id === c.id)) return 'Already on your crew';
-  if (P.fleet.length >= MAX_FLEET) return `Fleet full (${P.fleet.length}/${MAX_FLEET})`;
+  if (P.fleet.length >= escortCeiling(P)) return `Fleet full (${P.fleet.length}/${escortCeiling(P)})`;
   const full = wingmanBlock(P, P.fleet.length, killSlots(P.kills)); if (full) return full;
   if (P.credits < c.fee) return 'Cannot afford the signing fee';
   return '';

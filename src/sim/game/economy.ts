@@ -4,7 +4,7 @@ import { cr } from '../../core/util';
 import { bus } from '../../core/events';
 import { FACTION } from '../../content/tables';
 import { P, addCredits, addCargo, removeCargo, cargoFree, stats, computeStats, installBlock, unfitBlock, adjustRep, hasIllegal, rep, localPriceMul, flagCrewFx } from './state';
-import { price, priceAt, stock, Site, galaxy, allSites } from './galaxy';
+import { price, priceAt, stock, Body, Site, galaxy, allSites } from './galaxy';
 import { depthValue, recordTrade } from './market';
 import { startCustomsScan, resolveCustomsScan } from './law';
 import { AMMO_COST } from '../../content/data/world';
@@ -104,6 +104,14 @@ export function refuelShip(): void {
 }
 
 /** Sells survey data to the guild; returns the message. */
+/** Surveys a body: records the scan and banks the data. A scientist aboard the flown ship raises its value. Returns the data value. */
+export function surveyBody(b: Body): number {
+  const st = stats(); const sys = galaxy()[b.sysId];
+  const val = Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * flagCrewFx().scan * (sys.faction === 'none' ? 2.2 : 1));
+  P.scanned[b.id] = st.scan; P.data += val;
+  return val;
+}
+
 export function sellData(site: Site): string {
   const amount = Math.round(P.data * perkFx(P).dataPay); addCredits(amount);
   const msg = `The guild pays ${cr(amount)} for your records.`;

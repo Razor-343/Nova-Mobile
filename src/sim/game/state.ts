@@ -135,11 +135,12 @@ export function cleanName(n: unknown): string {
   return s || 'Pilot';
 }
 
-/** The flown ship's stats with its crew's effects applied (pilots sharpen turn and thrust, engineers speed repair). */
+/** The flown ship's stats with its crew's effects applied (pilots sharpen turn and thrust, engineers speed repair and lift energy regeneration). */
 export function stats(): Stats {
   const st = computeStats(SHIP[P.ship], P.mods, cargoUsed());
   const fx = flagCrewFx();
   if (fx.turn !== 1 || fx.thrust !== 1 || fx.repair !== 1) { st.turn *= fx.turn; st.accel *= fx.thrust; st.repair *= fx.repair; }
+  if (fx.power) st.eregen *= 1 + fx.power; // engineers coax more out of the reactor
   return st;
 }
 /** Effects of the crew aboard the ship being flown. */
