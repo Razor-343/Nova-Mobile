@@ -40,7 +40,7 @@ for (const vp of VIEWS) {
     const sizes: Record<string, { ring: number; bracket: number }> = {};
     for (const [label, sep] of [['near', 250], ['far', 1400]] as const) {
       await fight(page, sep); await settle(page);
-      await page.screenshot({ path: info.outputPath(`fight-${vp.name}-${label}.png`) });
+      await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/fight-${vp.name}-${label}.png` : info.outputPath(`fight-${vp.name}-${label}.png`) });
       expect(inView(await proj(page, 'player')), `player in view (${label})`).toBe(true);
       expect(inView(await proj(page, 'target')), `target in view (${label})`).toBe(true);
       await expect(page.locator('#reticle')).toBeVisible(); await expect(page.locator('#bracket')).toBeVisible();
