@@ -159,7 +159,7 @@ describe('active ping', () => {
     const a = obj('x', 5000, 0), b = obj('s', 3000, 0, { heat: 1, radar: 1 }, { kind: 'ship', moving: true });
     const s = new SensorSuite(); s.ping(prof(), 0, 0, [a]); s.sense(prof(), 0, 0, [a, b]);
     expect(s.view(0, 0).map(v => v.id)).toContain('x');
-    s.setFilter('derelicts', false); expect(s.view(0, 0).map(v => v.id)).not.toContain('x'); expect(s.view(0, 0).map(v => v.id)).toContain('s:' === '' ? '' : 's');
+    s.setFilter('derelicts', false); expect(s.view(0, 0).map(v => v.id)).not.toContain('x'); expect(s.view(0, 0).map(v => v.id)).toContain('s');
     expect(s.view(0, 0, false).map(v => v.id)).toContain('x');
   });
 });
@@ -238,6 +238,22 @@ describe('AI sensors respect the ping', () => {
   });
 });
 
+describe('crew hook and saves', () => {
+  it('the crew scan-strength bonus lengthens the ping', async () => {
+    const X = await import('../src/sim/game/exploration');
+    const base = pingReach(sensorProfile(BASE, X.scanStrength()));
+    X.setScanStrengthBonus(() => 2);
+    expect(pingReach(sensorProfile(BASE, X.scanStrength()))).toBeGreaterThan(base * 2); X.setScanStrengthBonus(null);
+  });
+  it('finds are plain numbers in P.looted, so an old save loads and a new one round-trips with no version change', async () => {
+    const { SAVE_VERSION } = await import('../src/sim/game/state');
+    const d = obj('x:3:x0', 5000, 0, {}, { kind: 'anomaly', contactId: '3:x0' }); new SensorSuite().ping(prof(), 0, 0, [d]);
+    expect(Object.values(P.looted).every(v => typeof v === 'number')).toBe(true);
+    const copy = JSON.parse(JSON.stringify(P)); expect(copy.looted['sn:found:x:3:x0']).toBeGreaterThan(0);
+    expect(SAVE_VERSION).toBe(7); // unchanged by ISL-62 (v8 belongs to ISL-52/57)
+  });
+});
+
 describe('the live arena', () => {
   const fresh = () => { P.clock = 100; P.pos = null; P.hull = 1e9; const a = new Arena(DEFAULT_BUDGETS); a.load(P.sys, -1); return a; };
   it('ping spends energy and obeys the cooldown', () => {
@@ -264,6 +280,25 @@ describe('the live arena', () => {
     for (const o of objs.filter(o => o.id.startsWith('x:'))) expect(Math.hypot(o.x, o.z)).toBeLessThan(a.det.extent);
     a.senseNow(); const ids = new Set(a.sensors.view(a.player.x, a.player.z).map(v => v.id));
     for (const o of objs) if (o.kind === 'derelict' || o.kind === 'anomaly') expect(ids.has(o.id) && Math.hypot(o.x - a.player.x, o.z - a.player.z) > NARROW.visual, o.id).toBe(false);
+  });
+  it('accepting a survey contract marks its body at once, with no scan', () => {
+    const a = fresh(); const b = a.det.bodies.find(x => x.kind === 'planet')!;
+    P.missions.push({ id: 'm1', type: 'survey', title: 'Survey job', desc: '', faction: 'concord', reward: 1, deadline: P.day + 9, destSys: a.det.sys.id, destName: a.det.sys.name, bodyId: b.id } as any);
+    a.senseNow(); const v = a.sensors.view(a.player.x, a.player.z).find(c => c.id === 'm:m1');
+    expect(v).toBeDefined(); expect(v!.resolved && v!.mission && v!.filter === 'mission').toBe(true);
+    expect(v!.bodyIdx).toBe(b.idx);
+    P.missions[0].done = true; a.senseNow(); expect(a.sensors.view(a.player.x, a.player.z).find(c => c.id === 'm:m1')).toBeUndefined();
+  });
+  it('tapping a contact targets a ship, or sets the autopilot course to a site (and an unidentified return too)', () => {
+    const a = fresh(); a.ambient = false; for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.step(SIM_DT);
+    const ship = a.makeShip(a.player.def, [], 'concord', 'Patrol', null); ship.x = a.player.x + 1200; ship.z = a.player.z; ship.vx = ship.vz = 0;
+    a.senseNow(); const sid = `s:${ship.id}`;
+    expect(a.selectContact(sid, false)).toContain('Targeted'); expect(a.target).toBe(ship);
+    const w = { id: 'w:1:0', kind: 'wreck', name: 'Wreck of X', x: a.player.x + 5000, z: a.player.z, radius: 30, sig: { heat: 0.08, radar: 5, emission: 0, metal: 1, rad: 0, transponder: false } } as SpaceObject;
+    a.wrecks.push(w); a.player.energy = 1e6; a.ping();
+    const msg = a.selectContact('w:1:0', true); expect(msg).toContain('Autopilot'); expect(a.autopilot).toBe(true); expect(a.nav).not.toBeNull();
+    expect(Math.hypot(a.nav!.x - w.x, a.nav!.z - w.z)).toBeLessThan(1);
+    expect(a.selectContact('nope', true)).toBe('Contact lost');
   });
   it('mission sites are marked with no scan, from accept', () => {
     const a = fresh(); const b = a.det.bodies.find(x => x.kind === 'planet')!;

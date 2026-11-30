@@ -147,3 +147,32 @@ Content: `src/content/data/exploration.ts` (contacts, firsts, probes, void storm
 - **Endgame** opens when `P.story.ending` is set. Each week (`weekOf(day)`, 7 days) three Ashen Court strongholds sit in three dead systems (`strongholdsOfWeek(week)`, seeded, no server). With rank met, the arena spawns the boss and guards (`spawnStronghold`, via `arenaStory.spawnStory`); killing the boss clears it for the week and pays credits, relics, combat XP and a trophy (repeat clears of the same stronghold pay 40%).
 - **Collection goals** (codex share, hulls flown, systems visited) are counted always and claimed once after the endgame opens. Hulls flown are noted on arrival and docking.
 - **Save**: no version bump. State is kept in `P.looted` under the `xp:` prefix (a numeric record the save already round-trips); a save without those keys loads with nothing discovered. The ISL-27 integration may move it to a real field in the v9 step.
+
+## Sensors and scanning (ISL-62, addendum C1)
+
+One contact system. Rules in `src/sim/game/sensors.ts`, data in `src/content/data/sensors.ts` (validated by `validateSensors`, run in
+`tests/content/sensors.test.ts`), objects gathered in `src/sim/game/sensorObjects.ts`, HUD in `src/ui/contactsHud.ts`. No save version
+change: finds are numbers in `P.looted` (`sn:found:<object id>`, plus the ISL-60 `xp:seen:<contact>` for contacts).
+
+- **Signature** (`SpaceObject.sig`): heat, radar cross-section, emission, metal, radiation, transponder. Templates in `SIGS`.
+  `hard` (1..3, the ISL-60 scan level) scales every signature down and raises the clarity needed to resolve.
+- **Sensor profile** (`sensorProfile(mods, scan)`): per channel (`ir`, `emission`, `radar`, `mag`, `gamma`) a passive range and a ping
+  multiplier from the fitted modules (`SENSOR_MODULES`: survey scanner, telescope, SAR, gamma-ray spectrometer, SIGINT, magnetometer).
+  `scan` is `scanStrength()`, so the crew hook `setScanStrengthBonus` feeds the ping.
+- **Passive** (4 Hz, `Arena.senseNow`): transponder objects and mission sites always; hot or emitting objects inside passive range as
+  unidentified contacts; cold objects not at all (until seen within `NARROW.visual`, or pinged).
+- **Ping** (`Arena.ping`, HUD button / `P`): energy, cooldown, a sweep ring (`render/sweepRing.ts`), the `scannerPing` sound, and a rise in
+  the player's own signature (`SensorSuite.sigBoost()` on IR and radar, `emission()` on the new `EM` channel of `ai/sensors.detect`),
+  which the AI sweep (`Arena.sensorSweep`) uses, so AI ships notice a pinging player.
+- **Narrowing**: each sighting has `ratio = range / distance`. At the object's `easyRatio` it resolves outright; below that the track keeps
+  a bearing, a distance band (`err`) and a signal %. The band shrinks by closing in (a held contact is sharpened out to `NARROW.hold` of the
+  ping reach) and by sensing again from a second position (triangulation). The truth always stays inside the band.
+- **Objects**: system stations, asteroid fields (resources), galaxy derelicts; ISL-60 contacts at seeded positions (`contactPos`); ships;
+  combat wrecks (`Arena.wrecks`, added in `kill`); mission sites. Ids are stable (`b:`, `s:`, `x:`, `w:`, `m:`).
+- **Mission sites**: `registerMissionSites(provider)` in `sensorObjects.ts`. Built in: contract surveys and delivery destinations, active
+  campaign objectives that point at a site. ISL-61 registers its guaranteed sites (for example the courier wreck) through the same hook;
+  they show as mission markers from accept, with no scan.
+- **UI**: fixed-size markers (min 22 px) and edge indicators in flight, contact dots and the ring on the radar, the contact list (sorted by
+  distance, six filters: stations, ships, derelicts, anomalies, resources, mission), the system map's Contacts section, and the Frontier tab
+  as the found-contact log. Tapping a ship targets it; tapping anything else sets the destination, and a second tap or Go flies there.
+- **Investigating** an ISL-60 contact needs the ship within `CONTACT_REACH` (500 gu); the context button shows INVESTIGATE there.
