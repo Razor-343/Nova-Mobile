@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with: { path: pr }
       - uses: actions/checkout@v4
-        with: { ref: '454f527', path: base }
+        with: { ref: '454f5274503541a721cc756cff606bc861f5b7af', path: base }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: npm ci
