@@ -3,7 +3,7 @@
 // stuck in the old state becomes completable on load.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { CAMPAIGN } from '../../src/content';
-import { P, newPlayer, setPlayer } from '../../src/sim/game/state';
+import { P, newPlayer, setPlayer, cargoFree } from '../../src/sim/game/state';
 import * as C from '../../src/sim/game/campaign';
 import { chainView, chooseChain, nextChain, startChain, chainOffers, chainWhere } from '../../src/sim/game/chains';
 import { exploreWhere, startExpedition } from '../../src/sim/game/expedition';
@@ -76,6 +76,20 @@ describe('expeditions that do not fit the objective count for nothing', () => {
     startChain('q_wreck'); chooseChain('q_wreck', 1); // cut in through the airlock
     // whichever way the roll fell, the chain is either on at the crate or finished with relics aboard
     for (let g = 0; g < 20 && chainView('q_wreck'); g++) chooseChain('q_wreck', chainView('q_wreck')!.choices.findIndex(c => c.available));
+    expect(P.cargo.relics ?? 0).toBeGreaterThan(0); expect(P.story.obj[WRECK].met).toBe(true);
+  });
+  it('a full hold keeps the crate recoverable: the chain waits, then completes once space is freed', () => {
+    const pr = P.story.obj[WRECK]; P.sys = pr.sys;
+    startChain('q_wreck');
+    for (let g = 0; g < 20 && chainView('q_wreck')!.step !== 'hold'; g++) chooseChain('q_wreck', chainView('q_wreck')!.choices.findIndex(c => c.available));
+    expect(chainView('q_wreck')!.step).toBe('hold');
+    P.cargo.ore = cargoFree(); // fill the hold
+    const full = chainView('q_wreck')!.choices.filter(c => c.index < 2);
+    expect(full.every(c => !c.available && /cargo space/i.test(c.reason))).toBe(true);
+    expect(chooseChain('q_wreck', 1)).toBeNull();
+    expect(P.story.seen).not.toContain('q_wreck'); expect(P.story.obj[WRECK].met).toBe(false); expect(P.story.flags).not.toContain('a1_relic');
+    P.cargo.ore = 0; // free the hold
+    const r = chooseChain('q_wreck', 1)!; expect(r.finished).toBe(true);
     expect(P.cargo.relics ?? 0).toBeGreaterThan(0); expect(P.story.obj[WRECK].met).toBe(true);
   });
 });

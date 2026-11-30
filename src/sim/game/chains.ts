@@ -6,7 +6,7 @@ import { COMMODITY, FACTION, GALAXY_SEED } from '../../content/tables';
 import type { ChainChoice, ChainOutcome, EventChain } from '../../content/schema';
 import { choiceBlock } from '../../content/events/choice';
 import { RNG, hashStr } from '../../core/util';
-import { P, addCargo, addCredits, adjustRep, localFaction, stats } from './state';
+import { P, addCargo, cargoFree, addCredits, adjustRep, localFaction, stats } from './state';
 import { syncWorld } from './worldTick';
 import { allChains } from './storyContent';
 import { applyEffects, meets, unmet, EffectReport } from './story';
@@ -30,6 +30,8 @@ const allowed = (id: string) => gates.every(g => g(id));
 /** Why choice `c` cannot be taken now ('' when it can): equipment, credits, then its `requires`. */
 export function chainChoiceBlock(c: ChainChoice): string {
   const b = choiceBlock(c, P.credits, stats() as unknown as Record<string, number>); if (b) return b;
+  // ISL-61: a choice whose every outcome hands over cargo (the campaign crate) waits for room, so the chain cannot end empty-handed.
+  if (c.outcomes.length && c.outcomes.every(o => o.cargo && COMMODITY[o.cargo[0]] && o.cargo[1] >= 1) && cargoFree() < 1) return 'Needs cargo space';
   const u = unmet(c.requires, P); return u.length ? `Needs ${u.join(', ')}` : '';
 }
 
