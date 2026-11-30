@@ -35,7 +35,7 @@ import { assetsView } from './assetsPanel';
 import { initHoldingsActs } from './holdingsActs';
 import { claimCard, holdingView } from './basesPanel';
 import { initBasesActs } from './basesActs';
-import { holdingOfSite } from '../sim/game/bases';
+import { holdingOfSite, isOrbitalSite } from '../sim/game/bases';
 import { shipyardView, syncTurntable, disposeTurntable } from './shipyard';
 import { rankCard, skillsView, standingView, unlockList } from './progressView';
 import { repTier, REP_TIER_NAME } from '../sim/progression';
@@ -154,8 +154,9 @@ function resList(b: Body): string {
 }
 function landBlock(b: Body, s: Site): string {
   const st = stats();
-  if (b.hot && !st.heat) return 'Needs Thermal Plating';
-  if (b.grav > 1.6 && !st.grav && b.kind !== 'station') return 'Needs Lift Compensator';
+  const surface = !isOrbitalSite(s);  // an orbital station docks in orbit: the host's heat and gravity do not reach it
+  if (surface && b.hot && !st.heat) return 'Needs Thermal Plating';
+  if (surface && b.grav > 1.6 && !st.grav && b.kind !== 'station') return 'Needs Lift Compensator';
   if (FACTION[s.faction] && rep(s.faction) < s.minRep) return s.minRep > 0 ? 'Restricted: standing too low' : 'Landing denied: hostile';
   return '';
 }

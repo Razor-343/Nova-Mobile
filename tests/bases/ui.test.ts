@@ -85,3 +85,18 @@ describe('claim screen refresh (ISL-27 review)', () => {
     expect(c.orbit.sites.some(s => s.holding === P.bases.list[0].id)).toBe(true);
   });
 });
+
+describe('landing on holdings (host heat and gravity)', () => {
+  it('an orbital station is exempt from surface hazards; a ground outpost is not', async () => {
+    const { isOrbitalSite, claim } = await import('../../src/sim/game/bases');
+    const c = newGame(5e6);
+    const r = claim(c.orbit, 'orbit'); expect(r.ok).toBe(true);
+    systemDetail(c.orbit.sysId);
+    const st = P.bases.list.find(h => h.mode === 'orbit')!;
+    expect(isOrbitalSite({ id: holdingSiteId(st) })).toBe(true);
+    // a hot, high-gravity host changes nothing for the orbital holding, and a ground holding there is still a surface site
+    expect(isOrbitalSite({ id: `${c.orbit.id}/none` })).toBe(false);
+    P.bases.list[0].mode = 'ground';
+    expect(isOrbitalSite({ id: holdingSiteId(st) })).toBe(false);
+  });
+});

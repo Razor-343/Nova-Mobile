@@ -30,6 +30,8 @@ const ok = (msg: string): Result => ({ ok: true, msg });
 export const holdingSiteId = (h: Pick<Holding, 'body' | 'id'>): string => `${h.body}/${h.id}`;
 export const holdingById = (id: string): Holding | undefined => P.bases.list.find(h => h.id === id);
 export const holdingOfSite = (siteId: string): Holding | undefined => P.bases.list.find(h => holdingSiteId(h) === siteId);
+/** True for the player's orbital station: it sits above its host body, so surface hazards do not apply to landing there. */
+export const isOrbitalSite = (s: { id: string }): boolean => holdingOfSite(s.id)?.mode === 'orbit';
 export const holdingAtBody = (bodyId: string): Holding | undefined => P.bases.list.find(h => h.body === bodyId);
 export const stationCount = (): number => P.bases.list.filter(h => h.kind === 'station').length;
 export const outpostCount = (): number => P.bases.list.filter(h => h.kind === 'outpost').length;
