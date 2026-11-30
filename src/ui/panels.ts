@@ -34,6 +34,8 @@ import { repTier, REP_TIER_NAME } from '../sim/progression';
 import { engageRoute, cancelRoute } from './routeAuto';
 import { beginTalk, endTalk, pick, talkScreen, campaignBoard, campaignLog, giveUp } from './dialoguePanel';
 import { codexTab, newCodexCount, openCodex } from './codexPanel';
+import { frontierTab, frontierAct } from './frontierPanel';
+import { surveyFirsts } from '../sim/game/exploration';
 import { hailScreen, spare } from './rivalHail';
 import { boardingScreen, boardPick, beginBoardingCard } from './boardingPanel';
 import type { BoardingEncounter } from '../sim/game/boarding';
@@ -198,9 +200,10 @@ acts.close = () => { save(); close(); };
 acts.scan = () => {
   const st = stats(); const b = body; const sys = galaxy()[b.sysId];
   const val = Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * (sys.faction === 'none' ? 2.2 : 1));
-  P.scanned[b.id] = st.scan; P.data += val;
+  const firsts = surveyFirsts(b, val); // cartographer bonuses for firsts (ISL-60); before the scan is recorded
+  P.scanned[b.id] = st.scan; P.data += val + firsts.bonus;
   bus.emit('scannerPing', { x: app.world.player.x, z: app.world.player.z });
-  msgs = [`Survey complete. Data worth about ${cr(val)} to a cartographer.`];
+  msgs = [`Survey complete. Data worth about ${cr(val)} to a cartographer.`, ...firsts.lines];
   for (const m of P.missions) if (m.type === 'survey' && m.bodyId === b.id && !m.done) { m.done = true; msgs.push(finish(m)); }
 };
 acts.skim = () => {
@@ -538,7 +541,7 @@ acts.evdone = () => { msgs = []; cv = null; cvDone = false; open(evBack); };
 let mtab = 'ship';
 export function menuScreen(t = 'ship') { mtab = t; if (t === 'codex') openCodex(); open(menuRender); }
 function menuRender(): string {
-  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'missions', 'factions', 'codex', 'log', 'game'].map(k => [k, t('menu.tab.' + k) + (k === 'codex' && newCodexCount() ? ` (${t('codex.newN', { n: newCodexCount() })})` : '')]));
+  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'missions', 'factions', 'codex', 'frontier', 'log', 'game'].map(k => [k, t('menu.tab.' + k) + (k === 'codex' && newCodexCount() ? ` (${t('codex.newN', { n: newCodexCount() })})` : '')]));
   const tabs = `<nav class="tabs">${Object.keys(names).map(t => `<button class="${t === mtab ? 'on' : ''}" data-a="mtab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
   let h = '';
   const st = stats();
@@ -559,6 +562,8 @@ function menuRender(): string {
     h = standingView();
   } else if (mtab === 'codex') {
     h = codexTab();
+  } else if (mtab === 'frontier') {
+    h = frontierTab();
   } else if (mtab === 'log') {
     h = P.log.length ? P.log.map(l => `<p class="dim">${l}</p>`).join('') : '<p class="dim">Nothing logged yet.</p>';
   } else {
@@ -574,6 +579,7 @@ function menuRender(): string {
   }
   return frame(esc(P.name), `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn(t('menu.resume'), 'close', '', 'big'), tabs);
 }
+for (const a of ['fprobe', 'finvest', 'fgoal']) acts[a] = v => { const r = frontierAct(a, v); msgs = r.msgs; if (r.days) advance(r.days); app.world.player.hull = P.hull; save(); };
 acts.rescue = () => { const d0 = P.day; msgs = [callRescue().msg]; wages(d0); };
 acts.mtab = t => { mtab = t; msgs = []; if (t === 'codex') openCodex(); refresh(true); };
 

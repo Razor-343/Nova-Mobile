@@ -178,6 +178,7 @@ addLocale('en', {
   'story.objMet': 'Objective complete: report in.', 'story.campaign': 'Campaign', 'story.noActive': 'No campaign mission under way.',
   'story.confirmAbandon': 'Abandon this mission? It can be offered again later.', 'story.cannotTalk': 'They have nothing for you right now.',
   'menu.tab.codex': 'Codex',
+  'menu.tab.frontier': 'Frontier',
   'codex.title': 'Codex', 'codex.count': '{n} of {total} entries', 'codex.new': 'New', 'codex.newN': '{n} new', 'codex.locked': 'Locked entry',
   'codex.lockedHint': 'Keep exploring to unlock it.',
   'codex.cat.faction': 'Factions', 'codex.cat.place': 'Places', 'codex.cat.star': 'Stars', 'codex.cat.commodity': 'Commodities',
