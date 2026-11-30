@@ -79,11 +79,11 @@ export function boardContext(a: Arena): Arena['context'] | null {
 export const clampOf = (a: Arena): Clamp | null => clamps.get(a) ?? null;
 
 /**
- * The AI's response when the clamp locks: the boarded ship's own side within aidRange turn on the player and come
- * hunting; boarding a lawful ship is piracy (bounty, standing) and, where the system's owner keeps the law, police respond.
+ * The AI's response when the clamp starts: the boarded ship's own side within aidRange turn on the player and come
+ * hunting. They were already in the system, so if they get within underFireRange before the clamp locks, it lets go.
  */
 function respond(a: Arena, s: SimShip): string[] {
-  const tu = boardingContent().tuning, p = a.player, msgs: string[] = [];
+  const tu = boardingContent().tuning, p = a.player;
   s.angry = true;
   let aid = 0;
   for (const o of a.ships) {
@@ -91,13 +91,23 @@ function respond(a: Arena, s: SimShip): string[] {
     if ((o.x - s.x) ** 2 + (o.z - s.z) ** 2 > tu.aidRange * tu.aidRange) continue;
     o.angry = true; o.hunt = true; o.ai.tgt = p; o.ai.state = 'attack'; aid++;
   }
-  if (aid) msgs.push(`${FACTION[s.faction]?.short ?? s.faction} ships are coming to the ${s.name}'s aid`);
-  if (FACTION[s.faction] && !FACTION[s.faction].pirate) {
-    commitCrime('boarding', s.faction, P.sys, valueOf({ ship: s.def.id, mods: s.mods }));
-    const owner = trafficFaction(a.det.sys.id);
-    if (FACTION[owner] && !FACTION[owner].pirate && tu.policeResponse > 0) { a.summonPolice(owner, tu.policeResponse); msgs.push(`${FACTION[owner].short} police are responding to an act of piracy`); }
-  }
-  return msgs;
+  return aid ? [`${FACTION[s.faction]?.short ?? s.faction} ships are coming to the ${s.name}'s aid`] : [];
+}
+
+/**
+ * The law's response when the clamp locks and the hatch is cut: boarding a lawful ship is piracy (bounty, standing) and,
+ * where the system's owner keeps the law, police respond. This happens at the lock, not when the clamp starts: police
+ * summoned at the start would arrive inside underFireRange before the clamp finished and break it, and a clamp broken
+ * off early would still count as a crime, so each retry added another bounty.
+ */
+function piracy(a: Arena, s: SimShip): string[] {
+  const tu = boardingContent().tuning;
+  if (!FACTION[s.faction] || FACTION[s.faction].pirate) return [];
+  commitCrime('boarding', s.faction, P.sys, valueOf({ ship: s.def.id, mods: s.mods }));
+  const owner = trafficFaction(a.det.sys.id);
+  if (!FACTION[owner] || FACTION[owner].pirate || tu.policeResponse <= 0) return [];
+  a.summonPolice(owner, tu.policeResponse);
+  return [`${FACTION[owner].short} police are responding to an act of piracy`];
 }
 
 /** Starts the docking clamp on the context ship. Returns the message to show ('' on success, toasted by the arena). */
@@ -123,8 +133,8 @@ export function cancelBoarding(a: Arena, why = ''): void {
 
 /**
  * Arena step hook. While the clamp closes the two hulls move as one (the player's velocity is matched to the target's)
- * and it counts down; another able hostile turning up or the target dying releases it. When it locks, the encounter
- * is opened and waits for the UI (takeEncounter).
+ * and it counts down; another able hostile turning up or the target dying releases it. When it locks, a lawful target
+ * makes it piracy (police respond) and the encounter is opened and waits for the UI (takeEncounter).
  */
 export function boardingStep(a: Arena, dt: number): void {
   const c = clamps.get(a); if (!c) return;
@@ -137,6 +147,7 @@ export function boardingStep(a: Arena, dt: number): void {
   c.t -= dt;
   if (c.t > 0) return;
   clamps.delete(a);
+  for (const m of piracy(a, s)) a.on.toast(m);
   const local = trafficFaction(a.det.sys.id);
   pending.set(a, { encounter: startBoarding(targetOf(s), c.seed, boardingStrength(), local), ship: s, shown: false });
 }

@@ -241,10 +241,36 @@ describe('boarding in the live arena', () => {
     const s = alongside(a, 'trader', owner); cripple(s); run(a, 1);
     P.rep[owner] = 20; P.bounty = {};
     const before = a.ships.length, rep0 = P.rep[owner];
+    setBoardingStrengthSource(() => 1000);
     expect(beginBoarding(a)).toBe('');
+    // The crime and the police come when the hatch is cut, so police summoned for it cannot break the clamp.
+    expect(P.bounty[owner] ?? 0).toBe(0); expect(a.ships.some(x => x.law)).toBe(false);
+    run(a, clampSteps());
+    expect(clampOf(a)).toBeNull();
+    const e = takeEncounter(a)!; expect(e).not.toBeNull(); expect(e.lawful).toBe(true); expect(e.target.id).toBe(s.id);
     expect(P.bounty[owner]).toBeGreaterThan(0); expect(P.rep[owner]).toBeLessThan(rep0);
     expect(a.ships.filter(x => x.law).length).toBe(BOARDING.tuning.policeResponse);
     expect(a.ships.length).toBeGreaterThan(before);
+    const bounty = P.bounty[owner];
+    run(a, 120); // police closing in while the encounter is open: it stays open
+    expect(currentEncounter(a)).not.toBeNull();
+    for (const c of ['storm', 'release', 'adrift'] as BoardChoice[]) expect(chooseBoarding(a, c)!.error).toBe('');
+    expect(currentEncounter(a)).toBeNull(); expect(boardable(s)).toBe(false);
+    expect(P.bounty[owner]).toBe(bounty); // one boarding, one crime
+  });
+  it('a lawful clamp broken off by an existing threat is no crime, and a retry summons no extra police', () => {
+    const sys = galaxy().findIndex((g, i) => { const f = trafficFaction(i); return !!FACTION[f] && !FACTION[f].pirate && !g.capital; });
+    const a = arenaAt(sys); const owner = trafficFaction(sys);
+    const s = alongside(a, 'trader', owner); cripple(s); run(a, 1);
+    P.bounty = {};
+    expect(beginBoarding(a)).toBe('');
+    const foe = a.spawn('pirate', 'redwake', a.player.x + 800, a.player.z); foe.angry = true;
+    run(a, 2); expect(clampOf(a)).toBeNull();
+    expect(P.bounty[owner] ?? 0).toBe(0); expect(a.ships.some(x => x.law)).toBe(false);
+    foe.dead = true; run(a, 1);
+    expect(beginBoarding(a)).toBe(''); run(a, clampSteps());
+    expect(takeEncounter(a)).not.toBeNull();
+    expect(a.ships.filter(x => x.law && !x.dead).length).toBe(BOARDING.tuning.policeResponse);
   });
   it('the same arena seed boards the same way', () => {
     const once = () => {
