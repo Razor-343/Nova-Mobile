@@ -110,7 +110,7 @@ describe('campaign runner', () => {
     let v = C.startDialogue('a1_meet')!;
     expect(v.speaker.name).toBe('Ilse Varga'); expect(v.choices.map(c => c.label)).toEqual(['I do', 'Barely']);
     v = C.choose(1).view!; expect(v.node).toBe('h2');
-    expect(v.choices[1]).toMatchObject({ available: false }); expect(C.choose(1).error).toMatch(/Needs/);
+    expect(v.choices[1]).toMatchObject({ available: false }); expect(C.choose(1).error).toMatch(/Requires/);
     const st = C.choose(0); expect(st.accepted).toBe(true); expect(st.view!.phase).toBe('debrief');
     const done = C.choose(0); off();
     expect(done.completed).toMatchObject({ mission: 'a1_meet', credits: 500 }); expect(P.credits).toBe(cr + 500);
@@ -255,8 +255,8 @@ describe('chains', () => {
     setStoryContent({ ...STORY_FIXTURE, chains: [{ ...STORY_FIXTURE.chains[0], requires: { flags: ['nope'] } }] });
     expect(chainOffers('ruins')).toEqual([]); expect(startChain('fx_dig')).toBeNull();
     setStoryContent(STORY_FIXTURE);
-    let v = startChain('fx_dig')!; expect(v.choices[1]).toMatchObject({ available: false }); expect(chooseChain('fx_dig', 1)).toBeNull();
-    P.story.flags.push('act1_start'); v = chainView('fx_dig')!; expect(v.choices[1].available).toBe(true);
+    let v = startChain('fx_dig')!; expect(v.choices.map(c => c.index)).toEqual([0]); expect(chooseChain('fx_dig', 1)).toBeNull();
+    P.story.flags.push('act1_start'); v = chainView('fx_dig')!; expect(v.choices[1]).toMatchObject({ index: 1, available: true });
     const r = chooseChain('fx_dig', 0)!; expect(r.finished).toBe(false); expect(r.outcome.effects!.codex).toEqual(['cx_dig']);
     let fired = ''; const off = onChainFinished(id => { fired = id; });
     expect(chooseChain('fx_dig', 0)!.finished).toBe(true); off();
