@@ -13,6 +13,8 @@ import { QUALITIES, getQuality, setQuality } from '../core/quality';
 import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, sellModule, payLandingFee, customsCheck } from '../sim/game/economy';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
+import { nextChain, startChain, chooseChain, chainView, OutcomeReport, ChainView } from '../sim/game/chains';
+import { campaignExpedition, expeditionChain } from '../sim/game/campaign';
 import type { GameEvent, Outcome } from '../content/schema';
 import { systemOwner, controlOf } from '../sim/game/war';
 import { legalStatus, payFine, bribe, buyFakeTransponder, startCustomsScan, resolveCustomsScan, CustomsScan, ScanOption } from '../sim/game/law';
@@ -458,20 +460,58 @@ function tExplore(): string {
 }
 acts.explore = key => {
   const where = body.kind === 'derelict' ? 'derelict' : site.kind === 'ruins' ? 'ruins' : 'wild';
-  const pool = EVENTS.filter(e => e.where === where);
-  const n = P.looted[key] || 0;
-  ev = pool[(hashStr(key) + n) % pool.length]; evResult = ''; evKey = key;
+  const n = P.looted[key] || 0; evResult = ''; evNote = ''; evKey = key; cv = null; cvDone = false; ev = null;
+  // Event chains first (the one an expedition objective wants, else a chain already running, else the next offer); the one-step events after.
+  const id = nextChain(where, expeditionChain(P.sys) ?? undefined);
+  if (id) { const resume = !!P.story.chains[id]; cv = startChain(id); if (cv && !resume) expeditionRun(); }
+  if (!cv) { const pool = EVENTS.filter(e => e.where === where); ev = pool[(hashStr(key) + n) % pool.length]; expeditionRun(); }
   const back = render!;
   open(() => eventScreen(back));
 };
+/** One expedition run counts toward an active campaign expedition objective. */
+function expeditionRun() { for (const m of campaignExpedition(P.sys)) { logLine(m); evNote += `<br><b class="pay">${m}</b>`; } }
+let evNote = '';
+const metCount = () => Object.values(P.story.obj).filter(o => o.met).length;
+let cv: ChainView | null = null; let cvDone = false;
 let evBack: () => string;
+function outcomeHtml(o: OutcomeReport): string {
+  const fx: string[] = [];
+  if (o.credits) fx.push(`${o.credits >= 0 ? '+' : ''}${cr(o.credits)}`);
+  if (o.cargo) fx.push(`+${o.cargo.got} t ${COMMODITY[o.cargo.id].name}${o.cargo.got < o.cargo.want ? ' (hold full)' : ''}`);
+  if (o.hull) fx.push(`-${o.hull} hull`);
+  if (o.data) fx.push(`+${cr(o.data)} of survey data`);
+  if (o.rep) fx.push(`${FACTION[o.rep.faction].short} standing ${o.rep.delta > 0 ? '+' : ''}${o.rep.delta}`);
+  if (o.days) fx.push(`${o.days} day${o.days > 1 ? 's' : ''} pass`);
+  if (o.fuel) fx.push(`+${o.fuel} fuel`);
+  return o.text + (fx.length ? `<br><b class="pay">${fx.join(' · ')}</b>` : '');
+}
 function eventScreen(back: () => string): string {
-  evBack = back; const e = ev!; const st = stats() as any;
+  evBack = back;
+  if (cv || cvDone) {
+    const v = chainView(cv?.chain ?? '') ?? cv; let h = '';
+    if (evResult) h += `<div class="card"><p class="story">${evResult}</p></div>`;
+    if (!cvDone && v) h += `<p class="story">${v.text}</p><div class="col">` + v.choices.map(c => btn(c.label, 'cchoose', c.index, 'wide', c.available ? '' : ' ')).join('') + '</div>';
+    return frame(v?.title ?? 'Expedition', body.name, h, cvDone ? btn('Continue', 'evdone', '', 'big') : '');
+  }
+  const e = ev!; const st = stats() as any;
   let h = `<p class="story">${e.text}</p>`;
-  if (evResult) h += `<div class="card"><p class="story">${evResult}</p></div>`;
+  if (evResult) h += `<div class="card"><p class="story">${evResult}${evNote}</p></div>`;
   else h += '<div class="col">' + e.choices.map((c, i) => btn(c.label, 'choose', i, 'wide', choiceBlock(c, P.credits, st))).join('') + '</div>';
   return frame(e.title, body.name, h, evResult ? btn('Continue', 'evdone', '', 'big') : '');
 }
+acts.cchoose = i => {
+  if (!cv) return;
+  const before = metCount(); const r = chooseChain(cv.chain, +i); if (!r) return;
+  evResult = outcomeHtml(r.outcome);
+  if (r.finished) {
+    if (metCount() > before) { logLine('Expedition objective complete. Report back.'); evNote += '<br><b class="pay">Expedition objective complete. Report back.</b>'; }
+    evResult += evNote;
+    cvDone = true; P.looted[evKey] = (P.looted[evKey] || 0) + 1; P.looted[evKey + 'd'] = P.day; advance(1);
+    bus.emit('expeditionOutcome', { outcome: r.outcome.hull ? 'injury' : r.outcome.data ? 'discovery' : 'success' });
+    if (r.outcome.hull) app.world.player.hull = P.hull;
+  } else cv = r.view;
+  save();
+};
 acts.choose = i => {
   const c = ev!.choices[+i]; if (choiceBlock(c, P.credits, stats() as any)) return; let x = Math.random(); let o: Outcome = c.outcomes[0];
   for (const oc of c.outcomes) { x -= oc.p; if (x <= 0) { o = oc; break; } }
@@ -489,7 +529,7 @@ acts.choose = i => {
   evResult = o.text + (fx.length ? `<br><b class="pay">${fx.join(' · ')}</b>` : '');
   save();
 };
-acts.evdone = () => { msgs = []; open(evBack); };
+acts.evdone = () => { msgs = []; cv = null; cvDone = false; open(evBack); };
 
 // ------------------------------------------------------------------ in-flight menu
 

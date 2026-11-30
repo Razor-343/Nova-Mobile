@@ -263,10 +263,10 @@ export class Arena {
       p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; p.rot = a + Math.PI; p.vx = Math.cos(p.rot) * st.speed; p.vz = Math.sin(p.rot) * st.speed;
     }
     this.spawnWingmen();
+    spawnStory(this); // first: required campaign ships must not lose their slots to ambient traffic
     this.populate();
     this.spawnLaw();
     this.spawnMissionTargets();
-    spawnStory(this);
     this.spawnT = 4; this.ambushT = 30;
   }
 

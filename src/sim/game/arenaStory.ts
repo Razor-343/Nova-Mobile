@@ -38,13 +38,13 @@ function attack(s: SimShip, tgt: SimShip, hunt: boolean): void {
 }
 
 /** Spawns one StorySpawn group. Returns the ships made. */
-export function spawnGroup(a: Arena, sp: StorySpawn): SimShip[] {
-  if (sp.rival) { const s = spawnRival(a, sp.rival, sp.mission); return s ? [s] : []; }
+export function spawnGroup(a: Arena, sp: StorySpawn, have = 0): SimShip[] {
+  if (sp.rival) { if (have) return []; const s = spawnRival(a, sp.rival, sp.mission); return s ? [s] : []; }
   if (!FACTION[sp.faction]) return [];
   const out: SimShip[] = [];
   const hull = sp.ship ? SHIP[sp.ship] : undefined;
   const convoy = sp.role === 'raider' ? storyShips(a).filter(s => !s.dead && s.story?.mission === sp.mission && s.story.role === 'escort') : [];
-  for (let i = 0; i < sp.count && room(a); i++) {
+  for (let i = have; i < sp.count && room(a); i++) {
     const [x, z] = around(a, sp.role === 'escort' ? 300 + i * 120 : sp.role === 'blockade' ? 1400 : 2200);
     const s = a.spawn(AI_ROLE[sp.role], sp.faction, x, z, hull);
     s.story = { mission: sp.mission, role: sp.role, wave: sp.wave }; s.bounty = 0;
@@ -82,6 +82,17 @@ export function spawnStory(a: Arena): void {
   if (id && !here.has(id)) spawnRival(a, id, null);
 }
 
+/** Ships already made (dead ones included) for a group, so a group is never spawned twice. */
+const made = (a: Arena, sp: StorySpawn) => storyShips(a).filter(s => s.story?.mission === sp.mission && (sp.rival ? s.story.rival === sp.rival : s.story.role === sp.role && s.story.wave === sp.wave)).length;
+/** Completes any required group the ship budget left short (a convoy before its raiders), once room frees up. */
+function topUp(a: Arena): void {
+  if (!room(a)) return;
+  for (const sp of storySpawns(a.det.sys.id)) {
+    const have = made(a, sp);
+    if (have < (sp.rival ? 1 : sp.count)) { spawnGroup(a, sp, have); if (!room(a)) return; }
+  }
+}
+
 const toast = (a: Arena, msgs: string[]) => { for (const m of msgs) a.on.toast(m); };
 
 /** Arena step hook (every STORY_TICKS): rivals breaking off, prizes boarded, convoys through, battle waves. */
@@ -111,12 +122,13 @@ export function storyStep(a: Arena): void {
       toast(a, storyEvent(mission, 'escortDone'));
     }
     const waves = ships.filter(s => s.story!.role === 'wave' && !s.story!.done);
-    if (waves.length && waves.every(s => s.dead)) {
+    const wsp = storySpawns(a.det.sys.id).find(x => x.mission === mission && x.role === 'wave');
+    if (waves.length && waves.every(s => s.dead) && (!wsp || waves.length >= wsp.count)) { // a wave short of its ships is not cleared
       for (const s of waves) s.story!.done = true;
       toast(a, storyEvent(mission, 'waveCleared'));
-      for (const sp of storySpawns(a.det.sys.id)) if (sp.mission === mission && sp.role === 'wave') spawnGroup(a, sp);
     }
   }
+  topUp(a);
 }
 
 /** Arena death hook for a ship with a story tag. */

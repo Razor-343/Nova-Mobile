@@ -30,6 +30,26 @@ const tick = (a: Arena, n = STORY_TICKS + 1) => { for (let i = 0; i < n; i++) a.
 const sink = (a: Arena, s: SimShip, by: SimShip | null = null) => a.damage(s, 1e9, null, by);
 beforeEach(() => { setStoryContent(STORY_FIXTURE); newPlayer('Tester', 0); P.hull = 1e9; });
 
+describe('objective ships under the Low ship budget', () => {
+  const LOW = { ...DEFAULT_BUDGETS, maxShips: 20 };
+  const crowded = (mission: string, sys: number): Arena => {
+    P.story.missions[mission] = 'active'; P.story.obj[mission] = { sys, site: null, n: 0, met: false };
+    P.sys = sys; P.pos = null; P.clock = 50;
+    const a = new Arena(LOW); a.on.toast = () => { }; a.load(sys, -1); return a;
+  };
+  const busiest = galaxy().map(s => s.id).sort((x, y) => galaxy()[y].tech - galaxy()[x].tech).slice(0, 8);
+  it('bounty, escort+raiders and battle ships all spawn complete in busy systems', () => {
+    for (const sys of busiest) {
+      let a = crowded('a1_cinder', sys); expect(role(a, 'target')).toHaveLength(1);
+      newPlayer('Tester', 0); P.hull = 1e9;
+      a = crowded('a2_con', sys); expect(role(a, 'escort')).toHaveLength(2); expect(role(a, 'raider')).toHaveLength(3);
+      newPlayer('Tester', 0); P.hull = 1e9;
+      a = crowded('a2_gate', sys); expect(role(a, 'wave')).toHaveLength(2);
+      newPlayer('Tester', 0); P.hull = 1e9;
+    }
+  });
+});
+
 describe('objective ships in the arena', () => {
   it('bounty: the target spawns hunting the player, and killing it meets the objective', () => {
     const a = arenaWith('a1_cinder'); const [t] = role(a, 'target');

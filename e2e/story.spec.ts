@@ -101,3 +101,33 @@ test('rival hail: the card pauses the game, shows their line and lets a beaten r
   expect(spared).toBe(1);
   expect(errors).toEqual([]);
 });
+
+test('expedition objective: a campaign mission completes through Explore and its event chain, with no progression hooks called', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+  await start(page);
+  // Park beside a derelict (searching the neighbours if this system has none), then activate Act I's expedition mission here.
+  await page.evaluate(() => {
+    const g = (window as any).__game, w = g.world, gal = g.galaxy(), P = g.P();
+    const pick = () => w.det.bodies.find((b: any) => b.kind === 'derelict');
+    let b = pick();
+    for (let i = 0; !b && i < gal.length; i++) { const from = P.sys; P.sys = gal[from].links[0]; P.pos = null; w.load(P.sys, from); b = pick(); }
+    w.player.x = b.x + b.radius + 60; w.player.z = b.z; w.player.vx = w.player.vz = 0; w.autopilot = false; w.cruise = false;
+    P.story.flags.push('a1_01_dead_letter_done');
+    P.story.missions['a1_02_wrong_crate'] = 'active'; P.story.obj['a1_02_wrong_crate'] = { sys: P.sys, site: null, n: 0, met: false };
+  });
+  await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.kind === 'body' && c.label === 'BOARD'; });
+  await page.locator('#k-ctx').click();
+  for (let run = 0; run < 2; run++) {
+    await page.locator('#overlay button[data-a="explore"]').click();
+    // Walk the chain: take the first available choice until it ends.
+    for (let i = 0; i < 20 && !(await page.locator('#overlay button[data-a="evdone"]').count()); i++) {
+      const c = page.locator('#overlay button[data-a="cchoose"]:not([disabled]), #overlay button[data-a="choose"]:not([disabled])').first();
+      if (!await c.count()) break; await c.click();
+    }
+    await expect(page.locator('#overlay button[data-a="evdone"]')).toBeVisible();
+    await page.locator('#overlay button[data-a="evdone"]').click();
+  }
+  const st = await page.evaluate(() => { const s = (window as any).__game.P().story; return { met: s.obj['a1_02_wrong_crate'].met, n: s.obj['a1_02_wrong_crate'].n, seen: s.seen }; });
+  expect(st.n).toBeGreaterThanOrEqual(2); expect(st.seen).toContain('q_wreck'); expect(st.met).toBe(true);
+  expect(errors).toEqual([]);
+});
