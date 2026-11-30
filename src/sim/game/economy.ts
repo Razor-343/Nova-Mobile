@@ -3,8 +3,8 @@ import { COMMODITY, MODULE, SHIP, ModuleDef } from '../../content/tables';
 import { cr } from '../../core/util';
 import { bus } from '../../core/events';
 import { FACTION } from '../../content/tables';
-import { P, addCredits, addCargo, removeCargo, cargoFree, stats, computeStats, installBlock, unfitBlock, adjustRep, hasIllegal, rep, localPriceMul } from './state';
-import { price, priceAt, stock, Site, galaxy, allSites } from './galaxy';
+import { P, addCredits, addCargo, removeCargo, cargoFree, stats, computeStats, installBlock, unfitBlock, adjustRep, hasIllegal, rep, localPriceMul, flagCrewFx } from './state';
+import { price, priceAt, stock, Body, Site, galaxy, allSites } from './galaxy';
 import { galaxySize, isScaled, neighbourhood } from './galaxyScale';
 import { depthValue, recordTrade } from './market';
 import { startCustomsScan, resolveCustomsScan } from './law';
@@ -64,9 +64,10 @@ export function buyCommodity(site: Site, id: string, qty: number): string {
 export function sellCommodity(site: Site, id: string, qty: number): void {
   const n = Math.min(Math.floor(qty), P.cargo[id] || 0); if (n <= 0) return;
   const q = tradeQuote(site, id, n, 'sell'); const basis = P.paid[id] ?? COMMODITY[id]?.base ?? q.total / n;
-  removeCargo(id, n); addCredits(q.total); recordTrade(site, id, n, 'sell'); noteCodex('visit', [id]);
+  const total = Math.round(q.total * flagCrewFx().tradeMargin); // a quartermaster aboard improves the margin
+  removeCargo(id, n); addCredits(total); recordTrade(site, id, n, 'sell'); noteCodex('visit', [id]);
   if (id === 'relics') noteRelicSale(site.faction);
-  addXp(P, 'trade', (q.total - basis * n) * XP.tradePerProfit);
+  addXp(P, 'trade', (total - basis * n) * XP.tradePerProfit);
 }
 
 const avgCache = new Map<string, number>();
@@ -103,6 +104,16 @@ export function refuelShip(): void {
   const st = stats(); const can = Math.min(st.fuelMax - P.fuel, P.credits / 85);
   P.fuel += can; addCredits(-Math.round(can * 85));
 }
+
+/** Data value of surveying a body. A scientist aboard the flown ship raises it. Pure: records nothing. */
+export function surveyValue(b: Body): number {
+  const st = stats(); const sys = galaxy()[b.sysId];
+  return Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * flagCrewFx().scan * (sys.faction === 'none' ? 2.2 : 1));
+}
+/** Records the scan and banks `val` of survey data. */
+export function bankSurvey(b: Body, val: number): void { P.scanned[b.id] = stats().scan; P.data += val; }
+/** Surveys a body: value, record and bank. Returns the data value. */
+export function surveyBody(b: Body): number { const val = surveyValue(b); bankSurvey(b, val); return val; }
 
 /** Sells survey data to the guild; returns the message. */
 export function sellData(site: Site): string {

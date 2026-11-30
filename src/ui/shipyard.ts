@@ -2,6 +2,7 @@
 // plain trade-in sum. The maths lives in stationModel.ts; the purchase itself in the sim (buyShip).
 import { FACTION, SHIP, SHIPS, YARD_VARIANTS, SLOT_NAME, Slot, ShipDef } from '../content/tables';
 import { Site } from '../sim/game/galaxy';
+import { parkedShipQuote } from '../sim/game/assets';
 import { P, computeStats, shipQuote, shipValue } from '../sim/game/state';
 import { hullAccess } from '../sim/progression';
 import { t } from '../core/i18n';
@@ -25,9 +26,9 @@ function blockFor(d: ShipDef, net: number): string {
   return P.credits < net ? t('trade.cannotAfford') : '';
 }
 
-function card(d: ShipDef, net: number, sel: boolean, blk: string): string {
+function card(d: ShipDef, net: number, sel: boolean, blk: string, site: Site): string {
   return `<div class="card yrow${sel ? ' sel' : ''}"><div class="site"><div><b>${esc(d.name)}</b> <span class="dim">${esc(d.cls)} · size ${d.size}</span> ${d.faction ? facTag(d.faction) : ''}
-    <div class="dim">${esc(d.desc)}</div></div><div class="col r">${btn(net >= 0 ? cr(net) : `+${cr(-net)}`, 'buyship', d.id, 'sm pri', blk)}${btn(sel ? t('yard.previewing') : t('yard.preview'), 'yprev', d.id, 'sm', sel ? ' ' : '')}</div></div></div>`;
+    <div class="dim">${esc(d.desc)}</div></div><div class="col r">${btn(net >= 0 ? cr(net) : `+${cr(-net)}`, 'buyship', d.id, 'sm pri', blk)}${btn(`${t('yard.buyPark')} · ${cr(parkedShipQuote(d, site.tech).price)}`, 'buypark', d.id, 'sm', blockFor(d, parkedShipQuote(d, site.tech).price))}${btn(sel ? t('yard.previewing') : t('yard.preview'), 'yprev', d.id, 'sm', sel ? ' ' : '')}</div></div></div>`;
 }
 
 /** The preview panel for `d`: turntable host, stat comparison and the trade-in sum. */
@@ -47,7 +48,7 @@ export function shipyardView(site: Site, previewId: string | null): { html: stri
   const preview = list.find(d => d.id === previewId) ?? list[0] ?? null;
   let h = `<p class="dim">${t('yard.intro', { ship: esc(SHIP[P.ship].name), value: cr(shipValue()) })}</p>`;
   if (preview) h += previewPanel(preview, site);
-  for (const d of list) { const net = shipQuote(d, site.tech).net; h += card(d, net, d === preview, blockFor(d, net)); }
+  for (const d of list) { const net = shipQuote(d, site.tech).net; h += card(d, net, d === preview, blockFor(d, net), site); }
   return { html: h + (list.length ? '' : `<p class="dim">${t('yard.none')}</p>`), preview };
 }
 

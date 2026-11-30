@@ -8,6 +8,7 @@ import {
 import { migrateSave } from '../../src/save/migrate';
 import { SHIP } from '../../src/content/tables';
 import { SITE } from './helpers';
+import { escortCeiling } from '../../src/sim/progression';
 
 (globalThis as { localStorage?: unknown }).localStorage ??= { getItem: () => null, setItem() { }, removeItem() { } };
 beforeEach(() => { newPlayer('Tester', 0); P.credits = 1e6; });
@@ -50,7 +51,7 @@ describe('hire, dismiss, cap', () => {
     expect(hire(c).ok).toBe(false); expect(P.fleet).toHaveLength(0);
   });
   it('the cap grows with kills, never exceeds MAX_FLEET, and blocks hiring beyond it', () => {
-    expect(MAX_FLEET).toBe(4);
+    expect(MAX_FLEET).toBe(8); expect(escortCeiling(P)).toBe(4); // 8 only with Command rank (tests/fleet/command.test.ts)
     expect([0, 9, 10, 34, 35, 79, 80, 5000].map(fleetCap)).toEqual([1, 1, 2, 2, 3, 3, 4, 4]);
     P.kills = 0; expect(maxFleetNow()).toBe(1);
     const cs = candidates(SITE, 1);

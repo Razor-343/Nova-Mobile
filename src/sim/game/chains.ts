@@ -6,33 +6,50 @@ import { COMMODITY, FACTION, GALAXY_SEED } from '../../content/tables';
 import type { ChainChoice, ChainOutcome, EventChain } from '../../content/schema';
 import { choiceBlock } from '../../content/events/choice';
 import { RNG, hashStr } from '../../core/util';
-import { P, addCargo, addCredits, adjustRep, localFaction, stats } from './state';
+import { P, addCargo, cargoFree, addCredits, adjustRep, localFaction, stats } from './state';
 import { syncWorld } from './worldTick';
 import { allChains } from './storyContent';
-import { applyEffects, meets, unmet, EffectReport } from './story';
+import { applyEffects, meets, playerReason, storyGated, EffectReport } from './story';
 
 export type ChainWhere = EventChain['where'];
 
 const byId = (id: string) => allChains().find(c => c.id === id);
 const fits = (c: EventChain, where: ChainWhere) => c.where === 'any' || where === 'any' || c.where === where;
+/** The site type chain `id` runs at ('any' for an unknown id). */
+export const chainWhere = (id: string): ChainWhere => byId(id)?.where ?? 'any';
+/** Whether chain `where` can run at a site of type `at`. */
+export const chainFits = (id: string, at: ChainWhere): boolean => { const c = byId(id); return !!c && fits(c, at); };
+
+// ISL-61: a campaign chain belongs to its mission. The campaign registers a gate that holds such a chain back until its
+// objective is live and the player is in the objective's system, so a stray expedition cannot spend (finish) it early.
+type Gate = (chainId: string) => boolean;
+const gates: Gate[] = [];
+export function onChainGate(fn: Gate): void { gates.push(fn); }
+const allowed = (id: string) => gates.every(g => g(id));
 
 /** Why choice `c` cannot be taken now ('' when it can): equipment, credits, then its `requires`. */
 export function chainChoiceBlock(c: ChainChoice): string {
   const b = choiceBlock(c, P.credits, stats() as unknown as Record<string, number>); if (b) return b;
-  const u = unmet(c.requires, P); return u.length ? `Needs ${u.join(', ')}` : '';
+  // ISL-61: a choice whose every outcome hands over cargo (the campaign crate) waits for room, so the chain cannot end empty-handed.
+  if (c.outcomes.length && c.outcomes.every(o => o.cargo && COMMODITY[o.cargo[0]] && o.cargo[1] >= 1) && cargoFree() < 1) return 'Needs cargo space';
+  return playerReason(c.requires, P);
 }
 
 /** Chain ids that may be offered at a `where` site now, in offer order (authored before generated). */
 export function chainOffers(where: ChainWhere): string[] {
   const s = P.story;
-  return allChains().filter(c => fits(c, where) && !s.seen.includes(c.id) && !s.chains[c.id] && meets(c.requires, P)).map(c => c.id);
+  return allChains().filter(c => fits(c, where) && !s.seen.includes(c.id) && !s.chains[c.id] && allowed(c.id) && meets(c.requires, P)).map(c => c.id);
 }
-/** The chain to run at a `where` site: one already in progress there first, else the first offer. `prefer` jumps the queue if offerable. */
+/**
+ * The chain to run at a `where` site. `prefer` (the chain a campaign objective wants) wins when it fits the site, whether
+ * it is already running or offerable, so an unrelated live chain cannot block the campaign. Else a chain in progress
+ * there, else the first offer.
+ */
 export function nextChain(where: ChainWhere, prefer?: string): string | null {
-  const live = Object.keys(P.story.chains).find(id => { const c = byId(id); return c && fits(c, where); });
-  if (live) return live;
   const offers = chainOffers(where);
-  return prefer && offers.includes(prefer) ? prefer : offers[0] ?? null;
+  if (prefer && chainFits(prefer, where) && allowed(prefer) && (P.story.chains[prefer] || offers.includes(prefer))) return prefer;
+  const live = Object.keys(P.story.chains).find(id => { const c = byId(id); return c && fits(c, where) && allowed(id); });
+  return live ?? offers[0] ?? null;
 }
 
 export interface ChainChoiceView { index: number; label: string; available: boolean; reason: string; }
@@ -43,7 +60,7 @@ export function chainView(id: string): ChainView | null {
   const st = c.steps.find(x => x.id === pr.step); if (!st) return null;
   return {
     chain: id, title: c.title, step: st.id, stepTitle: st.title, text: st.text,
-    choices: st.choices.map((ch, index) => { const reason = chainChoiceBlock(ch); return { index, label: ch.label, available: !reason, reason }; }),
+    choices: st.choices.flatMap((ch, index) => { if (storyGated(ch.requires, P)) return []; const reason = chainChoiceBlock(ch); return [{ index, label: ch.label, available: !reason, reason }]; }),
   };
 }
 
@@ -82,6 +99,11 @@ export function onChainFinished(fn: Finished): () => void {
   finishedHooks.push(fn); return () => { const i = finishedHooks.indexOf(fn); if (i >= 0) finishedHooks.splice(i, 1); };
 }
 
+type Stepped = (chainId: string, finished: boolean) => void;
+const stepHooks: Stepped[] = [];
+/** Called after every resolved chain choice, with `finished` true on the last. Campaign expedition stages count here. */
+export function onChainStep(fn: Stepped): void { stepHooks.push(fn); }
+
 export interface ChainResult { outcome: OutcomeReport; /** the next step, or null when the chain ended */ view: ChainView | null; finished: boolean; }
 
 /**
@@ -95,9 +117,10 @@ export function chooseChain(id: string, index: number): ChainResult | null {
   let x = r.next(), o: ChainOutcome = ch.outcomes[0];
   for (const oc of ch.outcomes) { x -= oc.p; if (x <= 0) { o = oc; break; } }
   const outcome = applyOutcome(o, r);
-  if (o.next && c.steps.some(s => s.id === o.next)) { pr.step = o.next; return { outcome, view: chainView(id), finished: false }; }
+  if (o.next && c.steps.some(s => s.id === o.next)) { pr.step = o.next; for (const fn of [...stepHooks]) fn(id, false); return { outcome, view: chainView(id), finished: false }; }
   delete P.story.chains[id];
   if (!P.story.seen.includes(id)) P.story.seen.push(id);
+  for (const fn of [...stepHooks]) fn(id, true);
   for (const fn of [...finishedHooks]) fn(id);
   return { outcome, view: null, finished: true };
 }

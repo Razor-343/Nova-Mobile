@@ -163,13 +163,14 @@ describe('every perk applies at its sim hook', () => {
   });
   it('command1: passenger contracts pay +15%', () => { tier('command', 1); expect(missionPay(mission({ type: 'passenger' }))).toBe(1150); });
   it('command2 / command5: one more wingman each', () => {
-    tier('command', 2); expect(wingmanCap(P)).toBe(2); tier('command', 5); expect(wingmanCap(P)).toBe(3);
-    expect(wingmanCap(P, 4)).toBe(6); // on top of the fleet's own slot rule
+    tier('command', 2); expect(wingmanCap(P)).toBe(2); tier('command', 3); expect(wingmanCap(P)).toBe(3); tier('command', 4); expect(wingmanCap(P)).toBe(4); // Command rank itself adds a slot at III and IV
+    tier('command', 5); expect(wingmanCap(P)).toBe(5);
+    expect(wingmanCap(P, 4)).toBe(8); // on top of the fleet's own slot rule, up to the 8-escort ceiling
   });
   it('command2: the hire gate opens a second slot', () => {
     expect(wingmanBlock(P, 0)).toBe(''); expect(wingmanBlock(P, 1)).toMatch(/Fleet full \(1\/1\)/);
     tier('command', 2); expect(wingmanBlock(P, 1)).toBe(''); expect(wingmanBlock(P, 2)).toMatch(/Fleet full \(2\/2\)/);
-    tier('command', 5); expect(wingmanBlock(P, 2)).toBe(''); expect(wingmanBlock(P, 3, 2)).toBe(''); expect(wingmanBlock(P, 4, 2)).toMatch(/4\/4/);
+    tier('command', 5); expect(wingmanBlock(P, 2)).toBe(''); expect(wingmanBlock(P, 3, 2)).toBe(''); expect(wingmanBlock(P, 6, 2)).toMatch(/6\/6/);
   });
   it('command3: completed contracts earn 25% more reputation', () => {
     const gain = () => { const r0 = P.rep.concord; accept(mission({ id: 'r' + Math.random() })); finish(P.missions[0]); return P.rep.concord - r0; };

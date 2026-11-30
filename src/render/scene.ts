@@ -8,6 +8,7 @@ import { Body, SysDetail } from '../sim/game/galaxy';
 import { effectivePixelRatio, getQuality, onQualityChange, profileOf } from '../core/quality';
 import { P } from '../sim/game/state';
 import { RNG, TAU, clamp, angDiff } from '../core/util';
+import { makeSweepRing, updateSweepRing } from './sweepRing';
 import { Arena, SimShip, SimRoid, SimPickup, WeaponMount, WEAPON_FAMILIES, ROID_ID_BASE, shipLength, isShip, CRUISE_MULT } from '../sim/game/arena';
 import { CombatOverlay } from './combatOverlay';
 import type { CombatView } from '../sim/combat/view';
@@ -54,6 +55,7 @@ export class World {
   private pickupMesh = new Map<SimPickup, THREE.Mesh>();
   private projectiles: ProjectileRenderer | null = null;
   private combatOverlay: CombatOverlay | null = null;
+  private sweep: THREE.Mesh | null = null;
   private ringPos: [number, number] = [0, 0];
   private vfx: Vfx | null = null;
   private roidField: RoidField | null = null;
@@ -217,6 +219,7 @@ export class World {
     this.combatOverlay = new CombatOverlay(this.arena.debris.pool, id => { const s = this.arena.ships.find(x => x.id === id); if (!s) return null; const r = this.interp(s); this.ringPos[0] = r[0]; this.ringPos[1] = r[1]; return this.ringPos; });
     this.scene.add(this.combatOverlay.group);
     this.scene.add(this.jump.mesh);
+    this.sweep = makeSweepRing(); this.scene.add(this.sweep);
     if (!this.camInit) { this.camInit = true; this.camH = shipLength(SHIP[P.ship]) * (window.innerWidth < window.innerHeight ? 18 : 10); }
     this.camHNow = this.camH; this.lead[0] = this.lead[1] = 0;
     this.syncScene(0);
@@ -298,9 +301,10 @@ export class World {
       const s = this.project(x, y, z); if (!s) return; const d = (s.x - px) ** 2 + (s.y - py) ** 2 - slop;
       if (d < bd) { bd = d; best = o; isBody = body; }
     };
-    for (const s of this.ships) if (!s.isPlayer) test(s, s.x, 0, s.z, false);
+    for (const s of this.ships) if (!s.isPlayer && this.arena.shipKnown(s)) test(s, s.x, 0, s.z, false);
     for (const o of this.roids) test(o, o.x, 0, o.z, false);
     if (!best) for (const b of this.det.bodies) {
+      if (!this.arena.bodyKnown(b)) continue; // an undiscovered derelict cannot be tapped into a destination
       // A tap anywhere on a body's disc counts, so measure from its on-screen edge.
       const c = this.project(b.x, BODY_SINK(b), b.z); if (!c) continue;
       const e = this.project(b.x + b.radius, BODY_SINK(b), b.z); const rpx = e ? Math.abs(e.x - c.x) : 0;
@@ -330,6 +334,7 @@ export class World {
     this.syncScene(dt);
     const p = this.player, [ix, iz] = this.interp(p);
     this.jump.update(dt, this.arena.jumping, this.camera.aspect);
+    if (this.sweep) updateSweepRing(this.sweep, this.arena.sensors, this.camHNow);
     this.vfx?.update(dt, { arena: this.arena, camera: this.camera, camH: this.camHNow, interp: s => this.interp(s), engines: this.engines });
     // A hit on the player with no impact position in this frame's effects (beams) still points at its likely source.
     if (this.playerImpact) { this.playerImpact = false; const a = this.vfx?.lastPlayerImpact ?? this.fallbackHitAngle(); if (a !== null && a !== undefined) this.damageDirs.push({ angle: a, age: 0 }); if (this.vfx) this.vfx.lastPlayerImpact = null; }

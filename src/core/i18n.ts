@@ -54,7 +54,7 @@ addLocale('en', {
   'hud.bar.shield': 'SHLD', 'hud.bar.hull': 'HULL', 'hud.bar.energy': 'PWR', 'hud.bar.fuel': 'FUEL', 'hud.bar.deltav': 'DV',
   'hud.key': 'SHLD shield · HULL armour · PWR weapon energy · FUEL jump fuel · DV thruster fuel. Tap the bars to see this again.',
   'hud.untarget': 'Clear target', 'hud.untargeted': 'Target cleared',
-  'out.slotsHelp': 'Each module fits only a slot of its own type, and each ship has a fixed number of each (the W/T/D/C/U counts above). Removing a module sells it back at once for 60% of its price: there is no storage, so you rebuy it if you want it again. Power use is capped by your generators.',
+  'out.slotsHelp': 'Each module fits only a slot of its own type, and each ship has a fixed number of each (the W/T/D/C/U counts above). Removing a module moves it to storage at this station (see the Storage tab), where you can refit it or sell it for 60% of its price. Power use is capped by your generators.',
   'out.slotHelp.W': 'Weapon slots hold fixed guns and launchers. They fire along the nose, so you aim by turning the ship.',
   'out.slotHelp.T': 'Turret slots hold swivelling guns and point defence. They track the target without you turning.',
   'out.slotHelp.D': 'Defence slots hold shields, armour, point defence and stealth gear.',
@@ -91,7 +91,7 @@ addLocale('en', {
   'menu.savingUnavailable': 'Saving is not available.',
   // site screens
   'site.tab.overview': 'Overview', 'site.tab.services': 'Services', 'site.tab.market': 'Market', 'site.tab.outfit': 'Outfitter',
-  'site.tab.shipyard': 'Shipyard', 'site.tab.missions': 'Missions', 'site.tab.bar': 'Cantina', 'site.tab.explore': 'Expedition',
+  'site.tab.shipyard': 'Shipyard', 'site.tab.storage': 'Storage', 'site.tab.crew': 'Crew', 'site.tab.missions': 'Missions', 'site.tab.bar': 'Cantina', 'site.tab.explore': 'Expedition',
   'site.depart': 'Depart',
   'site.kind.city': 'Port city', 'site.kind.colony': 'Colony', 'site.kind.outpost': 'Outpost', 'site.kind.dig': 'Mining camp', 'site.kind.ruins': 'Precursor ruins', 'site.kind.wild': 'Unclaimed ground', 'site.kind.station': 'Station',
   'svc.market': 'Market', 'svc.outfit': 'Outfitter', 'svc.shipyard': 'Shipyard', 'svc.missions': 'Missions', 'svc.repair': 'Repairs', 'svc.fuel': 'Fuel', 'svc.bar': 'Cantina',
@@ -151,9 +151,9 @@ addLocale('en', {
   'mkt.empty': 'Nothing is traded here.', 'mkt.econNote': '"low" marks what this economy exports cheaply and "high" what it pays extra for.',
   // outfitter (design 6.3)
   'out.power': 'Power {used} of {total} used, {free} spare', 'out.hint': 'Tap a slot on the diagram to list what fits it. Green and red chips show what a change does to your ship.',
-  'out.installed': 'Installed', 'out.forSale': 'For sale', 'out.sell': 'Sell', 'out.empty': 'Empty.', 'out.none': 'Nothing in this category at this tech level.',
+  'out.installed': 'Installed', 'out.forSale': 'For sale', 'out.sell': 'Sell', 'out.store': 'Store', 'out.buyStore': 'Buy to storage', 'out.empty': 'Empty.', 'out.none': 'Nothing in this category at this tech level.',
   // shipyard (design 6.3)
-  'yard.intro': 'Your {ship} and its fittings trade in for {value}. New ships come with a standard fit; hull damage and fuel level carry over.',
+  'yard.buyPark': 'Buy and park', 'yard.intro': 'Your {ship} and its fittings trade in for {value}. New ships come with a standard fit; hull damage and fuel level carry over. Or buy and park a hull at full price to keep your current ship.',
   'yard.preview': 'Preview', 'yard.previewing': 'Shown', 'yard.price': 'Ship and standard fit', 'yard.tradeIn': 'Trade-in: your {ship} and fittings',
   'yard.youPay': 'You pay', 'yard.youReceive': 'You receive', 'yard.yours': 'Yours', 'yard.note': 'Stats are for the standard fit, with your cargo not counted.',
   'yard.turntableLabel': 'A {name} turning on a turntable', 'yard.no3d': '3D preview is not available on this device.', 'yard.none': 'No ships for sale here.',
@@ -161,7 +161,7 @@ addLocale('en', {
   'rank.title': 'Pilot rank {n} of {max}', 'rank.xp': '{xp} / {next} XP', 'rank.max': 'Maximum rank', 'rank.titles': 'Titles',
   'rep.discount': 'Prices {pct}% lower', 'rep.markup': 'Prices {pct}% higher', 'rep.listPrice': 'List prices', 'rep.modules': 'Faction modules', 'rep.hulls': 'Faction hulls up to class {n}',
   'rep.missions': 'Faction contracts', 'rep.elite': 'Elite contracts', 'rep.title': 'Title: {title}', 'rep.next': 'At {tier} ({at})',
-  'menu.tab.skills': 'Skills',
+  'menu.tab.skills': 'Skills', 'menu.tab.assets': 'Assets',
   // galaxy map and route autopilot (design 6.3)
   'route.none': 'No route plotted.', 'route.noFuel': 'Not enough fuel for the next jump.', 'route.done': 'Route complete.', 'route.off': 'Autopilot off.',
   'route.hostile': 'Hostile contact: the jump drive cannot spool.', 'route.jumpPoint': 'Jump point: {system}', 'route.engaged': 'Autopilot engaged.',
@@ -171,14 +171,15 @@ addLocale('en', {
   'map.bestTrade': 'Best trade from here: {good} to {dest}, about {gain} cr per tonne', 'map.noTrade': 'No profitable run in range.', 'map.rangeNote': 'Lit systems are in fuel range.',
   // story: dialogue, campaign board, codex, rival hails (ISL-56)
   'story.brief': 'Briefing', 'story.debrief': 'Debrief', 'story.act': 'Act {act}', 'story.actNow': 'Act {act}', 'story.narrator': 'Narration',
-  'story.unavailable': 'Not available', 'story.leave': 'Leave conversation', 'story.continue': 'Continue', 'story.noTalk': 'The conversation has ended.',
+  'story.unavailable': 'Not available', 'story.notYet': 'Not available yet', 'story.needRank': 'Requires pilot rank {n}', 'story.needRep': 'Requires {faction} standing {n}', 'story.needRepBelow': 'Requires {faction} standing below {n}', 'story.needCredits': 'Requires {n} cr', 'story.leave': 'Leave conversation', 'story.continue': 'Continue', 'story.noTalk': 'The conversation has ended.',
   'story.accepted': 'Mission accepted', 'story.complete': 'Mission complete', 'story.objective': 'Objective', 'story.noReward': 'No further reward.',
   'story.credits': '{n} cr', 'story.rep': '{faction} standing {n}', 'story.xp': '{n} experience', 'story.codexNew': 'Codex entry unlocked: {title}',
   'story.patron': 'Patron: {faction}', 'story.actAdvance': 'Act {act} begins', 'story.ending': 'Ending reached: {ending}',
-  'story.board': 'Campaign', 'story.talk': 'Talk', 'story.reportIn': 'Report in', 'story.abandon': 'Abandon', 'story.active': 'In progress',
+  'story.board': 'Campaign', 'story.talk': 'Talk', 'story.reportIn': 'Report in', 'story.abandon': 'Abandon', 'story.active': 'In progress', 'story.ready': 'Ready to report', 'story.missing': 'Still to do',
   'story.objMet': 'Objective complete: report in.', 'story.campaign': 'Campaign', 'story.noActive': 'No campaign mission under way.',
   'story.confirmAbandon': 'Abandon this mission? It can be offered again later.', 'story.cannotTalk': 'They have nothing for you right now.',
   'menu.tab.codex': 'Codex',
+  'menu.tab.frontier': 'Frontier',
   'codex.title': 'Codex', 'codex.count': '{n} of {total} entries', 'codex.new': 'New', 'codex.newN': '{n} new', 'codex.locked': 'Locked entry',
   'codex.lockedHint': 'Keep exploring to unlock it.',
   'codex.cat.faction': 'Factions', 'codex.cat.place': 'Places', 'codex.cat.star': 'Stars', 'codex.cat.commodity': 'Commodities',
@@ -186,6 +187,11 @@ addLocale('en', {
   'hail.title': 'Incoming hail', 'hail.hostile': 'They are closing to attack.', 'hail.friendly': 'They mean you no harm.',
   'hail.beaten': 'Their ship is crippled and breaking off.', 'hail.fight': 'Stand and fight', 'hail.wave': 'Wave back',
   'hail.spare': 'Let them go', 'hail.press': 'Press the attack', 'hail.spared': 'You let them go.',
+  // boarding (ISL-59, design 8.2)
+  'board.title': 'Boarding the {ship}', 'board.piracy': 'Piracy', 'board.odds': '{p}%', 'board.force': 'Boarding party {s} against about {d} defenders',
+  'board.done': 'Return to flight', 'board.nothing': 'Nothing gained.', 'board.credits': '{cr} credits', 'board.cargo': '{n} t {name}',
+  'board.prize': '{pilot} flies the {ship} in your fleet', 'board.prisoners': '{n} prisoners taken', 'board.freed': '{n} captives freed',
+  'board.rep': '{faction} standing {v}', 'board.lost': '{n} of the boarding party lost', 'board.hull': '{p}% hull lost in the fighting', 'board.hullHit': 'Hull damaged in the boarding: -{p}%',
   // quality
   'quality.label': 'Graphics quality', 'quality.low': 'Low', 'quality.medium': 'Medium', 'quality.high': 'High',
 });

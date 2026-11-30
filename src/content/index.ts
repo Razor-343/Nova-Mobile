@@ -12,18 +12,19 @@ import { CODEX } from './campaign/codex';
 import { RIVALS } from './campaign/rivals';
 import { CHAIN_TEMPLATES } from './events/templates';
 import { YARD_VARIANTS, MAKER_MODULES } from './expand';
+import { BOARDING } from './boarding';
 
 export * from './schema';
 export * from './scale';
 export * from './generators';
 export { GALAXY_SEED, YARD_VARIANTS, MAKER_MODULES, registerMinors } from './expand';
-export { WEAPONS, AMMO, CHARACTERS, CAMPAIGN, CODEX, RIVALS, CHAIN_TEMPLATES };
+export { WEAPONS, AMMO, CHARACTERS, CAMPAIGN, CODEX, RIVALS, CHAIN_TEMPLATES, BOARDING };
 
 /** The authored base pack. validate.ts checks it in tests/content.test.ts. */
 export const BASE_PACK: ContentPack = {
   factions: FACTIONS, commodities: COMMODITIES, economies: ECON, modules: MODULES, hulls: SHIPS,
   weapons: WEAPONS, ammo: AMMO, events: EVENTS, chains: CHAINS,
-  characters: CHARACTERS, campaign: CAMPAIGN, codex: CODEX, rivals: RIVALS, chainTemplates: CHAIN_TEMPLATES,
+  characters: CHARACTERS, campaign: CAMPAIGN, codex: CODEX, rivals: RIVALS, chainTemplates: CHAIN_TEMPLATES, boarding: BOARDING,
 };
 
 /** BASE_PACK plus the seeded yard variants and manufacturer modules the game registers at runtime (minor groups excluded: per system). */

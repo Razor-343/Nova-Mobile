@@ -5,10 +5,12 @@ import { FACTION, SHIP } from '../../content/tables';
 import type { AIRole } from './types';
 import type { Arena, SimShip } from './arena';
 import { TAU } from '../../core/util';
+import { SIM_DT } from '../units';
 import { P } from './state';
 import { storyEvent, storySpawns, StoryRole, StorySpawn } from './campaign';
 import { beatenLine, noteRivalEvent, rivalBehaviour, rivalEncounter } from './rivals';
 import { rivalDef } from './storyContent';
+import { spawnStronghold, strongholdShipDestroyed, voidStormStep } from './endgame';
 
 /** What a story ship is for. Set on SimShip.story. */
 export interface StoryTag { mission: string | null; role: StoryRole | 'rival'; rival?: string; wave?: number; fleeAt?: number; fled?: boolean; done?: boolean; }
@@ -81,6 +83,7 @@ export function spawnStory(a: Arena): void {
   // No ambient rival while the player is still in the opening: a hail pauses the game, which would ambush a new pilot.
   const id = P.story.act >= 2 || P.story.flags.includes('a1_01_dead_letter_done') ? rivalEncounter(sys, P.day) : null;
   if (id && !here.has(id)) spawnRival(a, id, null);
+  spawnStronghold(a); // ISL-60: a live Ashen Court stronghold in this system (endgame.ts)
 }
 
 /** Ships already made (dead ones included) for a group, so a group is never spawned twice. */
@@ -99,6 +102,7 @@ const toast = (a: Arena, msgs: string[]) => { for (const m of msgs) a.on.toast(m
 /** Arena step hook (every STORY_TICKS): rivals breaking off, prizes boarded, convoys through, battle waves. */
 export function storyStep(a: Arena): void {
   if (!P.story) return;
+  voidStormStep(a, STORY_TICKS * SIM_DT); // ISL-60: void storms in the gate region (endgame.ts)
   const p = a.player;
   const groups = new Map<string, SimShip[]>();
   for (const s of storyShips(a)) {
@@ -134,6 +138,7 @@ export function storyStep(a: Arena): void {
 
 /** Arena death hook for a ship with a story tag. */
 export function storyShipDestroyed(a: Arena, s: SimShip, by: SimShip | null): void {
+  strongholdShipDestroyed(a, s);
   const t = s.story; if (!t) return;
   if (t.rival) noteRivalEvent(t.rival, 'killed', a.det.sys.id);
   if (!t.mission) return;

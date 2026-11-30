@@ -110,7 +110,7 @@ describe('campaign runner', () => {
     let v = C.startDialogue('a1_meet')!;
     expect(v.speaker.name).toBe('Ilse Varga'); expect(v.choices.map(c => c.label)).toEqual(['I do', 'Barely']);
     v = C.choose(1).view!; expect(v.node).toBe('h2');
-    expect(v.choices[1]).toMatchObject({ available: false }); expect(C.choose(1).error).toMatch(/Needs/);
+    expect(v.choices[1]).toMatchObject({ available: false }); expect(C.choose(1).error).toMatch(/Requires/);
     const st = C.choose(0); expect(st.accepted).toBe(true); expect(st.view!.phase).toBe('debrief');
     const done = C.choose(0); off();
     expect(done.completed).toMatchObject({ mission: 'a1_meet', credits: 500 }); expect(P.credits).toBe(cr + 500);
@@ -249,13 +249,14 @@ describe('chains', () => {
   });
   it('offers authored chains first, generated after, honours requires and never repeats a finished chain', () => {
     expect(allChains().map(c => c.id)).toEqual(['fx_dig', ...generatedChains().map(c => c.id)]);
-    expect(chainOffers('derelict')).toEqual(['fx_dig', 'tpl_wreck~0', 'tpl_wreck~1', 'tpl_wreck~2']);
-    expect(chainOffers('ruins')).toEqual(['fx_dig']);
+    // ISL-61: fx_dig belongs to the expedition mission a1_dig, so it is held back until that mission is running in this system.
+    expect(chainOffers('derelict')).toEqual(['tpl_wreck~0', 'tpl_wreck~1', 'tpl_wreck~2']);
+    expect(chainOffers('ruins')).toEqual([]);
     setStoryContent({ ...STORY_FIXTURE, chains: [{ ...STORY_FIXTURE.chains[0], requires: { flags: ['nope'] } }] });
     expect(chainOffers('ruins')).toEqual([]); expect(startChain('fx_dig')).toBeNull();
     setStoryContent(STORY_FIXTURE);
-    let v = startChain('fx_dig')!; expect(v.choices[1]).toMatchObject({ available: false }); expect(chooseChain('fx_dig', 1)).toBeNull();
-    P.story.flags.push('act1_start'); v = chainView('fx_dig')!; expect(v.choices[1].available).toBe(true);
+    let v = startChain('fx_dig')!; expect(v.choices.map(c => c.index)).toEqual([0]); expect(chooseChain('fx_dig', 1)).toBeNull();
+    P.story.flags.push('act1_start'); v = chainView('fx_dig')!; expect(v.choices[1]).toMatchObject({ index: 1, available: true });
     const r = chooseChain('fx_dig', 0)!; expect(r.finished).toBe(false); expect(r.outcome.effects!.codex).toEqual(['cx_dig']);
     let fired = ''; const off = onChainFinished(id => { fired = id; });
     expect(chooseChain('fx_dig', 0)!.finished).toBe(true); off();
@@ -281,10 +282,10 @@ describe('chains', () => {
 
 describe('save v7: the story field', () => {
   it('one migration per version step, and a v6 save gains an empty story with the start codex', () => {
-    expect(SAVE_VERSION).toBe(7); expect(MIGRATIONS.length).toBe(6);
+    expect(SAVE_VERSION).toBe(8); expect(MIGRATIONS.length).toBe(7);
     const v6 = JSON.parse(JSON.stringify(P)); v6.v = 6; delete v6.story;
     expect(migrateRaw(v6)!.story).toEqual(storyDefaults());
-    const p = migrateSave(v6)!; expect(p.v).toBe(7); expect(p.story).toEqual({ ...storyDefaults(), codex: ['cx_start'] });
+    const p = migrateSave(v6)!; expect(p.v).toBe(8); expect(p.story).toEqual({ ...storyDefaults(), codex: ['cx_start'] });
   });
   it('round-trips a full story slice unchanged', () => {
     applyEffects({ setFlags: ['x'], codex: ['cx_ilse'], rival: { id: 'cinder', event: 'spared' } });

@@ -254,11 +254,11 @@ export const ACT2: CampaignMission[] = [
     onComplete: { setFlags: ['b4_done'], codex: ['pre_hollow_reed'] } },
 
   { id: 'b5_mothers_song', act: 2, order: 5, title: "Mother's Song",
-    summary: 'Mother Oyelaran asks you to the Hearthwheel. Her clan has heard the pulse for three hundred years.',
+    summary: 'Mother Oyelaran asks you to a Driftborn wheel. Her clan has heard the pulse for three hundred years.',
     giver: 'oyelaran',
     requires: { flags: ['b4_done'], rank: 3 },
     brief: { start: 'b_1', nodes: [
-      { id: 'b_1', speaker: 'oyelaran', text: "Child. The recording from the Reed reached us, because nothing stays secret on a wheel this small. Come to the Hearthwheel. Bring it, and bring manners. We do not hurry. You may stay as long as it takes.",
+      { id: 'b_1', speaker: 'oyelaran', text: "Child. The recording from the Reed reached us, because nothing stays secret on a wheel this small. Come to the nearest wheel of ours; Kesh has marked it on your chart. Bring it, and bring manners. We do not hurry. You may stay as long as it takes.",
         choices: [{ label: "I'll come.", next: 'b_2' }, { label: "Why do you want it?", next: 'b_2' }] },
       { id: 'b_2', speaker: 'oyelaran', text: "My grandmother's grandmother wrote down a sound from the dead belt. She called it the Quiet. She told her clan to stop mining there. We did. Three hundred years of stopped. I would like to know if that was wise.",
         choices: [{ label: "I'll bring what I have." }] }] },

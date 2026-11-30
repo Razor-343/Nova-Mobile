@@ -8,11 +8,14 @@ import { bus } from '../../core/events';
 import { galaxy } from './galaxy';
 import { P, addCredits, logLine } from './state';
 import { pushNews } from './news';
+import { crewDay, jobsDay, storageDay } from './assets';
 import { warDay, warBulletin, applyWarEffort, claimants } from './war';
 import { eventsDay } from './worldEvents';
 import { pruneDepth } from './market';
 import { commitCrime, decayBounties, legalStatus, valueOfSize } from './law';
 import { registerCodexHandlers } from './codex';
+import { registerEndgameHandlers } from './endgame';
+import { registerExplorationHandlers } from './exploration';
 
 let ticking = false;
 
@@ -31,6 +34,9 @@ function tickDay(day: number): void {
   eventsDay(day);
   if (day % 7 === 0) warBulletin(day);
   payWages(day);
+  crewDay(day);
+  storageDay(day);
+  jobsDay(day);
   decayBounties();
   pruneDepth(day);
 }
@@ -72,6 +78,8 @@ export function registerWorldHandlers(): () => void {
     bus.on('shipDestroyed', e => { if (e.byPlayer) onPlayerKill(e.faction, e.size); }),
     bus.on('jumpArrived', e => onArrive(e.systemId)),
     registerCodexHandlers(),
+    registerEndgameHandlers(), // ISL-60: hulls flown
+    registerExplorationHandlers(), // ISL-60: scan on arrival
   ];
   return () => { for (const o of offs) o(); };
 }

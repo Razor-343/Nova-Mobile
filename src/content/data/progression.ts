@@ -77,6 +77,8 @@ export const PERKS: readonly PerkDef[] = [
 
 /** Wingmen the player may command before any Command perk. */
 export const BASE_WINGMEN = 1;
+/** Escorts any player may have flying with them at most; Command tiers II-V raise the ceiling by one each, to 8 (progression.escortCeiling). */
+export const BASE_ESCORTS = 4;
 
 /**
  * XP per activity. Tracks get the XP; rank uses the sum over every track.

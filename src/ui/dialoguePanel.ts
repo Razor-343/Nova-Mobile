@@ -112,7 +112,7 @@ function resultScreen(tk: Talk, mv: CampaignMissionView | null): string {
 function objectiveCard(m: CampaignMissionView): string {
   const o = m.objective; const prog = progressLabel(o);
   if (!o) return '';
-  return `<div class="dim">${esc(o.text)}${prog ? ` · ${prog}` : ''}</div>${o.met ? `<div class="pay">${t('story.objMet')}</div>` : ''}`;
+  return `<div class="dim">${esc(o.text)}${prog && !o.met ? ` · ${prog}` : ''}</div>${o.met ? `<div class="pay">${esc(o.report) || t('story.objMet')}</div>` : o.missing ? `<div class="dim">${t('story.missing')}: ${esc(o.missing)}</div>` : ''}`;
 }
 const rewardLine = (m: CampaignMissionView) => `<b class="pay">${cr(m.reward.credits)}</b>`;
 const giverLine = (m: CampaignMissionView) => `<div class="dim">${esc(m.giver.name)}${m.giver.title ? `, ${esc(m.giver.title)}` : ''}</div>`;
@@ -132,7 +132,7 @@ export function campaignBoard(): string {
 /** A running campaign mission: objective, and Report in when it is met. Also used by the in-flight Contracts tab. */
 export function activeCard(m: CampaignMissionView, withAbandon = true): string {
   const ready = !!m.objective?.met;
-  return `<div class="card site story-active"><div><b>${esc(m.title)}</b> <span class="tag">${t('story.active')}</span>${giverLine(m)}${objectiveCard(m)}</div><div class="col r">${rewardLine(m)}${ready ? btn(t('story.reportIn'), 'cmtalk', m.id, 'sm pri') : ''}${withAbandon ? btn(t('story.abandon'), 'cmabandon', m.id, 'sm') : ''}</div></div>`;
+  return `<div class="card site story-active"><div><b>${esc(m.title)}</b> <span class="tag">${t(ready ? 'story.ready' : 'story.active')}</span>${giverLine(m)}${objectiveCard(m)}</div><div class="col r">${rewardLine(m)}${ready ? btn(t('story.reportIn'), 'cmtalk', m.id, 'sm pri') : ''}${withAbandon ? btn(t('story.abandon'), 'cmabandon', m.id, 'sm') : ''}</div></div>`;
 }
 
 /** The campaign section of the in-flight Contracts tab. */

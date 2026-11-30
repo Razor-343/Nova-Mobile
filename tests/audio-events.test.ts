@@ -29,7 +29,7 @@ describe('arena emits audio events', () => {
     const p = a.player; p.shield = 1; p.st = { ...p.st, shieldMax: 100, regen: 100 };
     a.damage(p, 50, { kind: 'bolt', dmg: 50, shield: 1, hull: 1, rate: 1, speed: 1, range: 1, energy: 1, color: 0 }, null);
     expect(log.map(l => l[0])).toEqual(['shieldDown']); expect(log[0][1].isPlayer).toBe(true);
-    const t = a.makeShip(SHIP['skiff'], [], 'redwake', 'Dummy', null); t.x = p.x + 200; t.z = p.z;
+    const t = a.makeShip(SHIP['skiff'], [], 'redwake', 'Dummy', null); t.x = p.x + 200; t.z = p.z; a.senseNow(); // the sensor picture has to hold it before it can be locked
     a.cycleTarget(); expect(log.map(l => l[0])).toContain('lockOn');
     for (let i = 0; i < 60 && !log.some(l => l[0] === 'shieldRestored'); i++) a.step(SIM_DT);
     expect(log.map(l => l[0])).toContain('shieldRestored');
