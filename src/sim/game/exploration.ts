@@ -69,7 +69,8 @@ export const isInvestigated = (id: string) => !!P.looted['xp:done:' + id];
 /** Whether the ship's scanner (or a probe's boost) can resolve this contact. */
 export const canResolve = (c: Contact, boost = 0) => scanStrength() + boost >= c.def.scan;
 
-/** Where a contact stands for this player. `detectable` = in range and strong enough, not yet noted; arrival notes it. */
+/** Where a contact stands for this player. `detectable` = in this system and within the scanner's strength but not found yet:
+ *  it is still out there in space and shows nothing until sensors (a ping, passive pickup, flying close) find it. */
 export function contactStatus(c: Contact): ContactStatus {
   if (isInvestigated(c.id)) return 'done';
   if (seen(c.id)) return 'revealed';
@@ -88,7 +89,7 @@ export function contactView(sysId = P.sys): { listed: { contact: Contact; status
   const listed: { contact: Contact; status: ContactStatus }[] = []; let hidden = 0;
   for (const c of contactsIn(sysId)) {
     const status = contactStatus(c);
-    if (status === 'hidden') hidden++; else listed.push({ contact: c, status: status === 'detectable' ? 'revealed' : status });
+    if (status === 'hidden' || status === 'detectable') hidden++; else listed.push({ contact: c, status });
   }
   return { listed, hidden };
 }
@@ -134,9 +135,16 @@ export function launchProbe(sysId: number): { ok: boolean; msg: string; found: C
 export interface Finding { ok: boolean; msg: string; text: string; data: number; credits: number; relics: number; hull: number; fuel: number; days: number; revealed: Contact[]; log: string | null; }
 const none = (msg: string): Finding => ({ ok: false, msg, text: '', data: 0, credits: 0, relics: 0, hull: 0, fuel: 0, days: 0, revealed: [], log: null });
 
+/** How close (gu) the ship must be to investigate a contact site. */
+export const CONTACT_REACH = 500;
+let contactDistance: (id: string) => number | null = () => null;
+/** The arena registers how far the ship is from a contact (null = no flight position, as in headless tests, so no distance rule). */
+export function setContactDistance(fn: ((id: string) => number | null) | null): void { contactDistance = fn ?? (() => null); }
+
 /** Reason `c` cannot be investigated now, or ''. */
 export function investigateBlock(c: Contact): string {
   if (c.sys !== P.sys) return 'Not in this system';
+  const far = contactDistance(c.id); if (far !== null && far > CONTACT_REACH) return `Fly closer (${Math.round(far)} gu away, need ${CONTACT_REACH})`;
   if (isInvestigated(c.id)) return 'Already investigated';
   if (!seen(c.id)) return 'Not yet detected';
   if (c.def.pay.hull && P.hull <= 1) return 'Too damaged';
@@ -217,12 +225,16 @@ export function voidStorm(sysId: number, day: number): number {
 export const stormDrain = (intensity: number, shieldMax: number, dt: number) => intensity * VOID_STORM.drainPerSecond * shieldMax * dt;
 
 
-/** Bus hook: arriving in a system notes every contact the scanner can resolve there. Returns the unsubscribe function. */
+/**
+ * Bus hook. Before ISL-62 arriving noted every contact the scanner could resolve. Contacts are physical objects now (see
+ * sensors.ts): they are found by passive sensors, a ping or flying close, so arrival reveals nothing. The hook stays as the
+ * place exploration listens to the bus; it only logs that a system has signals worth pinging for.
+ */
 export function registerExplorationHandlers(): () => void {
   const off = bus.on('jumpArrived', e => {
     if (!P) return;
-    const found = scanSystem(e.systemId);
-    if (found.length) logLine(`Scanner picks up ${found.length} contact${found.length > 1 ? 's' : ''} in ${galaxy()[e.systemId].name}.`);
+    const unfound = contactsIn(e.systemId).filter(c => !seen(c.id) && !isInvestigated(c.id)).length;
+    if (unfound) logLine(`Arrived in ${galaxy()[e.systemId].name}. Ping to search for contacts.`);
   });
   return off;
 }

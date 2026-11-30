@@ -46,7 +46,7 @@ import { decide, chooseAmmo, engagementOf, fits, worthEngaging, IncomingThreat, 
 import { detect, IR, RADAR, EM, SensorEvent } from '../ai/sensors';
 import { SensorSuite, sensorProfile, pingCost, type SensorProfile, type SpaceObject } from './sensors';
 import { gatherObjects, wreckObject } from './sensorObjects';
-import { scanStrength } from './exploration';
+import { scanStrength, setContactDistance, CONTACT_REACH } from './exploration';
 import { trafficFaction } from './war';
 import { commitCrime, lawSpawns, valueOfSize } from './law';
 import { rearm } from './economy';
@@ -155,8 +155,6 @@ const SENSOR_INTERVAL = 10;
 const SENSE_TICKS = 15;
 /** Wrecks kept per system visit. */
 const MAX_WRECKS = 40;
-/** How close (gu) the ship must be to investigate an anomaly, drifting derelict or scan site. */
-export const CONTACT_REACH = 500;
 const MAX_SENSOR_EVENTS = 512;
 
 /** Arena-wide combat counters (tests and debugging). */
@@ -283,7 +281,8 @@ export class Arena {
     this.spawnLaw();
     this.spawnMissionTargets();
     this.spawnT = 4; this.ambushT = 30;
-    this.sensors.reset(); this.wrecks = []; this.wreckN = 0; this.senseNow();
+    this.sensors.reset(); this.wrecks = []; this.wreckN = 0; this.navContact = null; this.wp = null; this.senseNow();
+    setContactDistance(id => { const o = gatherObjects(this).find(x => x.contactId === id); return o ? Math.hypot(o.x - this.player.x, o.z - this.player.z) : null; });
   }
 
   /** Mass, thrusters and propellant for a ship, from its stats. */
@@ -1788,7 +1787,38 @@ export class Arena {
   /** The player's sensor profile: fitted modules plus the scan strength (crew bonus included). */
   sensorProfile(): SensorProfile { return sensorProfile(P.mods, scanStrength()); }
   /** One passive pass over everything in the system. */
-  senseNow(): void { this.sensors.sense(this.sensorProfile(), this.player.x, this.player.z, gatherObjects(this)); }
+  senseNow(): void {
+    this.sensors.sense(this.sensorProfile(), this.player.x, this.player.z, gatherObjects(this));
+    // A course set on a contact follows the best estimate of where it is (it sharpens as the ship closes in).
+    if (this.navContact && this.nav === this.wp && this.wp) {
+      const v = this.sensors.view(this.player.x, this.player.z, false).find(c => c.id === this.navContact);
+      if (v) { this.wp.x = v.x; this.wp.z = v.z; this.wp.name = v.label; } else { this.nav = null; this.autopilot = false; this.cruise = false; this.navContact = null; }
+    }
+  }
+  private navContact: string | null = null; private wp: SysBody | null = null;
+  /** Id of the contact the current course was set on (null for a plain body destination). */
+  navContactId(): string | null { return this.nav && this.nav === this.wp ? this.navContact : this.nav ? this.contactOfBody(this.nav) : null; }
+  private contactOfBody(b: SysBody): string | null { return b.kind === 'star' || b.kind === 'planet' || b.kind === 'moon' ? null : `b:${b.id}`; }
+  /**
+   * A tap on a contact (the list or its marker). A resolved ship is targeted. Anything else becomes the destination: a system
+   * body keeps its own nav entry, a site or an unidentified return gets a waypoint at its best position. With `go`, the
+   * autopilot flies there (cruise on long legs, as the system map's Set course does).
+   */
+  selectContact(id: string, go: boolean): string {
+    const p = this.player, v = this.sensors.view(p.x, p.z, false).find(c => c.id === id); if (!v) return 'Contact lost';
+    if (v.resolved && v.shipId !== undefined && !go) {
+      const s = this.ships.find(x => x.id === v.shipId && !x.dead); if (!s) return 'Contact lost';
+      this.target = s; return `Targeted ${s.name}`;
+    }
+    if (v.resolved && v.bodyIdx !== undefined) { this.nav = this.det.bodies[v.bodyIdx]; this.navContact = null; }
+    else {
+      const w: SysBody = this.wp ?? (this.wp = { id: 'wp', idx: -1, sysId: this.det.sys.id, kind: 'derelict', sub: 'contact', name: v.label, parent: -1, orbitR: 0, a0: 0, w: 0, radius: 60, x: v.x, z: v.z, sites: [], faction: 'none', seed: 0, color: 0x40e0ff, res: {}, grav: 0, hot: false, ring: false, desc: '' });
+      w.name = v.label; w.x = v.x; w.z = v.z; w.sysId = this.det.sys.id; this.nav = w; this.navContact = id;
+    }
+    this.target = null;
+    if (go) { this.autopilot = true; this.cruise = v.dist > 4500 && !this.hostileNear(2200); }
+    return `${go ? 'Autopilot' : 'Destination'}: ${v.label}`;
+  }
   /** The ping: power, cooldown, a ring, a louder ship. Returns the message to show. */
   ping(): { ok: boolean; msg: string } {
     const p = this.player, blk = this.sensors.pingBlock(p.energy, p.st.ecap); if (blk) return { ok: false, msg: blk };

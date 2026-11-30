@@ -11,8 +11,10 @@ beforeEach(() => { newPlayer('Tester', 0); resetExploration(); });
 const resolvable = () => galaxy().flatMap(s => contactsIn(s.id)).find(k => k.def.scan <= scanStrength() && k.def.kind !== 'anomaly' && k.def.pay.data)!;
 
 describe('Frontier tab', () => {
-  it('lists a resolvable contact on arrival, investigating pays data and marks it done', () => {
+  it('lists a contact once the sensors have found it (not on arrival), investigating pays data and marks it done', () => {
     const c = resolvable(); P.sys = c.sys;
+    expect(frontierTab()).not.toContain(`data-contact="${c.id}"`); expect(frontierTab()).toContain('Nothing found here yet');
+    P.looted['xp:seen:' + c.id] = 1; // what a ping or a close pass writes (sensors.ts)
     let h = frontierTab();
     expect(h).toContain(`data-contact="${c.id}"`); expect(h).toContain(c.def.name); expect(h).toContain(`data-a="finvest" data-v="${c.id}"`);
     const d0 = P.data; const r = frontierAct('finvest', c.id);
