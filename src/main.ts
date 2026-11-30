@@ -20,8 +20,10 @@ import { registerWorldHandlers } from './sim/game/worldTick';
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
 app.toast = (msg: string) => {
-  const d = document.createElement('div'); d.textContent = msg; toastEl.appendChild(d);
-  while (toastEl.children.length > 4) toastEl.firstChild!.remove();
+  const d = document.createElement('div'); d.textContent = msg; d.title = msg; toastEl.appendChild(d);
+  // The toast lane has a fixed box (layout system, ISL-72): drop the oldest toasts until the newest fit.
+  const full = () => [...toastEl.children].reduce((h, c) => h + (c as HTMLElement).offsetHeight + 4, -4) > toastEl.clientHeight + 0.5;
+  while (toastEl.children.length > 1 && (toastEl.children.length > 4 || full())) toastEl.firstChild!.remove();
   setTimeout(() => d.classList.add('out'), 3200); setTimeout(() => d.remove(), 3800);
 };
 

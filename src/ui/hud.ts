@@ -16,6 +16,8 @@ import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
 import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
+import { clearLayoutRegistry, initLayout, registerFixed, registerFloat, requestLayout, runLayout } from './layout/manager';
+import { clamp as clampN } from './layout/geometry';
 
 const KEY_SEEN = 'driftline.hudkey.seen';
 let w: World;
@@ -32,7 +34,7 @@ const icon = (name: string, cls = 'ic') => `<svg class="${cls}" aria-hidden="tru
 const bar = (id: string, ic: string, color: string, title: string) => `<div class="hb" title="${title}">${icon(ic)}<span class="bl">${i18n('hud.bar.' + ic)}</span><span class="bar"><i id="${id}" style="background:${color}"></i></span></div>`;
 
 export function initHud(world: World) {
-  w = world;
+  w = world; clearLayoutRegistry();
   $('hud').innerHTML = `
     <div id="touch"></div>
     <div id="dmg"></div>
@@ -46,16 +48,17 @@ export function initHud(world: World) {
     <div id="mrow">
     <div id="menu">
       <button id="menu-btn" aria-label="${i18n('hud.menu')}" aria-expanded="false" aria-controls="radial">${icon('menu', 'ic lg')}</button>
-      <div id="radial" role="menu" aria-hidden="true">
+
+    </div>
+    </div>
+    </div>
+    <div id="radial" role="menu" aria-hidden="true">
         <button role="menuitem" class="rb r0" data-h="galaxy" tabindex="-1">${icon('map')}<span>${i18n('hud.map')}</span></button>
         <button role="menuitem" class="rb r1" data-h="system" tabindex="-1">${icon('system')}<span>${i18n('hud.system')}</span></button>
         <button role="menuitem" class="rb r2" data-h="menu" tabindex="-1">${icon('ship')}<span>${i18n('hud.ship')}</span></button>
         <button role="menuitemcheckbox" class="rb r3 tog" id="k-shake" data-h="shake" tabindex="-1">${icon('shake')}<span>${i18n('hud.shake')}</span></button>
         <button role="menuitemcheckbox" class="rb r4 tog" id="k-dmg" data-h="dmgnum" tabindex="-1">${icon('number')}<span>${i18n('hud.damageNumbers')}</span></button>
       </div>
-    </div>
-    </div>
-    </div>
     <canvas id="radar" width="240" height="240"></canvas>
     <div id="tgt"><button id="t-x" class="tx" data-h="untarget" aria-label="${i18n('hud.untarget')}">✕</button><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
     <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
@@ -106,7 +109,25 @@ export function initHud(world: World) {
   $('k-ctx').addEventListener('click', contextAction);
   hold($('k-fire'), v => w.input.fire = v); hold($('k-msl'), v => w.input.fire2 = v);
   initTouch(); initKeys(); initCombatHud(w); initFleetHud(w); initContactsHud(w);
+  initHudLayout();
 }
+
+/** Registers every HUD element with the layout system (ISL-72). Fixed clusters are anchored by CSS and reserve their rects; the rest are placed
+ *  into the free space, in priority order. New HUD elements join here: registerFixed for a corner cluster, registerFloat for anything movable. */
+function initHudLayout() {
+  initLayout($('hud'));
+  registerFixed($('lcol'), 'status', 'top-left');
+  registerFixed($('radar'), 'radar', 'top-right'); registerFixed($('btns'), 'buttons', 'bottom-right');
+  registerFloat($('radial'), 'radial', 'top-left', 'tl', { below: 'status' }); // the context (radial) menu opens under the menu row
+  registerFloat($('fleet'), 'wing-chips', 'top-right', 'tr');
+  registerFloat($('tgt'), 'target', 'top-center', 'tc'); registerFloat($('navbox'), 'nav', 'top-center', 'tc');
+  registerFloat($('cmb'), 'combat', 'bottom-left', 'bl', { elastic: document.getElementById('cmb-body')! });
+  // Toasts have their own lane: a fixed box at the bottom centre, newest at the bottom, oldest dropped when it is full.
+  registerFloat($('toast'), 'toasts', 'lane', 'bc', { box: (vw, vh) => ({ w: Math.min(380, vw - 16), h: Math.round(clampN(vh * 0.1, 48, 120)) }) });
+  runLayout();
+}
+/** Called whenever HUD state that changes sizes flips (panels opening, toasts, menus). */
+export const relayout = requestLayout;
 
 function tap_untarget() { if (!w.target) return; w.clearTarget(); app.toast(i18n('hud.untargeted')); }
 
@@ -201,7 +222,7 @@ function initKeys() {
 }
 
 function setRadial(open: boolean) {
-  $('menu').classList.toggle('open', open); $('menu-btn').setAttribute('aria-expanded', String(open)); $('radial').setAttribute('aria-hidden', String(!open));
+  $('menu').classList.toggle('open', open); $('radial').classList.toggle('open', open); requestLayout(); $('menu-btn').setAttribute('aria-expanded', String(open)); $('radial').setAttribute('aria-hidden', String(!open));
   $('radial').querySelectorAll('button').forEach(b => b.setAttribute('tabindex', open ? '0' : '-1'));
 }
 const closeRadial = () => { if ($('menu').classList.contains('open')) setRadial(false); };
@@ -306,7 +327,7 @@ let insetCache = EDGE_INSET, insetAt = 0;
 /** Blocks edge indicators must not land on: status, menu, radar and button cluster. Re-measured about once a second. */
 let blocks: Rect[] = [];
 function measureBlocks() {
-  blocks = ['lcol', 'radar', 'btns', 'tgt', 'navbox'].map(id => $(id).getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - 4, t: r.top - 4, r: r.right + 4, b: r.bottom + 4 }));
+  blocks = ['lcol', 'radar', 'btns', 'tgt', 'navbox', 'radial', 'cmb', 'fleet'].map(id => $(id).getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - 4, t: r.top - 4, r: r.right + 4, b: r.bottom + 4 }));
 }
 
 function drawMarkers() {

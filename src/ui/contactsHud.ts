@@ -8,6 +8,7 @@ import { rangeText, type ContactView } from '../sim/game/sensors';
 import { P } from '../sim/game/state';
 import { edgePoint, avoidRects, offscreen, type Rect } from '../render/hudmath';
 import { css, txt, cls, attr, el } from './dom';
+import { registerWindow, requestLayout } from './layout/manager';
 
 const MARKERS = 24, ROWS = 24;
 let w: World;
@@ -44,6 +45,7 @@ export function initContactsHud(world: World): void {
   const fil = el('div', 'cf', '', list);
   for (const f of FILTERS) { const c = el('button', 'chip', FILTER_LABEL[f], fil); c.type = 'button'; c.dataset.f = f; c.setAttribute('aria-pressed', 'true'); chips.push(c); }
   listBody = el('div', 'cb', '', list);
+  registerWindow({ id: 'contacts', title: 'Contacts', root: list, titleBar: head, body: listBody, closeBtn: x, size: { w: 300, h: 340 }, anchor: 'tl', floorW: 236, rowH: 44, minRows: 2, onClose: () => setList(false) });
   for (let i = 0; i < ROWS; i++) {
     const r = el('button', 'crow', '', listBody); r.type = 'button'; r.style.display = 'none';
     r.innerHTML = `${icon('c-unknown', 'ic')}<span class="cn"><b></b><small></small></span><span class="cs"></span><span class="cg" data-go="1">Go</span>`; rows.push(r);
@@ -77,6 +79,7 @@ export function pingNow(): void {
 export function setList(on: boolean): void {
   open = on; list.hidden = !on; attr(contBtn, 'aria-expanded', String(on)); contBtn.classList.toggle('on', on);
   if (on) updateList();
+  requestLayout();
 }
 export const listOpen = (): boolean => open;
 

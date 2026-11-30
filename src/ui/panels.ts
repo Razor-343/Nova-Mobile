@@ -10,6 +10,7 @@ import { setPlayer } from '../sim/game/state';
 import { bus } from '../core/events';
 import { t } from '../core/i18n';
 import { QUALITIES, getQuality, setQuality } from '../core/quality';
+import { resetHudLayout } from './layout/manager';
 import { surveyValue, bankSurvey, buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, payLandingFee, customsCheck } from '../sim/game/economy';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
@@ -577,6 +578,7 @@ function menuRender(): string {
     h = `<div class="col">${btn(t('menu.save'), 'savenow', '', 'wide')}${btn(t('menu.saveManual'), 'savemanual', '', 'wide')}${btn(t('menu.loadManual'), 'loadmanual', '', 'wide')}${btn(t('menu.quit'), 'quit', '', 'wide')}</div>
       <div class="row"><span>${t('tips.label')}</span>${btn(t(P.tut.tips ? 'tips.on' : 'tips.off'), 'tips', '', 'sm' + (P.tut.tips ? ' pri' : ''))}</div>
       <div class="row"><span>${t('quality.label')}</span><span>${QUALITIES.map(q => btn(t('quality.' + q), 'quality', q, 'sm' + (q === getQuality() ? ' pri' : ''))).join('')}</span></div>
+      <div class="row"><span>${t('hudLayout.label')}</span>${btn(t('hudLayout.reset'), 'resethud', '', 'sm')}</div>
       <p class="hint">${t('menu.autosaveNote')}</p>
       <h3>${t('menu.transfer')}</h3>
       <div class="col">${btn(t('menu.export'), 'exportsave', '', 'wide')}
@@ -618,6 +620,7 @@ acts.loadmanual = () => {
   loadManual().then(p => { if (!p) { msgs = [t('menu.manualEmpty')]; refresh(true); } else { save(); location.reload(); } });
 };
 acts.tips = () => { setTips(!P.tut.tips); msgs = []; };
+acts.resethud = () => { resetHudLayout(); msgs = [t('hudLayout.done')]; };
 acts.quality = q => { setQuality(q as any, (() => { try { return localStorage; } catch { return null; } })()); msgs = []; };
 acts.exportsave = () => { const m = saveManager(); saveText = m ? m.exportString(P) : ''; msgs = m ? [t('menu.exportNote')] : [t('menu.savingUnavailable')]; };
 acts.copysave = () => { const b = document.getElementById('savebox') as HTMLTextAreaElement | null; if (b) { b.select(); navigator.clipboard?.writeText(b.value).catch(() => { }); } };
