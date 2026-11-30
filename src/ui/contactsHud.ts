@@ -6,7 +6,7 @@ import type { World } from '../render/scene';
 import { FILTERS, FILTER_LABEL, MARKER_MIN_PX, type FilterId } from '../content/data/sensors';
 import { rangeText, type ContactView } from '../sim/game/sensors';
 import { P } from '../sim/game/state';
-import { edgePoint, avoidRects, offscreen, spreadOnEdge, type Rect } from '../render/hudmath';
+import { edgePoint, offscreen, spreadOnEdge, type Rect } from '../render/hudmath';
 import { css, txt, cls, attr, el } from './dom';
 import { hudBlocks, registerWindow, requestLayout } from './layout/manager';
 
@@ -122,7 +122,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
       const c = w.project(p.x, 0, p.z); const q = w.project(p.x + (v.x - p.x) * 1e-3, 0, p.z + (v.z - p.z) * 1e-3);
       const dx = s2 ? s2.x - W / 2 : q && c ? q.x - c.x : v.x - p.x, dy = s2 ? s2.y - H / 2 : q && c ? q.y - c.y : v.z - p.z;
       const e = edgePoint(dx, dy, W, H, inset); const tg = Math.abs(Math.cos(e.angle)) > Math.abs(Math.sin(e.angle)) ? { x: 0, y: 1 } : { x: 1, y: 0 };
-      const f = spreadOnEdge(e, tg, edgeSpots, blocks, area) ?? avoidRects(e, blocks, area); x = f.x; y = f.y; ang = e.angle; edgeSpots.push(f); // fanned out along the edge, clear of the HUD
+      const f = spreadOnEdge(e, tg, edgeSpots, blocks, area); if (!f) continue; /* the whole edge is covered by HUD: leave this marker out rather than overlap */ x = f.x; y = f.y; ang = e.angle; edgeSpots.push(f); // fanned out along the edge, clear of the HUD
     }
     css(m, 'transform', `translate(${x.toFixed(0)}px,${y.toFixed(0)}px) translate(-50%,-50%)`); css(m, 'display', 'flex');
     m.dataset.id = v.id; cls(m, 'off', off); cls(m, 'mis', v.mission); cls(m, 'hos', v.hostile); cls(m, 'unk', !v.resolved);

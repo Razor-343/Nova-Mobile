@@ -37,6 +37,8 @@ async function nearDerelict(page: Page) {
     p.x = o.x - 6000; p.z = o.z; p.vx = p.vz = 0; for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.ambient = false; a.energy = 1e6; p.energy = p.st.ecap; a.senseNow();
   });
 }
+const hireWingmen = (page: Page) => page.evaluate(async () => { const X = await import('/src/sim/game/fleet.ts'); const g = (window as any).__game; g.P().credits = 1e7; for (const c of X.candidates({ id: 'x', faction: 'concord', tech: 3 }, g.P().day, 2)) X.hire(c); });
+const openFleet = async (page: Page) => { await hireWingmen(page); await page.locator('#fleet .fl-chip:not(.fl-all)').first().click(); await expect(page.locator('#wingmenu.open')).toBeVisible(); };
 const openContacts = async (page: Page) => { await page.locator('#k-cont').click(); await expect(page.locator('#clist')).toBeVisible(); };
 const openMenu = async (page: Page) => { await page.locator('#menu-btn').click(); await expect(page.locator('#menu.open')).toHaveCount(1); await page.waitForFunction(() => getComputedStyle(document.querySelector('#radial button')!).visibility === 'visible'); };
 const pingToast = async (page: Page) => { await page.locator('#k-ping').click(); await expect(page.locator('#toast')).toContainText(/Ping/); };
@@ -54,6 +56,9 @@ const STATES: State[] = [
   { name: 'tutorial-coach', tutorial: true, setup: async page => { await expect(page.locator('#coach')).toBeVisible(); } },
   { name: 'docked', selectors: OVERLAY_SELECTORS, setup: dock },
   { name: 'docked-mentor', tutorial: true, selectors: OVERLAY_SELECTORS, setup: async page => { await ev(page, g => { g.P().tut.step = 'dock'; }); await dock(page); await expect(page.locator('#overlay .mentor')).toBeVisible(); } },
+  { name: 'fleet-open', setup: openFleet },
+  { name: 'contacts-and-fleet-open', setup: async page => { await nearDerelict(page); await page.locator('#k-ping').click(); await openContacts(page); await openFleet(page); } },
+  { name: 'contacts-fleet-menu-toast', setup: async page => { await nearDerelict(page); await pingToast(page); await openContacts(page); await openFleet(page); await openMenu(page); } },
   // The owner's scene: Contacts list + context (radial) menu + a ping toast, landscape desktop.
   { name: 'owner-contacts-menu-toast', setup: async page => { await nearDerelict(page); await pingToast(page); await openContacts(page); await openMenu(page); } },
 ];
@@ -72,8 +77,4 @@ for (const vp of VIEWPORTS) for (const st of STATES) {
     expect(errors).toEqual([]);
   });
 }
-
-// Drag/resize of HUD windows (ISL-72): blocked until the Frontend Developer posts the window-manager selectors/API on ISL-72.
-for (const name of ['mouse drag moves a window', 'touch drag moves a window', 'resize enforces the minimum size', 'window position persists after reload']) {
-  test.fixme(`HUD window manager: ${name}`, async () => { /* write against the ISL-72 selectors once posted; do not guess them */ });
-}
+// Drag/resize/persistence of the windows is covered in hud-windows.spec.ts.

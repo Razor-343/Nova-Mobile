@@ -20,7 +20,7 @@ const SHRINK_COST = 0.6, SIZE_RANK_COST = 4000;
  * Best spot for an element: the size option and position closest to `pref` that does not touch any obstacle and stays inside
  * `bounds`. Earlier size options win over later ones unless they only fit by shrinking a lot. Returns null when no gap exists at all.
  */
-export function placeIn(sizes: readonly SizeOption[], pref: (s: SizeOption) => Point, bounds: Rect, obstacles: readonly Rect[]): Placement | null {
+export function placeIn(sizes: readonly SizeOption[], pref: (s: SizeOption) => Point, bounds: Rect, obstacles: readonly Rect[], allowCramped = true): Placement | null {
   const gaps = freeRects(bounds, obstacles);
   let best: (Placement & { cost: number }) | null = null;
   sizes.forEach((s, rank) => {
@@ -34,6 +34,7 @@ export function placeIn(sizes: readonly SizeOption[], pref: (s: SizeOption) => P
     }
   });
   if (best) { const { cost: _c, ...p } = best as Placement & { cost: number }; return p; }
+  if (!allowCramped) return null;
   // Nothing fits even at minimum size: take the biggest gap, as large as the gap allows (never beyond the size asked for).
   let big: Rect | null = null;
   for (const g of gaps) if (!big || rw(g) * rh(g) > rw(big) * rh(big)) big = g;

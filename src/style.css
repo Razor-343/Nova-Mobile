@@ -48,7 +48,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .lbl { position:absolute; left:0; top:0; font-size:10px; color:rgba(190,210,240,.75); white-space:nowrap; text-shadow:0 1px 3px #000; display:none; }
 .lbl.nav { color:var(--acc); font-weight:700; }
 /* off-screen indicators: target (faction/threat colour), destination (cyan), incoming missiles (red, pulsing) */
-.edge { position:absolute; left:0; top:0; pointer-events:none; color:var(--acc); font-size:10px; text-align:center; display:none; text-shadow:0 1px 3px #000; white-space:nowrap; }
+.edge { position:absolute; left:0; top:0; pointer-events:none; color:var(--acc); font-size:10px; text-align:center; display:none; text-shadow:0 1px 3px #000; white-space:nowrap; width:max-content; min-width:20px; padding:5px; }
 .edge .ic { display:block; width:20px; height:20px; margin:0 auto; } .edge.tgt { color:#ffb060; } .edge.msl { color:#ff4a3a; font-weight:800; font-size:12px; animation:pulse .5s ease-in-out infinite alternate; }
 @keyframes pulse { from { opacity:.45; } to { opacity:1; } }
 /* damage direction arcs */

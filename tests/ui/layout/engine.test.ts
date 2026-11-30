@@ -107,4 +107,18 @@ describe('layout engine', () => {
     expect(intersects(rectOf(c.l, c.t, c.w, c.h), rectOf(w.l, w.t, w.w, w.h))).toBe(false);
     expect(w.t).toBe(100); expect(c.h).toBeGreaterThanOrEqual(80); expect(c.h).toBeLessThan(246); expect(c.shrunk).toBe(true);
   });
+  for (const [name, w, h] of SIZES) {
+    it(`${name}: both windows open at once never go below their minimum; the one that does not fit is left out, the front one stays`, () => {
+      const narrow = w < 720, sheet = isSheetMode(w, h), fixed = clusters(w, h, narrow);
+      const floats = [float('target', 'tc', 150, 54), float('combat', 'bl', narrow ? 136 : 176, 110), { ...float('toasts', 'bc', Math.min(380, w - 16), 84), late: true }];
+      const mode = sheet ? 'sheet' : 'float';
+      for (const frontId of ['contacts', 'fleet']) {
+        const wins = [win('contacts', mode, { front: frontId === 'contacts' ? 2 : 1 }), win('fleet', mode, { size: { w: 244, h: 140 }, min: { w: 200, h: 100 }, anchor: 'bc', front: frontId === 'fleet' ? 2 : 1 })];
+        const res = computeLayout({ viewport: vp(w, h), fixed, floats, windows: wins });
+        expect(overlaps(res, fixed)).toEqual([]);
+        for (const x of wins) { const p = res.placed[x.id]; if (p) { expect(p.cramped).toBe(false); expect(p.w).toBeGreaterThanOrEqual(x.min.w - 0.01); expect(p.h).toBeGreaterThanOrEqual(x.min.h - 0.01); } }
+        expect(res.placed[frontId]).toBeDefined();
+      }
+    });
+  }
 });

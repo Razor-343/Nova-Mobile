@@ -166,7 +166,7 @@ export function runLayout(): void {
       sizes = widths.map(w => { f.el.style.width = w ? Math.min(w, area.r - area.l) + 'px' : ''; return { w: f.el.offsetWidth, h: f.el.offsetHeight, minH: f.elastic ? Math.max(1, f.el.offsetHeight - Math.max(0, f.elastic.offsetHeight - ELASTIC_KEEP)) : undefined }; });
     }
     const under = f.below ? fixedItems.find(x => x.id === f.below) : undefined;
-    shown.push(f); floatItems.push({ id: f.id, anchor: f.anchor, sizes, dx: f.dx, dy: f.dy, at: under ? { x: under.rect.l, y: under.rect.b + GAP } : undefined });
+    shown.push(f); floatItems.push({ id: f.id, anchor: f.anchor, sizes, dx: f.dx, dy: f.dy, late: f.region === 'lane', at: under ? { x: under.rect.l, y: under.rect.b + GAP } : undefined });
   }
   // 3. windows
   const sheet = isSheetMode(vw, vh);
@@ -201,7 +201,7 @@ export function runLayout(): void {
     const { root } = w.o;
     apply(root, w.id, p => {
       root.style.width = Math.round(p.w) + 'px'; root.style.height = Math.round(p.h) + 'px';
-      root.style.minWidth = p.cramped ? '0' : w.min.w + 'px'; root.style.minHeight = p.cramped ? '0' : w.min.h + 'px';
+      root.style.minWidth = w.min.w + 'px'; root.style.minHeight = w.min.h + 'px';
     });
     root.style.zIndex = String(6 + w.front % 1000);
     if (w.front === maxFront) root.dataset.front = '1'; else delete root.dataset.front;
@@ -228,7 +228,7 @@ export function initLayout(hudRoot: HTMLElement): void {
   window.visualViewport?.addEventListener('resize', re);
   if (import.meta.env.DEV) (window as any).__hud = {
     windows: () => wins.filter(w => visible(w.o.root)).map(w => { const p = lastPlaced[w.id]; return { id: w.id, mode: w.o.root.dataset.winMode, rect: p ? { l: p.l, t: p.t, r: p.l + p.w, b: p.t + p.h } : null, min: w.min }; }),
-    placed: () => ({ ...lastPlaced }), layout: runLayout, reset: resetHudLayout,
+    placed: () => ({ ...lastPlaced }), fixed: () => lastFixed.slice(), layout: runLayout, reset: resetHudLayout,
   };
 }
 export { rectOf, clamp };

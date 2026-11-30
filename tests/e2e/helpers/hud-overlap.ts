@@ -11,7 +11,7 @@ export type HudSnapshot = { boxes: HudBox[]; overflow: Overflow[]; viewport: { w
 /** HUD pieces checked for overlap: every visible match becomes a box. Overlays (docked screens) are checked as their own group. */
 export const HUD_SELECTORS = [
   '#stat', '#menu-btn', '#menu.open #radial button', '#k-ping', '#k-cont', '#radar', '#tgt', '#navbox', '#btns button', '#btns .ctx',
-  '#cmb', '#cmb-tracks > *', '#clist', '#toast > div', '#coach', '#cmarks .cm',
+  '#cmb', '#cmb-tracks > *', '#clist', '#fleet', '#fleet .fl-chip', '#wingmenu', '#toast > div', '#coach', '#cmarks .cm',
 ];
 export const OVERLAY_SELECTORS = ['#overlay .mentor', '#overlay button', '#overlay h1', '#overlay h2'];
 const OVERFLOW_ROOTS = ['#hud', '#overlay', '#toast'];
@@ -70,11 +70,20 @@ export async function collectHud(page: Page, selectors: readonly string[] = HUD_
       }
       return true;
     };
+    // The part of an element that is actually on screen: clipped by every ancestor that scrolls or clips (a card scrolled out of a window body is not visible).
+    const clipped = (e: Element): DOMRect | { x: number; y: number; width: number; height: number } | null => {
+      const r = e.getBoundingClientRect(); let l = r.left, t = r.top, rr = r.right, b = r.bottom;
+      for (let n = e.parentElement; n && n !== document.documentElement; n = n.parentElement) {
+        const s = getComputedStyle(n); if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+        const c = n.getBoundingClientRect(); l = Math.max(l, c.left); t = Math.max(t, c.top); rr = Math.min(rr, c.right); b = Math.min(b, c.bottom);
+      }
+      return rr - l > 0 && b - t > 0 ? { x: l, y: t, width: rr - l, height: b - t } : null;
+    };
     const seen = new Set<Element>(); const boxes: { sel: string; rect: Rect; path: string[] }[] = [];
     type Rect = { x: number; y: number; width: number; height: number };
     for (const s of selectors) for (const e of document.querySelectorAll(s)) {
       if (seen.has(e) || !visible(e)) continue; seen.add(e);
-      const r = e.getBoundingClientRect(); const path: string[] = [];
+      const r = clipped(e); if (!r) continue; const path: string[] = [];
       for (let n = e.parentElement; n; n = n.parentElement) path.push(full(n));
       boxes.push({ sel: full(e), rect: { x: r.x, y: r.y, width: r.width, height: r.height }, path });
     }
@@ -83,8 +92,6 @@ export async function collectHud(page: Page, selectors: readonly string[] = HUD_
     for (const root of roots) for (const e of document.querySelectorAll(`${root}, ${root} *`)) {
       if (e instanceof SVGElement || e.tagName === 'CANVAS' || !visible(e)) continue;
       const h = e as HTMLElement;
-      // overflow-x:visible spills without a scrollbar or clipping (the page-level check below catches spill that makes the page scroll).
-      if (getComputedStyle(h).overflowX === 'visible') continue;
       if (h.clientWidth > 0 && h.scrollWidth > h.clientWidth) overflow.push({ sel: full(e), scrollWidth: h.scrollWidth, clientWidth: h.clientWidth });
     }
     const de = document.documentElement;

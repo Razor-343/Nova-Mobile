@@ -14,7 +14,8 @@ export interface Insets { l: number; t: number; r: number; b: number; }
 export interface Viewport { w: number; h: number; inset: Insets; }
 
 export interface FixedItem { id: string; rect: Rect; }
-export interface FloatItem { id: string; anchor: Anchor; sizes: SizeOption[]; /** Offsets the anchor point. */ dx?: number; dy?: number; /** Explicit preferred top-left (overrides anchor): e.g. a popover under its button. */ at?: { x: number; y: number }; }
+export interface FloatItem { id: string; anchor: Anchor; sizes: SizeOption[]; /** Offsets the anchor point. */ dx?: number; dy?: number; /** Explicit preferred top-left (overrides anchor): e.g. a popover under its button. */ at?: { x: number; y: number };
+  /** Transient, can wait: placed after the windows so an opened window is never squeezed out by it (the toast lane). */ late?: boolean; }
 export interface WindowItem {
   id: string;
   /** `float`: free drag and resize. `sheet`: docked full-width in the free area, resizable by height only. */
@@ -52,11 +53,13 @@ export function computeLayout(input: LayoutInput): LayoutResult {
   // Floaters are placed at their smallest acceptable height first, so a window the player opened is never squeezed out by an optional
   // extra-tall panel; whatever space is left over is handed back to them afterwards (growElastic).
   const want = new Map<string, number>();
-  for (const f of input.floats) {
+  const placeFloat = (f: FloatItem) => {
     const sizes = f.sizes.map(s => { if (s.minH !== undefined && s.minH < s.h) want.set(f.id, Math.max(want.get(f.id) ?? 0, s.h)); return s.minH !== undefined ? { ...s, h: s.minH, minH: s.minH } : s; });
     put(f.id, placeIn(sizes, s => { if (f.at) return f.at; const a = anchorPoint(f.anchor, s.w, s.h, bounds); return { x: a.x + (f.dx ?? 0), y: a.y + (f.dy ?? 0) }; }, bounds, obstacles));
-  }
+  };
+  for (const f of input.floats) if (!f.late) placeFloat(f);
   for (const w of [...input.windows].sort((a, b) => b.front - a.front)) put(w.id, placeWindow(w, bounds, obstacles));
+  for (const f of input.floats) if (f.late) placeFloat(f);
   for (const f of input.floats) {
     const p = placed[f.id], h = want.get(f.id);
     if (!p || h === undefined || p.cramped || h <= p.h) continue;
@@ -85,11 +88,11 @@ function placeWindow(w: WindowItem, bounds: Rect, obstacles: readonly Rect[]): P
   const minW = Math.min(w.min.w, aw), minH = Math.min(w.min.h, ah);
   if (w.mode === 'sheet') {
     const h = clamp(w.wanted?.h ?? w.size.h, minH, ah);
-    return placeIn([{ w: aw, h, minW: aw, minH }, { w: aw, h, minW, minH }], s => anchorPoint('bc', s.w, s.h, bounds), bounds, obstacles);
+    return placeIn([{ w: aw, h, minW: aw, minH }, { w: aw, h, minW, minH }], s => anchorPoint('bc', s.w, s.h, bounds), bounds, obstacles, false);
   }
   const ww = clamp(w.wanted?.w ?? w.size.w, minW, aw), wh = clamp(w.wanted?.h ?? w.size.h, minH, ah);
   const pref = w.wanted ? { x: w.wanted.x, y: w.wanted.y } : null;
-  return placeIn([{ w: ww, h: wh, minW, minH }], s => pref ?? anchorPoint(w.anchor, s.w, s.h, bounds), bounds, obstacles);
+  return placeIn([{ w: ww, h: wh, minW, minH }], s => pref ?? anchorPoint(w.anchor, s.w, s.h, bounds), bounds, obstacles, false);
 }
 
 /** Overlap check used by tests and by the dev-time audit: every pair of placed rects plus the fixed rects. */
