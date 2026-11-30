@@ -261,6 +261,6 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .crow .cn { flex:1; min-width:0; } .crow b { display:block; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .crow small { display:block; font-size:10px; color:var(--dim); }
 .crow .cs { font-size:10px; color:var(--dim); } .crow .cg { font-size:11px; font-weight:700; padding:6px 9px; border-radius:8px; background:rgba(30,80,200,.82); color:#fff; }
 #cmore { padding:4px 6px; font-size:11px; }
-@media (max-width:720px) { #clist { top:calc(120px + var(--st)); width:min(280px, 62vw); max-height:calc(100vh - 300px - var(--st) - var(--sb)); } }
-@media (max-height:480px) { #clist { top:calc(60px + var(--st)); max-height:calc(100vh - 80px - var(--st) - var(--sb)); } }
+@media (max-width:720px) { #clist { top:calc(196px + var(--st)); width:min(280px, 62vw); max-height:calc(100vh - 400px - var(--st) - var(--sb)); } }
+@media (max-height:480px) { #clist { left:calc(190px + var(--sl)); top:calc(8px + var(--st)); width:min(300px, 40vw); max-height:calc(100vh - 100px - var(--st) - var(--sb)); } }
 @media (prefers-reduced-motion:reduce) { #sens button.ringing { transition:none; } }

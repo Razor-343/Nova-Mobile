@@ -151,8 +151,7 @@ function updateList(): void {
     cls(r, 'mis', v.mission); cls(r, 'hos', v.hostile); cls(r, 'unk', !v.resolved);
     attr(r.querySelector('use')!, 'href', `#i-${ICON_OF(v)}`);
     txt(r.querySelector('b')!, v.label);
-    const bear = Math.round(((v.bearing * 180 / Math.PI) + 450) % 360); // compass-style, 0 = up (-z)... shown as degrees
-    txt(r.querySelector('small')!, `${rangeText(v)} gu · ${String(bear).padStart(3, '0')}°${v.resolved ? '' : ' · faint'}`);
+    txt(r.querySelector('small')!, `${rangeText(v)} gu · ${relBearing(v.bearing, w.player.rot)}${v.resolved ? '' : ' · faint'}`);
     txt(r.querySelector('.cs')!, v.resolved ? (v.via === 'mission' ? 'MISSION' : v.via === 'transponder' ? 'TRANSP' : '') : `${v.signalPct}%`);
     css(r.querySelector('.cg') as HTMLElement, 'display', v.resolved && v.shipId !== undefined ? 'none' : '');
     attr(r, 'aria-label', `${v.label}, ${rangeText(v)}`);
