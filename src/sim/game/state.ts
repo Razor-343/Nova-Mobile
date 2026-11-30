@@ -2,6 +2,7 @@
 import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COMMODITY } from '../../content/tables';
 import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
+import { noteCodex } from './codex';
 import { bus } from '../../core/events';
 import type { SkillTrack, RepTier } from '../../content/data/progression';
 import { emptyXp, noteRepChange, perkFx, hullAccess, repUnlocks, addXp } from '../progression';
@@ -223,7 +224,7 @@ export function buyShip(id: string, tech: number): { ok: boolean; msg: string } 
   const hullF = clamp(P.hull / old.hullMax, 0, 1), fuelF = clamp(P.fuel / old.fuelMax, 0, 1);
   // A policy covers one ship (insurance.ts): the new hull starts uninsured.
   addCredits(-net); P.ship = id; P.mods = mods; P.insured = false; P.hull = Math.max(1, st.hullMax * hullF); P.fuel = st.fuelMax * fuelF;
-  logLine(`Bought a ${d.name}`);
+  logLine(`Bought a ${d.name}`); if (d.maker) noteCodex('visit', [d.maker]);
   return { ok: true, msg: `The ${d.name} is yours. Check the outfitter before you launch.` };
 }
 

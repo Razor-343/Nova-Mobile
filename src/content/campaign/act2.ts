@@ -1,6 +1,6 @@
 import type { CampaignMission } from '../schema';
 
-/** Act II "Choir" (13 missions). Pick a patron, run that patron's route to open the first deep site, then three ruins. */
+/** Act II "Choir" (13 missions; the four patron routes share orders 2-3). Pick a patron, run that patron's route to open the first deep site, then three ruins. */
 export const ACT2: CampaignMission[] = [
   // ------------------------------------------------------------------ b1: the two-level choice
   { id: 'b1_four_doors', act: 2, order: 1, title: 'Four Doors',
@@ -92,7 +92,7 @@ export const ACT2: CampaignMission[] = [
     onComplete: { setFlags: ['site1_open'] } },
 
   // ------------------------------------------------------------------ Hegemony route (military)
-  { id: 'b2_hegemony_muster', act: 2, order: 4, title: 'Muster at Vantar',
+  { id: 'b2_hegemony_muster', act: 2, order: 2, title: 'Muster at Vantar',
     summary: 'Captain Tamsin processes you into the Hegemony fleet at Vantar. Keep your answers short.',
     giver: 'tamsin',
     requires: { patron: 'hegemony', flags: ['b1_four_doors_done'], rank: 2 },
@@ -117,7 +117,7 @@ export const ACT2: CampaignMission[] = [
     reward: { credits: 3500, rep: { hegemony: 10 }, xp: 150 },
     onComplete: { setFlags: ['b2_route_done'], codex: ['p_tamsin', 'p_korvath', 'pl_vantar_muster'] } },
 
-  { id: 'b3_hegemony_picket', act: 2, order: 5, title: 'The Picket',
+  { id: 'b3_hegemony_picket', act: 2, order: 3, title: 'The Picket',
     summary: 'Hold the frontier picket line for Marshal Korvath. Nothing goes through to the first site but fleet traffic.',
     giver: 'korvath',
     requires: { flags: ['b2_route_done'], patron: 'hegemony', rank: 2 },
@@ -135,7 +135,7 @@ export const ACT2: CampaignMission[] = [
     onComplete: { setFlags: ['site1_open'] } },
 
   // ------------------------------------------------------------------ Combine route (bought)
-  { id: 'b2_combine_price', act: 2, order: 6, title: 'The Price List',
+  { id: 'b2_combine_price', act: 2, order: 2, title: 'The Price List',
     summary: 'Auditor Pell quotes your patronage line by line. Haggle, or pay for the privilege of not haggling.',
     giver: 'pell',
     requires: { patron: 'combine', flags: ['b1_four_doors_done'], rank: 2 },
@@ -164,7 +164,7 @@ export const ACT2: CampaignMission[] = [
     reward: { credits: 3000, rep: { combine: 10 }, xp: 150 },
     onComplete: { setFlags: ['b2_route_done'], codex: ['pl_ostrava_exchange'] } },
 
-  { id: 'b3_combine_dig', act: 2, order: 7, title: 'Bought Ground',
+  { id: 'b3_combine_dig', act: 2, order: 3, title: 'Bought Ground',
     summary: "Run Wick's paid excavation at the first frontier site. Three stages, every one invoiced.",
     giver: 'wick',
     requires: { flags: ['b2_route_done'], patron: 'combine', rank: 2 },
@@ -182,7 +182,7 @@ export const ACT2: CampaignMission[] = [
     onComplete: { setFlags: ['site1_open'], codex: ['p_wick'] } },
 
   // ------------------------------------------------------------------ Free Holds route (smuggling)
-  { id: 'b2_freehold_charts', act: 2, order: 8, title: 'Dark Lane Charts',
+  { id: 'b2_freehold_charts', act: 2, order: 2, title: 'Dark Lane Charts',
     summary: 'Wen Sorrel unrolls charts of lanes no registry lists. Learn them, and what Brannock will ask in return.',
     giver: 'sorrel',
     requires: { patron: 'freehold', flags: ['b1_four_doors_done'], rank: 2 },
@@ -206,7 +206,7 @@ export const ACT2: CampaignMission[] = [
     reward: { credits: 3000, rep: { freehold: 10 }, xp: 150 },
     onComplete: { setFlags: ['b2_route_done'], codex: ['p_sorrel', 'pl_dark_lane'] } },
 
-  { id: 'b3_freehold_prize', act: 2, order: 9, title: 'Prize Courier',
+  { id: 'b3_freehold_prize', act: 2, order: 3, title: 'Prize Courier',
     summary: 'Board a courier called Pigeon at the frontier. Brannock wants what its captain is carrying.',
     giver: 'brannock',
     requires: { flags: ['b2_route_done'], patron: 'freehold', rank: 2 },
@@ -229,7 +229,7 @@ export const ACT2: CampaignMission[] = [
     onComplete: { setFlags: ['site1_open'], codex: ['p_brannock', 'p_odo'] } },
 
   // ------------------------------------------------------------------ the three deep ruins
-  { id: 'b4_hollow_reed', act: 2, order: 10, title: 'Hollow Reed',
+  { id: 'b4_hollow_reed', act: 2, order: 4, title: 'Hollow Reed',
     summary: 'Brother Teodor wants the first deep ruin surveyed. Three stages in the dark, with your patron watching.',
     giver: 'teodor',
     requires: { flags: ['site1_open'], rank: 3 },
@@ -253,7 +253,7 @@ export const ACT2: CampaignMission[] = [
     reward: { credits: 6000, rep: { covenant: 10 }, xp: 240 },
     onComplete: { setFlags: ['b4_done'], codex: ['pre_hollow_reed'] } },
 
-  { id: 'b5_mothers_song', act: 2, order: 11, title: "Mother's Song",
+  { id: 'b5_mothers_song', act: 2, order: 5, title: "Mother's Song",
     summary: 'Mother Oyelaran asks you to the Hearthwheel. Her clan has heard the pulse for three hundred years.',
     giver: 'oyelaran',
     requires: { flags: ['b4_done'], rank: 3 },
@@ -285,7 +285,7 @@ export const ACT2: CampaignMission[] = [
     reward: { credits: 4000, rep: { drift: 15 }, xp: 200 },
     onComplete: { setFlags: ['b5_done'], codex: ['p_oyelaran', 'p_kesh', 'pl_hearthwheel', 'pre_silence_rumour'] } },
 
-  { id: 'b6_long_throat', act: 2, order: 12, title: 'The Long Throat',
+  { id: 'b6_long_throat', act: 2, order: 6, title: 'The Long Throat',
     summary: "The second deep ruin swallows sound. Cinder's hunters got there first. Survey it, and decide how to treat them.",
     giver: 'teodor',
     requires: { flags: ['b5_done'], rank: 3 },
@@ -318,7 +318,7 @@ export const ACT2: CampaignMission[] = [
     reward: { credits: 7000, rep: { covenant: 10 }, xp: 280 },
     onComplete: { setFlags: ['b6_done'], codex: ['pre_long_throat'] } },
 
-  { id: 'b7_lectern', act: 2, order: 13, title: 'The Lectern',
+  { id: 'b7_lectern', act: 2, order: 7, title: 'The Lectern',
     summary: 'The third deep ruin, near the gate region, holds the key. Four stages, then Teodor and Ilse read it.',
     giver: 'ilse',
     requires: { flags: ['b6_done'], rank: 4 },

@@ -6,7 +6,7 @@ import { validatePack } from '../../src/content/validate';
 import { CHARS, CAMPAIGN_FIXTURE, CODEX_FIXTURE, RIVALS_FIXTURE, CHAINS_FIXTURE, TEMPLATES_FIXTURE } from '../fixtures/story';
 
 const pack = (): ContentPack => JSON.parse(JSON.stringify({
-  ...BASE_PACK, chains: [...BASE_PACK.chains, ...CHAINS_FIXTURE], characters: CHARS, campaign: CAMPAIGN_FIXTURE, codex: CODEX_FIXTURE, rivals: RIVALS_FIXTURE, chainTemplates: TEMPLATES_FIXTURE,
+  ...BASE_PACK, chains: [...CHAINS_FIXTURE], characters: CHARS, campaign: CAMPAIGN_FIXTURE, codex: CODEX_FIXTURE, rivals: RIVALS_FIXTURE, chainTemplates: TEMPLATES_FIXTURE,
 }));
 const errs = (p: ContentPack) => validatePack(p).errors;
 const mission = (p: ContentPack, id: string) => p.campaign.find(m => m.id === id)!;
@@ -16,11 +16,11 @@ describe('M5 validator', () => {
   it('the fixture pack, the authored pack and generated template chains are all clean', () => {
     expect(errs(pack())).toEqual([]);
     expect(errs(BASE_PACK)).toEqual([]);
-    expect(errs({ ...pack(), chains: [...BASE_PACK.chains, ...CHAINS_FIXTURE, ...expandChains(TEMPLATES_FIXTURE, GALAXY_SEED)] })).toEqual([]);
+    expect(errs({ ...pack(), chains: [...CHAINS_FIXTURE, ...expandChains(TEMPLATES_FIXTURE, GALAXY_SEED)] })).toEqual([]);
   });
   it('packs that predate the M5 tables still validate', () => {
     const { characters: _a, campaign: _b, codex: _c, rivals: _d, chainTemplates: _e, ...old } = BASE_PACK;
-    expect(validatePack(old).errors).toEqual([]);
+    expect(validatePack({ ...old, chains: [] }).errors).toEqual([]);
   });
   it('schema: unknown keys in Requires/Effects, bad enums and bad objectives', () => {
     let p = pack(); (mission(p, 'a1_med').requires as any).flag = ['act1_start']; expectErr(p, /requires\.flag: unknown key/);
@@ -69,7 +69,7 @@ describe('M5 validator', () => {
     p = pack(); p.rivals[0].patrols = ['nobody']; expectErr(p, /patrols: unknown faction/);
   });
   it('codex unlock keys and campaign orphans', () => {
-    let p = pack(); p.codex.find(c => c.id === 'cx_gate')!.unlock.key = 'moon'; expectErr(p, /'moon' is not a faction, sys:<id>, gate or frontier/);
+    let p = pack(); p.codex.find(c => c.id === 'cx_gate')!.unlock.key = 'moon'; expectErr(p, /'moon' is not a faction, sys:<id>, gate, frontier, commodity or maker/);
     p = pack(); delete p.codex.find(c => c.id === 'cx_gas')!.unlock.key; expectErr(p, /unlock\.key: required for 'scan'/);
     p = pack(); p.codex.push({ id: 'cx_lonely', category: 'place', title: 'x', text: 'y', unlock: { by: 'campaign' } }); expectErr(p, /orphan: codex 'cx_lonely'/);
   });

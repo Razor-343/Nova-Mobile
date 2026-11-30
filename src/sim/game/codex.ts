@@ -6,6 +6,7 @@
 //   relic     key = the buying faction id, or no key for any buyer; fired when relics are sold (economy.sellCommodity)
 //   faction   key = faction id; first dealing = docking at one of its sites (bus `docked`)
 //   visit     key = the faction holding the system, `sys:<id>`, `gate` or `frontier`; fired on bus `jumpArrived`
+//             or a commodity id (first buy/sell) or a maker id (first part or hull bought from them)
 //   campaign  only through Effects.codex (story.applyEffects)
 import type { CodexEntry } from '../../content/schema';
 import { bus } from '../../core/events';

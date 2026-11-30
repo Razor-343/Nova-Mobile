@@ -124,9 +124,9 @@ describe('M5 ids and uniqueness', () => {
     expect(dup(CHARACTERS.map(c => String(c.portrait)))).toEqual([]);
     expect(dup(RIVALS.map(r => String(r.portrait)))).toEqual([]);
   });
-  it('mission order is 1..n within each act', () => {
+  it('mission order runs 1..n with no gap within each act (alternative routes share an order)', () => {
     for (const act of [1, 2, 3] as const) {
-      const o = CAMPAIGN.filter(m => m.act === act).map(m => m.order).sort((a, b) => a - b);
+      const o = [...new Set(CAMPAIGN.filter(m => m.act === act).map(m => m.order))].sort((a, b) => a - b);
       expect(o).toEqual(o.map((_, i) => i + 1));
     }
   });

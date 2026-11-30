@@ -10,7 +10,7 @@ import { startCustomsScan, resolveCustomsScan } from './law';
 import { AMMO_COST } from '../../content/data/world';
 import { perkFx, repUnlocks, moduleAccess, addXp } from '../progression';
 import { XP } from '../../content/data/progression';
-import { noteRelicSale, noteScan } from './codex';
+import { noteRelicSale, noteScan, noteCodex } from './codex';
 
 /** Multiplier the site faction's reputation tier puts on what the player buys there (1 at unaligned sites). */
 const tierMul = (faction: string) => (FACTION[faction] ? repUnlocks(rep(faction)).priceMul : 1);
@@ -55,7 +55,7 @@ export function tradeQuote(site: Site, id: string, qty: number, side: 'buy' | 's
 export function buyCommodity(site: Site, id: string, qty: number): string {
   const q = tradeQuote(site, id, Math.max(0, Math.min(Math.floor(qty), cargoFree())), 'buy', P.credits);
   if (q.n <= 0) return cargoFree() <= 0 ? 'Your hold is full.' : 'You cannot afford that.';
-  addCargo(id, q.n, q.total / q.n); addCredits(-q.total); recordTrade(site, id, q.n, 'buy');
+  addCargo(id, q.n, q.total / q.n); addCredits(-q.total); recordTrade(site, id, q.n, 'buy'); noteCodex('visit', [id]);
   return '';
 }
 
@@ -63,7 +63,7 @@ export function buyCommodity(site: Site, id: string, qty: number): string {
 export function sellCommodity(site: Site, id: string, qty: number): void {
   const n = Math.min(Math.floor(qty), P.cargo[id] || 0); if (n <= 0) return;
   const q = tradeQuote(site, id, n, 'sell'); const basis = P.paid[id] ?? COMMODITY[id]?.base ?? q.total / n;
-  removeCargo(id, n); addCredits(q.total); recordTrade(site, id, n, 'sell');
+  removeCargo(id, n); addCredits(q.total); recordTrade(site, id, n, 'sell'); noteCodex('visit', [id]);
   if (id === 'relics') noteRelicSale(site.faction);
   addXp(P, 'trade', (q.total - basis * n) * XP.tradePerProfit);
 }
@@ -128,7 +128,7 @@ export function buyModuleBlock(id: string): string {
 }
 export function installModule(id: string): boolean {
   if (buyModuleBlock(id)) return false;
-  P.mods.push(id); addCredits(-moduleCost(MODULE[id])); return true;
+  P.mods.push(id); addCredits(-moduleCost(MODULE[id])); if (MODULE[id].maker) noteCodex('visit', [MODULE[id].maker!]); return true;
 }
 /** Sells module slot `idx` at 60%. Returns the reason it cannot be sold, or '' on success. */
 export function sellModule(idx: number): string {

@@ -27,7 +27,7 @@
 
 import { SLOTS, QUALITY_TIERS, SIZE_CLASSES, SIZE_CLASS_HULL, STAT_KEYS, WEAPON_FAMILIES, HARDPOINT_SIZES, ENGAGEMENT_CLASSES, ARMOUR_MATERIALS, FUZE_KINDS, WARHEAD_KINDS, SEEKER_KINDS, ENDINGS, PATRON_FACTIONS, RIVAL_EVENTS } from './schema';
 import type { ContentPack, ChainStep, DialogueNode, Effects, Requires } from './schema';
-import { POOL_SLOT, CHAIN_VARIANTS } from './generators';
+import { POOL_SLOT, CHAIN_VARIANTS, MANUFACTURERS } from './generators';
 
 export interface ValidateOptions {
   fileExists?: (repoRelativePath: string) => boolean;
@@ -363,6 +363,7 @@ function validateStory(pack: ContentPack, e: string[]): void {
   for (const t of pack.chainTemplates) if (t.id.includes('~')) e.push(`chainTemplates[${t.id}]: '~' is reserved for generated chain ids`);
   const charIds = new Set(pack.characters.map(c => c.id)), codexIds = new Set(pack.codex.map(c => c.id)), rivalIds = new Set(pack.rivals.map(r => r.id));
   const hullIds = new Set(pack.hulls.map(h => h.id)), moduleIds = new Set(pack.modules.map(m => m.id)), commodityIds = new Set(pack.commodities.map(c => c.id));
+  const makerIds = new Set(MANUFACTURERS.map(m => m.id));
   const chainIds = new Set([...pack.chains.map(c => c.id), ...pack.chainTemplates.flatMap(t => Array.from({ length: CHAIN_VARIANTS }, (_, n) => `${t.id}~${n}`))]);
   const flagReads = new Map<string, string>(), flagSets = new Set<string>(), codexUnlocked = new Set<string>();
   const endingsSet = new Set<string>();
@@ -461,7 +462,7 @@ function validateStory(pack: ContentPack, e: string[]): void {
     const p = `codex[${c.id}].unlock`; const { by, key } = c.unlock;
     if ((by === 'scan' || by === 'faction' || by === 'visit') && !key) e.push(`${p}.key: required for '${by}'`);
     if (key && (by === 'faction' || by === 'relic')) faction(`${p}.key`, key);
-    if (key && by === 'visit' && !factionIds.has(key) && !/^sys:\d+$/.test(key) && key !== 'gate' && key !== 'frontier') e.push(`${p}.key: '${key}' is not a faction, sys:<id>, gate or frontier`);
+    if (key && by === 'visit' && !factionIds.has(key) && !/^sys:\d+$/.test(key) && key !== 'gate' && key !== 'frontier' && !commodityIds.has(key) && !makerIds.has(key)) e.push(`${p}.key: '${key}' is not a faction, sys:<id>, gate, frontier, commodity or maker`);
     if (by === 'campaign' && !codexUnlocked.has(c.id)) e.push(`orphan: codex '${c.id}' unlocks by campaign but no effect unlocks it`);
   }
 

@@ -276,7 +276,7 @@ export const ACT3: CampaignMission[] = [
     onComplete: { setFlags: ['campaign_complete'] } },
 
   // ---------------------------------------------------------------- 5: open
-  { id: 'c5_open', act: 3, order: 6, title: 'Open House',
+  { id: 'c5_open', act: 3, order: 5, title: 'Open House',
     summary: 'The Sill is open and the Lee is a land rush. Oyelaran watches it from the old belt, and says what she thinks.',
     giver: 'oyelaran',
     requires: { ending: 'open' },
@@ -306,7 +306,7 @@ export const ACT3: CampaignMission[] = [
     onComplete: { setFlags: ['campaign_complete'] } },
 
   // ---------------------------------------------------------------- 5: faction
-  { id: 'c5_faction', act: 3, order: 7, title: 'The Winner\'s Bill',
+  { id: 'c5_faction', act: 3, order: 5, title: 'The Winner\'s Bill',
     summary: 'The Sill belongs to your patron now. Ilse comes to see how the winners and the losers are taking it.',
     giver: 'ilse',
     requires: { ending: 'faction' },
