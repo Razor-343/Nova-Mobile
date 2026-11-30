@@ -466,7 +466,7 @@ export class Arena {
     if (f !== 'none' && !pirateSys) {
       const nT = 3 + sys.tech + (sys.capital ? 4 : 0);
       for (let i = 0; i < nT; i++) { const [x, z] = near(r.pick(bodies)); spawn('trader', r.chance(0.7) ? f : r.pick(['independent', 'combine', 'drift']), x, z); }
-      const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (sys.danger > 0.3 ? 1 : 0));
+      const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (securityOf(sys.id) < SECURITY.extraPatrolBelow ? 1 : 0));
       for (let i = 0; i < nP; i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', f, x, z); }
       const fields = bodies.filter(b => b.kind === 'field');
       for (let i = 0; i < Math.min(3, fields.length); i++) { const [x, z] = near(r.pick(fields)); spawn('miner', r.chance(0.5) ? f : 'drift', x, z); }

@@ -38,6 +38,8 @@ export const SECURITY = {
   armourScale: [0.3, 0.7, 1] as readonly number[],
   /** Pirate structure by module tier (1..3), as a fraction of the hull's normal: a starter's guns are tiny, so a weak ship meets a thin-skinned pirate. */
   hullScale: [0.5, 0.8, 1] as readonly number[],
+  /** Lawful systems below this security get one extra patrol (border systems, where the old `danger > 0.3` test fired). */
+  extraPatrolBelow: 0.5,
   /** The route planner warns for security at or below this (the top of the low-sec band). */
   warnBelow: 0.4,
 } as const;
