@@ -300,6 +300,28 @@ describe('the live arena', () => {
     expect(Math.hypot(a.nav!.x - w.x, a.nav!.z - w.z)).toBeLessThan(1);
     expect(a.selectContact('nope', true)).toBe('Contact lost');
   });
+  it('ships outside the sensor picture are not identified, targetable or lockable (radar and picking use shipKnown)', () => {
+    const a = fresh(); a.ambient = false; for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.step(SIM_DT);
+    const mk = (dx: number) => { const s = a.makeShip(a.player.def, [], 'redwake', 'Raider', null); s.x = a.player.x + dx; s.z = a.player.z; s.vx = s.vz = 0; return s; };
+    const near = mk(300), far = mk(400000);
+    a.senseNow();
+    expect(a.shipKnown(near)).toBe(true); expect(a.shipKnown(far)).toBe(false); expect(a.shipKnown(a.player)).toBe(true);
+    const v = a.sensors.view(a.player.x, a.player.z, false).find(c => c.id === `s:${far.id}`);
+    if (v) { expect(v.resolved).toBe(false); expect(v.label).toBe('Unidentified contact'); expect(v.shipId).toBeUndefined(); expect(v.hostile).toBe(false); expect(v.faction).toBeUndefined(); }
+    // Tab lock skips the unknown ship; a held lock on it is dropped.
+    a.target = null; a.cycleTarget(); expect(a.target).toBe(near);
+    a.target = far; a.senseNow(); expect(a.target).toBeNull();
+    // a faint (unresolved) return cannot be targeted by tapping its contact either
+    expect(a.selectContact(`s:${far.id}`, false)).not.toContain('Targeted');
+    expect(a.target).toBeNull();
+  });
+  it('an undiscovered derelict body is not known (so it cannot be tapped into a destination) until detected', () => {
+    const a = fresh(); const d = a.det.bodies.find(b => b.kind === 'derelict');
+    if (!d) return;
+    expect(a.bodyKnown(d)).toBe(false);
+    a.player.x = d.x + 100; a.player.z = d.z; a.senseNow();
+    expect(a.bodyKnown(d)).toBe(true);
+  });
   it('mission sites are marked with no scan, from accept', () => {
     const a = fresh(); const b = a.det.bodies.find(x => x.kind === 'planet')!;
     const off = registerMissionSites(sys => sys === a.det.sys.id ? [{ id: 'm:test', name: 'Courier wreck', x: 90000, z: 0 }] : []);

@@ -301,9 +301,10 @@ export class World {
       const s = this.project(x, y, z); if (!s) return; const d = (s.x - px) ** 2 + (s.y - py) ** 2 - slop;
       if (d < bd) { bd = d; best = o; isBody = body; }
     };
-    for (const s of this.ships) if (!s.isPlayer) test(s, s.x, 0, s.z, false);
+    for (const s of this.ships) if (!s.isPlayer && this.arena.shipKnown(s)) test(s, s.x, 0, s.z, false);
     for (const o of this.roids) test(o, o.x, 0, o.z, false);
     if (!best) for (const b of this.det.bodies) {
+      if (!this.arena.bodyKnown(b)) continue; // an undiscovered derelict cannot be tapped into a destination
       // A tap anywhere on a body's disc counts, so measure from its on-screen edge.
       const c = this.project(b.x, BODY_SINK(b), b.z); if (!c) continue;
       const e = this.project(b.x + b.radius, BODY_SINK(b), b.z); const rpx = e ? Math.abs(e.x - c.x) : 0;

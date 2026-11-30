@@ -288,7 +288,7 @@ function drawRadar() {
   x.globalAlpha = 1;
   drawRadarContacts(x, pt, k);
   for (const s of w.ships) {
-    if (s === p) continue; const [sx, sz, out] = pt(s.x, s.z); if (out) continue;
+    if (s === p || !w.arena.shipKnown(s)) continue; const [sx, sz, out] = pt(s.x, s.z); if (out) continue; // unidentified returns come from the sensor picture only
     x.fillStyle = w.hostile(p, s) ? '#ff5040' : s.ally ? '#6fe08a' : hex(FACTION[s.faction].color); x.beginPath(); x.arc(sx, sz, s === w.target ? 5 : 3.2, 0, 7); x.fill();
   }
   // own ship heading

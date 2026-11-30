@@ -1789,6 +1789,7 @@ export class Arena {
   /** One passive pass over everything in the system. */
   senseNow(): void {
     this.sensors.sense(this.sensorProfile(), this.player.x, this.player.z, gatherObjects(this));
+    if (this.target && isShip(this.target) && !this.shipKnown(this.target)) this.target = null; // a lock does not outlive the track
     // A course set on a contact follows the best estimate of where it is (it sharpens as the ship closes in).
     if (this.navContact && this.nav === this.wp && this.wp) {
       const v = this.sensors.view(this.player.x, this.player.z, false).find(c => c.id === this.navContact);
@@ -1828,6 +1829,8 @@ export class Arena {
     return r;
   }
   /** Whether a system body should be listed and drawn: derelicts stay hidden until found (a ping, or close enough to see). */
+  /** Whether the sensors hold `s` as an identified ship (the player and its own ship always). Radar, tap picking and lock-on go through this. */
+  shipKnown(s: SimShip): boolean { return s === this.player || this.sensors.isKnown(`s:${s.id}`); }
   bodyKnown(b: SysBody): boolean { return b.kind !== 'derelict' || this.sensors.isKnown(`b:${b.id}`) || !!P.looted['sn:found:b:' + b.id]; }
   private addWreck(s: SimShip): void {
     if (this.wrecks.length >= MAX_WRECKS) this.wrecks.shift();
@@ -1877,7 +1880,7 @@ export class Arena {
   private acquireHostile(): void {
     const p = this.player; let best: SimShip | null = null, bd = 6000 ** 2;
     for (const s of this.ships) {
-      if (s === p || s.dead || s.ally || !this.hostile(p, s) || !this.tracked(p, s)) continue;
+      if (s === p || s.dead || s.ally || !this.hostile(p, s) || !this.tracked(p, s) || !this.shipKnown(s)) continue;
       const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < bd) { bd = d; best = s; }
     }
     if (best) { this.target = best; bus.emit('lockOn', { targetId: String(best.id), kind: 'ship', hostile: true }); }
@@ -1895,7 +1898,7 @@ export class Arena {
   cycleTarget(hostileOnly = false): void {
     const p = this.player;
     const d2 = (o: { x: number; z: number }) => (o.x - p.x) ** 2 + (o.z - p.z) ** 2;
-    const list = this.ships.filter(s => s !== p && !s.dead && !s.ally && d2(s) < 6000 ** 2 && (!hostileOnly || this.hostile(p, s)))
+    const list = this.ships.filter(s => s !== p && !s.dead && !s.ally && d2(s) < 6000 ** 2 && this.shipKnown(s) && (!hostileOnly || this.hostile(p, s)))
       .sort((a, b) => (Number(this.hostile(p, b)) - Number(this.hostile(p, a))) || d2(a) - d2(b));
     if (!list.length) { // fall back to the nearest asteroid so miners can lock rocks
       const ro = this.roids.filter(o => d2(o) < 1500 ** 2).sort((a, b) => d2(a) - d2(b));
