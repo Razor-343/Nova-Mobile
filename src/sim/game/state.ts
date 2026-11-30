@@ -11,6 +11,7 @@ import { LivingState, livingDefaults } from './living';
 import { syncWorld } from './worldTick';
 import { StoryState, storyDefaults, repCeiling } from './storyState';
 import { startCodex } from './storyContent';
+import { AssetsState, assetsDefaults, crewFx, FLAGSHIP } from './holdings';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -62,6 +63,8 @@ export interface Player extends LivingState {
   paid: Record<string, number>;
   /** Save v7 (ISL-50): campaign, codex, rivals and event-chain progress (storyState.ts). */
   story: StoryState;
+  /** Save v8 (ISL-55): station storage, owned ships and crews (sim/game/assets.ts). */
+  assets: AssetsState;
 }
 
 export interface Stats {
@@ -116,7 +119,7 @@ export function newPlayer(name: string, startSys: number): Player {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
     day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
-    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(),
+    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1),
   };
   P.story.codex = startCodex();
   void autoFit;
@@ -124,7 +127,7 @@ export function newPlayer(name: string, startSys: number): Player {
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 7;
+export const SAVE_VERSION = 8;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {
@@ -132,7 +135,16 @@ export function cleanName(n: unknown): string {
   return s || 'Pilot';
 }
 
-export function stats(): Stats { return computeStats(SHIP[P.ship], P.mods, cargoUsed()); }
+/** The flown ship's stats with its crew's effects applied (pilots sharpen turn and thrust, engineers speed repair and lift energy regeneration). */
+export function stats(): Stats {
+  const st = computeStats(SHIP[P.ship], P.mods, cargoUsed());
+  const fx = flagCrewFx();
+  if (fx.turn !== 1 || fx.thrust !== 1 || fx.repair !== 1) { st.turn *= fx.turn; st.accel *= fx.thrust; st.repair *= fx.repair; }
+  if (fx.power) st.eregen *= 1 + fx.power; // engineers coax more out of the reactor
+  return st;
+}
+/** Effects of the crew aboard the ship being flown. */
+export const flagCrewFx = () => crewFx(P.assets?.crew.filter(c => c.ship === FLAGSHIP) ?? []);
 export function cargoUsed(): number {
   let n = 0;
   for (const k in P.cargo) n += P.cargo[k];
@@ -240,7 +252,7 @@ export function unfitBlock(idx: number): string {
 // ------------------------------------------------------------------ fuel and rescue
 
 /** Fuel per jump: drive modules, then the Exploration fuel perk. */
-export const jumpCostOf = (st: Stats) => Math.max(0.35, 1 - st.jump) * (P ? perkFx(P).jumpFuel : 1);
+export const jumpCostOf = (st: Stats) => Math.max(0.35, 1 - st.jump) * (P ? perkFx(P).jumpFuel * flagCrewFx().jumpFuel : 1);
 
 /** True when the ship cannot make even one jump. */
 export function strandedFuel(): boolean { return P.fuel < jumpCostOf(stats()); }

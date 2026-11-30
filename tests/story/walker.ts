@@ -3,12 +3,14 @@
 // that strands the player (a flag never set, a rep ceiling that locks a requirement) is backtracked and, if no branch
 // works, reported with the deepest dead end. Objectives are met through the engine hooks the game uses (arrival,
 // expedition runs, chain choices, arena story events); rep, rank and credit gates are met by "grinding" the sandbox.
-import type { CampaignMission, Ending, Requires } from '../../src/content/schema';
+import type { CampaignMission, CampaignObjective, Ending, Requires } from '../../src/content/schema';
 import { P, newPlayer, setPlayer, adjustRep, addCredits, Player } from '../../src/sim/game/state';
 import * as C from '../../src/sim/game/campaign';
+import { expeditionPlaces } from '../../src/sim/game/campaign';
 import { missionDef, story } from '../../src/sim/game/storyContent';
 import { allSites, findSite } from '../../src/sim/game/galaxy';
-import { startChain, chooseChain, chainView } from '../../src/sim/game/chains';
+import { chooseChain, chainView, chainWhere } from '../../src/sim/game/chains';
+import { exploreWhere, startExpedition } from '../../src/sim/game/expedition';
 import { noteRivalEvent } from '../../src/sim/game/rivals';
 import { meets } from '../../src/sim/game/story';
 import { addXp, rankOf, totalXp, xpForRank } from '../../src/sim/progression';
@@ -38,13 +40,23 @@ function satisfy(m: CampaignMission): void {
   else if (o.kind === 'escort') C.storyEvent(m.id, 'escortDone');
   else if (o.kind === 'board') C.storyEvent(m.id, 'boarded');
   else if (o.kind === 'battle') for (let i = pr.n; i < o.waves; i++) C.storyEvent(m.id, 'waveCleared');
-  else if (o.kind === 'expedition') {
-    P.sys = pr.sys;
-    for (let i = 0; i < o.stages; i++) C.campaignExpedition(pr.sys);
-    if (o.chain) {
-      startChain(o.chain);
-      for (let g = 0; g < 50 && chainView(o.chain); g++) { const v = chainView(o.chain)!; const c = v.choices.find(x => x.available); if (!c) break; chooseChain(o.chain, c.index); }
-    }
+  else if (o.kind === 'expedition') runExpedition(m, pr);
+}
+
+/**
+ * Mounts the expedition the way a player does: travel to the objective's system, pick a place there that fits the chain
+ * (a derelict hull or a ruin, from the same list the map uses), start it through `startExpedition` (the function the
+ * explore button calls) and take the chain's choices one at a time. Nothing here reaches into the chain or the counter.
+ */
+function runExpedition(m: CampaignMission, pr: { sys: number; site: string | null }): void {
+  const o = m.objective as Extract<CampaignObjective, { kind: 'expedition' }>;
+  P.sys = pr.sys;
+  const place = expeditionPlaces(pr.sys, o.chain ? chainWhere(o.chain) : 'any')[0]; if (!place) return;
+  const cv0 = startExpedition(exploreWhere(place.kind === 'derelict' ? 'derelict' : 'planet', place.kind));
+  if (!cv0) return;
+  for (let g = 0; g < 50 && chainView(cv0.chain); g++) {
+    const c = chainView(cv0.chain)!.choices.find(x => x.available); if (!c) break;
+    if (!chooseChain(cv0.chain, c.index)) break;
   }
 }
 

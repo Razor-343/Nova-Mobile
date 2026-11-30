@@ -16,9 +16,16 @@ export const CAMPAIGN_CHAINS: EventChain[] = [
             { p: 1, text: 'The scan pulse goes in. A single crate in the bay answers with a tone you feel in your teeth, then goes quiet. Your team insists it was the scanner.', data: [60, 160], next: 'hold' }] },
           { label: 'Cut in through the airlock', outcomes: [
             { p: 0.7, text: 'The airlock gives up after a short argument. The bay is dark and the crate is easy to find: it is the only thing not covered in frost.', next: 'hold' },
-            { p: 0.3, text: 'The lock was rigged to a pressure plate. Nobody on the courier firm was paid enough for that. You retreat with a dented ship.', hull: 0.1 }] },
+            { p: 0.3, text: 'The lock was rigged to a pressure plate. Nobody on the courier firm was paid enough for that. The blast dents the ship and leaves the lock half open.', hull: 0.1, next: 'plate' }] },
           { label: 'Sit off the hull and listen first', outcomes: [
             { p: 1, text: 'An hour of open-channel silence, then a low pulse, once, as if the wreck had noticed you noticing it.', next: 'hum', effects: { setFlags: ['wreck_listened'] } }] }] },
+      { id: 'plate', title: 'The Pressure Plate',
+        text: 'The plate has spent its charge, but the lock is wedged half open and the cargo bay is right behind it. Ilse, on the link: "Do not give up now. It is only a door."',
+        choices: [
+          { label: 'Cut around the frame', outcomes: [
+            { p: 1, text: 'Slow work with the torch, and a lot of frost. The bay opens and the crate is the only thing in it not covered in ice.', hull: 0.03, next: 'hold' }] },
+          { label: 'Pry the lock the rest of the way', outcomes: [
+            { p: 1, text: 'It gives with a crack that you feel through the deck. Inside, the crate sits where the scan said it would.', next: 'hold' }] }] },
       { id: 'hum', title: 'It Hums Back',
         text: 'The pulse repeats every few minutes. Each time your ship\'s scanner idles, the wreck pulses in step with it. Your engineer is trying not to look at the readout. Ilse\'s voice on the link says only: "Huh."',
         choices: [

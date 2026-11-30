@@ -249,8 +249,9 @@ describe('chains', () => {
   });
   it('offers authored chains first, generated after, honours requires and never repeats a finished chain', () => {
     expect(allChains().map(c => c.id)).toEqual(['fx_dig', ...generatedChains().map(c => c.id)]);
-    expect(chainOffers('derelict')).toEqual(['fx_dig', 'tpl_wreck~0', 'tpl_wreck~1', 'tpl_wreck~2']);
-    expect(chainOffers('ruins')).toEqual(['fx_dig']);
+    // ISL-61: fx_dig belongs to the expedition mission a1_dig, so it is held back until that mission is running in this system.
+    expect(chainOffers('derelict')).toEqual(['tpl_wreck~0', 'tpl_wreck~1', 'tpl_wreck~2']);
+    expect(chainOffers('ruins')).toEqual([]);
     setStoryContent({ ...STORY_FIXTURE, chains: [{ ...STORY_FIXTURE.chains[0], requires: { flags: ['nope'] } }] });
     expect(chainOffers('ruins')).toEqual([]); expect(startChain('fx_dig')).toBeNull();
     setStoryContent(STORY_FIXTURE);
@@ -281,10 +282,10 @@ describe('chains', () => {
 
 describe('save v7: the story field', () => {
   it('one migration per version step, and a v6 save gains an empty story with the start codex', () => {
-    expect(SAVE_VERSION).toBe(7); expect(MIGRATIONS.length).toBe(6);
+    expect(SAVE_VERSION).toBe(8); expect(MIGRATIONS.length).toBe(7);
     const v6 = JSON.parse(JSON.stringify(P)); v6.v = 6; delete v6.story;
     expect(migrateRaw(v6)!.story).toEqual(storyDefaults());
-    const p = migrateSave(v6)!; expect(p.v).toBe(7); expect(p.story).toEqual({ ...storyDefaults(), codex: ['cx_start'] });
+    const p = migrateSave(v6)!; expect(p.v).toBe(8); expect(p.story).toEqual({ ...storyDefaults(), codex: ['cx_start'] });
   });
   it('round-trips a full story slice unchanged', () => {
     applyEffects({ setFlags: ['x'], codex: ['cx_ilse'], rival: { id: 'cinder', event: 'spared' } });

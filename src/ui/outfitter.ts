@@ -6,6 +6,7 @@ import { MODULES, MAKER_MODULES, MODULE, SHIP, SLOT_NAME, Slot, ModuleDef } from
 import { Site } from '../sim/game/galaxy';
 import { P, stats, computeStats, slotsUsed } from '../sim/game/state';
 import { buyModuleBlock, moduleCost } from '../sim/game/economy';
+import { moduleAccess } from '../sim/progression';
 import { t } from '../core/i18n';
 import { cr, fmt, hashStr } from '../core/util';
 import { btn, accentOf, shipDiagram, statChips, powerBar, powerBudget } from './widgets';
@@ -62,7 +63,7 @@ export function outfitView(site: Site, slotTab: Slot): string {
   const chips = SLOTS.map(x => `<button class="${x === slotTab ? 'on' : ''}" data-a="slot" data-v="${x}">${SLOT_NAME[x]}</button>`).join('');
   let h = fitSummary(slotTab, site) + `<p class="dim">${t('out.hint')}</p><nav class="chips">${chips}</nav><p class="dim" id="slot-help"><b>${SLOT_NAME[slotTab]}:</b> ${t('out.slotHelp.' + slotTab)}</p><h3>${t('out.installed')}</h3>`;
   const inst = P.mods.map((id, i) => ({ m: MODULE[id], i })).filter(x => x.m.slot === slotTab);
-  h += inst.length ? inst.map(({ m, i }) => `<div class="card site"><div><b>${m.name}</b><div class="dim">${modInfo(m)}</div>${statChips(statRows(now, afterFit(def, P.mods, { removeAt: i })))}</div>${btn(`${t('out.sell')} · ${cr(m.cost * 0.6)}`, 'unfit', i, 'sm')}</div>`).join('') : `<p class="dim">${t('out.empty')}</p>`;
+  h += inst.length ? inst.map(({ m, i }) => `<div class="card site"><div><b>${m.name}</b><div class="dim">${modInfo(m)}</div>${statChips(statRows(now, afterFit(def, P.mods, { removeAt: i })))}</div><div class="col r">${btn(t('out.store'), 'unfit', i, 'sm pri')}${btn(`${t('out.sell')} · ${cr(m.cost * 0.6)}`, 'sellfit', i, 'sm')}</div></div>`).join('') : `<p class="dim">${t('out.empty')}</p>`;
   h += `<h3>${t('out.forSale')}</h3>`;
   const list = [...MODULES, ...MAKER_MODULES.filter(m => makerStocks(m, site))].filter(m => m.slot === slotTab && m.tech <= site.tech + (site.kind === 'station' ? 1 : 0) && (!m.pirateOnly || black))
     .sort((a, b) => (a.weaponId && b.weaponId ? a.fam.localeCompare(b.fam) || a.size - b.size || a.cost - b.cost : 0));
@@ -71,7 +72,7 @@ export function outfitView(site: Site, slotTab: Slot): string {
     if (m.weaponId && m.fam !== lastFam) h += `<h3>${m.fam.slice(WEAPON_MODULE_PREFIX.length)}</h3>`;
     lastFam = m.fam;
     const blk = buyModuleBlock(m.id);
-    h += `<div class="card site"><div><b>${m.name}</b> <span class="dim">size ${m.size}</span><div class="dim">${m.desc}</div><div class="dim">${modInfo(m)}</div>${blk ? '' : statChips(statRows(now, afterFit(def, P.mods, { add: m })))}</div>${btn(cr(moduleCost(m)), 'fit', m.id, 'sm pri', blk)}</div>`;
+    h += `<div class="card site"><div><b>${m.name}</b> <span class="dim">size ${m.size}</span><div class="dim">${m.desc}</div><div class="dim">${modInfo(m)}</div>${blk ? '' : statChips(statRows(now, afterFit(def, P.mods, { add: m })))}</div><div class="col r">${btn(cr(moduleCost(m)), 'fit', m.id, 'sm pri', blk)}${btn(t('out.buyStore'), 'fitstore', m.id, 'sm', moduleAccess(P, m) || (P.credits < moduleCost(m) ? t('trade.cannotAfford') : ''))}</div></div>`;
   }
   return h + (list.length ? '' : `<p class="dim">${t('out.none')}</p>`);
 }

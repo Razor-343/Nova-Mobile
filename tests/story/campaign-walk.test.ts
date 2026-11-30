@@ -16,8 +16,8 @@ import { STORY_FIXTURE, CAMPAIGN_FIXTURE } from '../fixtures/story';
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 afterEach(() => setStoryContent());
 
-function expectEnding(end: Ending) {
-  const r = walkCampaign(end);
+function expectEnding(end: Ending, startSys = 0) {
+  const r = walkCampaign(end, startSys);
   expect(r.reason, `walk to '${end}'`).toBe('');
   expect(r.ok).toBe(true); expect(P.story.ending).toBe(end);
   // The ending changed the galaxy for good: the diff hands the gate systems to the ending's holder.
@@ -54,4 +54,11 @@ describe('the authored campaign (src/content/campaign)', () => {
     expect(validatePack(BASE_PACK).errors).toEqual([]);
   });
   for (const end of ENDINGS) it.skipIf(empty)(`can be finished on the '${end}' ending`, () => { expectEnding(end); });
+});
+
+// ISL-61: the walk plays expeditions through the player's own path (travel, pick a fitting site, startExpedition, chain
+// choices), so where the objectives land matters. main has one galaxy (fixed seed, 180 systems), so the walk is repeated
+// from starts across it: each start moves every "near" and "frontier" objective, and a fresh placement is exercised.
+describe('the authored campaign from different starts (ISL-61)', () => {
+  for (const start of [17, 61, 120, 150]) for (const end of ENDINGS) it(`can be finished on '${end}' starting from system ${start}`, () => { expectEnding(end, start); });
 });

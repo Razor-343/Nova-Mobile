@@ -43,14 +43,14 @@ describe('the slot cap', () => {
     commandTier(2); expect(hasPerk(P, 'command2')).toBe(true); expect(maxFleetNow()).toBe(2);
     expect(hire(cs[1]).ok).toBe(true);
     expect(hireBlock(cs[2])).toMatch(/Fleet full \(2\/2\)/);
-    commandTier(4); expect(maxFleetNow()).toBe(2); // tiers III and IV add no slot
-    commandTier(5); expect(hasPerk(P, 'command5')).toBe(true); expect(maxFleetNow()).toBe(3);
+    commandTier(4); expect(maxFleetNow()).toBe(4); // tiers III and IV add a slot each (Command rank)
+    commandTier(5); expect(hasPerk(P, 'command5')).toBe(true); expect(maxFleetNow()).toBe(5);
     expect(hire(cs[2]).ok).toBe(true); expect(P.fleet).toHaveLength(3);
   });
   it('the perks add to the kill-record slots and never pass MAX_FLEET', () => {
     commandTier(2); expect([0, 10, 35, 80].map(fleetCap)).toEqual([0, 10, 35, 80].map(k => killSlots(k) + 1));
-    commandTier(5); P.kills = 35; expect(fleetCap()).toBe(5); expect(maxFleetNow()).toBe(MAX_FLEET);
-    let n = 0; for (let d = 1; P.fleet.length < MAX_FLEET && d < 40; d += 3) for (const c of candidates(SITE, d)) if (hire(c).ok) n++;
+    commandTier(5); P.kills = 35; expect(fleetCap()).toBe(7); expect(maxFleetNow()).toBe(7); P.kills = 80; expect(fleetCap()).toBe(8); expect(maxFleetNow()).toBe(MAX_FLEET);
+    let n = 0; for (let d = 1; P.fleet.length < MAX_FLEET && d < 80; d += 3) for (const c of candidates(SITE, d)) if (hire(c).ok) n++;
     expect(n).toBe(MAX_FLEET);
     const extra = candidates(SITE, 61)[0]; expect(hireBlock(extra)).toMatch(new RegExp(`Fleet full \\(${MAX_FLEET}/${MAX_FLEET}\\)`)); expect(hire(extra).ok).toBe(false);
   });

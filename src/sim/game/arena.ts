@@ -14,7 +14,7 @@ import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from '
 import { bus, type FlightState, type NearKind } from '../../core/events';
 import { FixedStep } from '../../core/fixedstep';
 import { Rng } from '../../core/rng';
-import { P, addCredits, Stats, computeStats, stats, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from './state';
+import { P, addCredits, Stats, computeStats, stats, flagCrewFx, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from './state';
 import { RNG, TAU, clamp, angDiff } from '../../core/util';
 import type { AI, AIRole, Combatant } from './types';
 import { isHostile, canHit, resolveDamage, reactToHit, damageMul } from './combat';
@@ -52,6 +52,8 @@ import { commitCrime, lawSpawns, valueOfSize } from './law';
 import { rearm } from './economy';
 import { syncWorld } from './worldTick';
 import { spawnStory, storyStep, storyShipDestroyed, STORY_TICKS, type StoryTag } from './arenaStory';
+import { crewCasualties } from './assets';
+import { FLAGSHIP } from './holdings';
 import { boardContext, boardingStep } from './arenaBoarding';
 import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
 
@@ -353,7 +355,7 @@ export class Arena {
     const p = this.player, keep = { x: p.x, z: p.z, rot: p.rot }, preset = p.combat.preset;
     this.removeShip(p);
     const n = this.makeShip(SHIP[P.ship], P.mods, 'player', P.name, null);
-    this.player = n; n.isPlayer = true; n.st = stats(); Object.assign(n, keep);
+    this.player = n; n.isPlayer = true; n.st = stats(); Object.assign(n, keep); this.crewEff = 1;
     this.fit(n, n.st); n.combat.preset = preset;
     n.hull = Math.min(P.hull, n.st.hullMax); n.shield = n.st.shieldMax; n.energy = n.st.ecap;
   }
@@ -1046,6 +1048,7 @@ export class Arena {
     const c = s.combat;
     let k = 1 / Math.max(0.2, c.crew.accuracyFactor);
     if (s.wing) { const w = findWing(s.wing.id); if (w) k /= aimFactor(w.skill); }
+    if (s.isPlayer) k /= flagCrewFx().aim; // gunners aboard the flown ship tighten the fire control
     const bridge = c.hull.zoneEfficiency('bridge');
     k *= 1 + (1 - bridge);
     if (tgt && tgt.combat.jam > 0) k *= Math.min(4, noiseFromQuality(lockQuality(1e6, tgt.contact.radar, dist, tgt.combat.jam, c.eccm)));
@@ -1057,7 +1060,7 @@ export class Arena {
     const c = s.combat.hull;
     if (c.powerless || !m.heat.canFire) return 0;
     const hp = m.hardpoint >= 0 ? c.components[m.hardpoint].efficiency : 1;
-    return m.heat.rateFactor * hp;
+    return m.heat.rateFactor * hp * (s.isPlayer ? flagCrewFx().reload : 1); // gunners speed the flown ship's reload
   }
 
   /** Fire one projectile (a packet of rounds) from a gun or rocket mount if it is ready. */
@@ -1177,14 +1180,22 @@ export class Arena {
 
   // ------------------------------------------------------------ combat systems
 
+  /** Last seen efficiency of the player's `crew` zone. A drop is a casualty roll for the crew aboard (B3), on its own RNG so the arena's state hash is unaffected. */
+  private crewEff = 1; private crewRolls = 0;
+  private watchCrewZone(eff: number): void {
+    if (eff < this.crewEff - 1e-6) crewCasualties(FLAGSHIP, this.crewEff - eff, new RNG(`${P.day}|${this.crewRolls++}|crewhit`));
+    this.crewEff = eff;
+  }
+
   /** Per-ship systems before physics: cooldowns, heat and radiators, damage control, drive damage, point defence, countermeasures. */
   private shipSystems(s: SimShip, dt: number): void {
     const c = s.combat, h = c.hull, b = s.body, rng = this.crng;
+    if (s.isPlayer) this.watchCrewZone(h.zoneEfficiency('crew'));
     for (const m of c.mounts) if (m.cooldown > 0) m.cooldown = Math.max(-1 / Math.max(1, m.shotRate), m.cooldown - dt); else m.cooldown = 0;
     // Radiators by preset: defensive keeps them in (smaller, cooler target), alpha runs them out, balanced as needed.
     const load = c.thermal.load;
     c.thermal.extended = c.preset === 'alpha' ? true : c.preset === 'defensive' ? load > 0.85 : load > 0.5 ? true : load < 0.2 ? false : c.thermal.extended;
-    c.thermal.radiatorEfficiency = Math.max(0.2, h.zoneEfficiency('radiator'));
+    c.thermal.radiatorEfficiency = Math.max(0.2, h.zoneEfficiency('radiator')) * (s.isPlayer ? 1 + flagCrewFx().heat : 1); // engineers cool the flown ship
     const rep = c.thermal.step(dt, Math.max(0, s.thrust), rng, r => r.int(h.components.length));
     if (rep.shipMJ > 0 && rep.shipComponent >= 0) h.damageComponent(rep.shipComponent, rep.shipMJ, rng, this.report);
     for (let i = 0; i < c.mounts.length; i++) {

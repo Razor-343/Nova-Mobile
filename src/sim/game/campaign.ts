@@ -10,12 +10,13 @@ import { hashStr } from '../../core/util';
 import { bus } from '../../core/events';
 import { addXp } from '../progression';
 import { P, addCargo, addCredits, adjustRep, cargoFree, logLine, removeCargo } from './state';
-import { allSites, findSite, galaxy, Site } from './galaxy';
+import { allSites, findBody, findSite, galaxy, Site, systemDetail } from './galaxy';
 import { character, missionDef, rivalDef, story } from './storyContent';
 import type { MissionStatus, ObjectiveProgress } from './storyState';
 import { applyEffects, unmet, EffectReport } from './story';
 import { byJumps, resolveSite, resolveSys } from './storyPlaces';
-import { onChainFinished } from './chains';
+import { chainFits, chainWhere, onChainGate, onChainStep } from './chains';
+import type { ChainWhere } from './chains';
 import { rivalMemory } from './rivals';
 import { systemOwner } from './war';
 
@@ -60,22 +61,78 @@ export function speakerView(id: string): SpeakerView {
 export interface ObjectiveView {
   kind: CampaignObjective['kind']; text: string; sys: number; sysName: string; site: string | null; siteName: string;
   progress: number; need: number; met: boolean;
+  /** One line on what stands between the player and Report in ('' once met, or for kinds with nothing to add). */
+  missing: string;
+  /** Once met: who to report to and how ('Report to Ilse Varga: press Report in.'), else ''. */
+  report: string;
 }
 const need = (o: CampaignObjective): number => (o.kind === 'expedition' ? o.stages : o.kind === 'battle' ? o.waves : 1);
+
+// ------------------------------------------------------------------ expedition model (ISL-61)
+// An expedition objective is its chain. The player mounts an expedition at a site of the chain's type (derelict, ruins)
+// in the objective's system; the campaign chain runs there first (chains.nextChain `prefer`), and every choice the player
+// takes in it is one stage. The objective is met when the chain ends. Expeditions at other sites, or in other systems,
+// run other events and count for nothing. The authored `stages` is the minimum number of chain steps (tests check that
+// every path through the chain has at least that many), so the counter always reaches `stages` by the time the chain ends.
+// An expedition objective with no chain counts any expedition at a site in its system.
+type ExpeditionObjective = Extract<CampaignObjective, { kind: 'expedition' }>;
+const expeditionWhere = (o: ExpeditionObjective): ChainWhere => (o.chain ? chainWhere(o.chain) : 'any');
+const chainSeen = (o: ExpeditionObjective) => !!o.chain && P.story.seen.includes(o.chain);
+
+/** The places in `sysId` where an expedition of type `where` can be mounted: derelict hulls (bodies) and ruins / wild sites. */
+export function expeditionPlaces(sysId: number, where: ChainWhere): { id: string; name: string; kind: 'derelict' | 'ruins' | 'wild' }[] {
+  const out: { id: string; name: string; kind: 'derelict' | 'ruins' | 'wild' }[] = [];
+  if (where === 'derelict' || where === 'any') for (const b of systemDetail(sysId).bodies) if (b.kind === 'derelict') out.push({ id: b.id, name: b.name, kind: 'derelict' });
+  if (where !== 'derelict') for (const s of allSites(sysId)) if ((s.kind === 'ruins' && where !== 'wild') || (s.kind === 'wild' && (where === 'wild' || where === 'any'))) out.push({ id: s.id, name: s.name, kind: s.kind as 'ruins' | 'wild' });
+  return out;
+}
+/** Where an expedition objective happens: the rule's system when it has a fitting place, else the nearest system that has one. */
+function resolveExpedition(o: ExpeditionObjective, seed: number): { sys: number; site: string | null } {
+  const where = expeditionWhere(o); const has = (id: number) => expeditionPlaces(id, where).length > 0;
+  let sys = resolveSys(o.sys, P.sys, seed);
+  if (o.sys.rule === 'near') {
+    // Every system within the jump limit that has a fitting place; the seed picks among them.
+    const max = Math.max(1, o.sys.jumps ?? 2);
+    const cands = byJumps(P.sys).filter(x => x.jumps >= 1 && x.jumps <= max && systemOwner(x.id) !== 'none' && has(x.id)).map(x => x.id);
+    if (cands.length) sys = cands[seed % cands.length];
+  }
+  if (!has(sys)) sys = byJumps(sys).find(x => has(x.id))?.id ?? sys;
+  return { sys, site: expeditionPlaces(sys, where)[0]?.id ?? null };
+}
+/** Name of the place a progress record points at (a derelict body or a site), '' when unknown. */
+const placeName = (id: string | null): string => (id ? findSite(id)?.site.name ?? findBody(id)?.name ?? '' : '');
+
 export function objectiveView(id: string): ObjectiveView | null {
   const m = missionDef(id); const pr = P.story.obj[id]; if (!m || !pr) return null;
   const o = m.objective; const g = galaxy(); const sysName = g[pr.sys]?.name ?? '';
-  const site = pr.site ? findSite(pr.site)?.site : undefined; const where = site ? `${site.name}, ${sysName}` : sysName;
-  const text = o.kind === 'dialogue' ? 'Hear them out.'
+  const siteName = placeName(pr.site); const where = siteName ? `${siteName}, ${sysName}` : sysName;
+  const shown = o.kind === 'escort' ? 0 : o.kind === 'expedition' ? Math.min(pr.n, o.stages) : pr.n;
+  let text = o.kind === 'dialogue' ? 'Hear them out.'
     : o.kind === 'deliver' ? `Deliver ${o.qty} t of ${COMMODITY[o.cargo]?.name ?? o.cargo} to ${where}.`
       : o.kind === 'go' ? `Go to ${where}.`
         : o.kind === 'bounty' ? `Find and destroy ${rivalDef(o.target)?.name ?? o.target} in ${sysName}.`
           : o.kind === 'escort' ? `Escort ${o.ships} ship${o.ships > 1 ? 's' : ''} through ${sysName}: drive off the raiders.`
-            : o.kind === 'expedition' ? `Mount ${o.stages} expedition${o.stages > 1 ? 's' : ''} in ${sysName}.`
+            : o.kind === 'expedition' ? expeditionText(o, siteName, sysName, pr)
               : o.kind === 'blockade' ? `Run the blockade at ${sysName} and dock there.`
                 : o.kind === 'board' ? `Disable the ${SHIP[o.ship]?.name ?? o.ship} in ${sysName} and board it.`
                   : `Hold ${sysName} through ${o.waves} wave${o.waves > 1 ? 's' : ''}.`;
-  return { kind: o.kind, text, sys: pr.sys, sysName, site: pr.site, siteName: site?.name ?? '', progress: o.kind === 'escort' ? 0 : pr.n, need: need(o), met: pr.met };
+  const giver = speakerView(m.giver).name || 'your contact';
+  const report = pr.met ? `Report to ${giver}: press Report in.` : '';
+  if (pr.met) text = `Ready to report: ${giver} is waiting to hear how it went.`;
+  return { kind: o.kind, text, sys: pr.sys, sysName, site: pr.site, siteName, progress: shown, need: need(o), met: pr.met, missing: pr.met ? '' : missingText(o, pr, sysName), report };
+}
+function expeditionText(o: ExpeditionObjective, siteName: string, sysName: string, pr: ObjectiveProgress): string {
+  const where = expeditionWhere(o);
+  const act = where === 'derelict' ? `Search the wreck${siteName ? ` ${siteName}` : ''}` : where === 'ruins' ? `Explore the ruins${siteName ? ` ${siteName}` : ''}` : 'Mount an expedition';
+  return `${act} in ${sysName} (stage ${Math.min(pr.n + 1, o.stages)} of ${o.stages}).`;
+}
+function missingText(o: CampaignObjective, pr: ObjectiveProgress, sysName: string): string {
+  if (o.kind !== 'expedition') return '';
+  const where = expeditionWhere(o);
+  const what = where === 'derelict' ? 'a wreck' : where === 'ruins' ? 'ruins' : 'a site';
+  if (P.story.chains[o.chain ?? '']) return 'The expedition is under way: finish it.';
+  if (pr.n >= o.stages) return `The count is full but the expedition is not finished: mount one at ${what} in ${sysName}.`;
+  return P.sys === pr.sys ? `Mount an expedition at ${what} here.` : `Travel to ${sysName} and mount an expedition at ${what}.`;
 }
 
 export interface CampaignMissionView {
@@ -175,6 +232,7 @@ function resolveObjective(m: CampaignMission): ObjectiveProgress {
   const o = m.objective; const seed = hashStr(`${GALAXY_SEED}|${m.id}`); const giver = character(m.giver)?.faction;
   if (o.kind === 'dialogue') return { sys: P.sys, site: null, n: 0, met: true };
   if (o.kind === 'deliver' || o.kind === 'go') { const r = resolveSite(o.to, P.sys, giver); return { sys: r.sys, site: r.site || null, n: 0, met: false }; }
+  if (o.kind === 'expedition') { const r = resolveExpedition(o, seed); return { sys: r.sys, site: r.site, n: 0, met: chainSeen(o) }; }
   let sys = resolveSys(o.sys, P.sys, seed);
   // A blockade is run by docking inside it, so it needs a system with somewhere to dock.
   if (o.kind === 'blockade' && !allSites(sys).length) sys = byJumps(sys).find(x => allSites(x.id).length)?.id ?? sys;
@@ -255,27 +313,62 @@ export function campaignArrive(site: Site): string[] {
   return msgs;
 }
 
-const expeditionDone = (o: Extract<CampaignObjective, { kind: 'expedition' }>, pr: ObjectiveProgress) => pr.n >= o.stages && (!o.chain || P.story.seen.includes(o.chain));
 /** The chain an active expedition objective wants run in `sysId`, if any (pass it to chains.nextChain as `prefer`). */
 export function expeditionChain(sysId: number): string | null {
   for (const m of activeMissions()) { const o = m.objective; const pr = P.story.obj[m.id]; if (o.kind === 'expedition' && o.chain && pr && !pr.met && pr.sys === sysId && !P.story.seen.includes(o.chain)) return o.chain; }
   return null;
 }
-/** One expedition run in `sysId` (the explore action). Returns messages. */
+/** Whether a site of type `where` in the current system is where the campaign wants its expedition (so a used-up site stays open for it). */
+export function expeditionOpen(where: ChainWhere): boolean { const c = expeditionChain(P.sys); return !!c && chainFits(c, where); }
+/** The expedition mission whose objective chain is `chainId`. */
+const owner = (chainId: string): CampaignMission | undefined => campaign().find(m => m.objective.kind === 'expedition' && m.objective.chain === chainId);
+// A campaign chain is offered only while its mission is running and the player is in the objective's system.
+onChainGate(id => { const m = owner(id); if (!m) return true; const pr = P.story.obj[m.id]; return missionStatus(m.id) === 'active' && !!pr && !pr.met && pr.sys === P.sys; });
+
+/**
+ * One expedition run in `sysId`. Only objectives WITHOUT a chain count runs here (the chain
+ * objectives count chain steps, see chainStep). Returns messages.
+ */
 export function campaignExpedition(sysId: number): string[] {
   const msgs: string[] = [];
   for (const m of activeMissions()) {
     const o = m.objective; const pr = P.story.obj[m.id];
-    if (o.kind !== 'expedition' || !pr || pr.met || pr.sys !== sysId) continue;
-    pr.n++; if (expeditionDone(o, pr)) met(m, msgs);
+    if (o.kind !== 'expedition' || o.chain || !pr || pr.met || pr.sys !== sysId) continue;
+    pr.n++; if (pr.n >= o.stages) met(m, msgs);
   }
   return msgs;
 }
-function chainDone(chainId: string): void {
-  const msgs: string[] = [];
-  for (const m of activeMissions()) { const o = m.objective; const pr = P.story.obj[m.id]; if (o.kind === 'expedition' && o.chain === chainId && pr && !pr.met && expeditionDone(o, pr)) met(m, msgs); }
+/** Each chain choice is a stage of the expedition objective that owns the chain; the chain ending meets the objective. */
+function chainStep(chainId: string, finished: boolean): void {
+  const m = owner(chainId); const pr = m && P.story.obj[m.id]; if (!m || !pr || pr.met || missionStatus(m.id) !== 'active') return;
+  const o = m.objective as ExpeditionObjective;
+  pr.n = finished ? Math.max(pr.n + 1, o.stages) : pr.n + 1;
+  if (finished) { const msgs: string[] = []; met(m, msgs); for (const x of msgs) logLine(x); }
 }
-onChainFinished(chainDone);
+onChainStep(chainStep);
+
+/**
+ * Load-time repair of expedition objectives from saves made before ISL-61 (no version bump). An objective whose chain
+ * already ended is met; one whose system has no fitting place is re-resolved; a counter that ran ahead of the chain
+ * (the old any-expedition counting) is put back so the next fitting expedition runs the chain. Returns the mission ids touched.
+ */
+export function repairObjectives(): string[] {
+  const fixed: string[] = [];
+  for (const m of activeMissions()) {
+    const o = m.objective; const pr = P.story.obj[m.id]; if (o.kind !== 'expedition' || !pr) continue;
+    const before = JSON.stringify(pr);
+    if (o.chain && P.story.seen.includes(o.chain)) { pr.met = true; pr.n = Math.max(pr.n, o.stages); }
+    else if (!pr.met) {
+      const where = expeditionWhere(o);
+      if (!expeditionPlaces(pr.sys, where).length) { const r = resolveExpedition(o, hashStr(`${GALAXY_SEED}|${m.id}`)); pr.sys = r.sys; pr.site = r.site; }
+      else if (!pr.site || !placeName(pr.site)) pr.site = expeditionPlaces(pr.sys, where)[0].id;
+      if (o.chain && !P.story.chains[o.chain]) pr.n = 0;
+      else if (pr.n > o.stages) pr.n = o.stages;
+    }
+    if (JSON.stringify(pr) !== before) fixed.push(m.id);
+  }
+  return fixed;
+}
 
 export type StoryShipEvent = 'targetDown' | 'boarded' | 'waveCleared' | 'convoyLost' | 'escortDone';
 /** In-space progress reported by the arena (arenaStory.ts). Returns messages. */
