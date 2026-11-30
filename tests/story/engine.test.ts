@@ -249,8 +249,9 @@ describe('chains', () => {
   });
   it('offers authored chains first, generated after, honours requires and never repeats a finished chain', () => {
     expect(allChains().map(c => c.id)).toEqual(['fx_dig', ...generatedChains().map(c => c.id)]);
-    expect(chainOffers('derelict')).toEqual(['fx_dig', 'tpl_wreck~0', 'tpl_wreck~1', 'tpl_wreck~2']);
-    expect(chainOffers('ruins')).toEqual(['fx_dig']);
+    // ISL-61: fx_dig belongs to the expedition mission a1_dig, so it is held back until that mission is running in this system.
+    expect(chainOffers('derelict')).toEqual(['tpl_wreck~0', 'tpl_wreck~1', 'tpl_wreck~2']);
+    expect(chainOffers('ruins')).toEqual([]);
     setStoryContent({ ...STORY_FIXTURE, chains: [{ ...STORY_FIXTURE.chains[0], requires: { flags: ['nope'] } }] });
     expect(chainOffers('ruins')).toEqual([]); expect(startChain('fx_dig')).toBeNull();
     setStoryContent(STORY_FIXTURE);

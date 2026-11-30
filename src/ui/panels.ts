@@ -14,7 +14,8 @@ import { buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, 
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import { nextChain, startChain, chooseChain, chainView, OutcomeReport, ChainView } from '../sim/game/chains';
-import { campaignExpedition, expeditionChain } from '../sim/game/campaign';
+import { exploreWhere, startExpedition } from '../sim/game/expedition';
+import { activeMissions, campaignExpedition, expeditionChain, expeditionOpen, objectiveView } from '../sim/game/campaign';
 import type { GameEvent, Outcome } from '../content/schema';
 import { systemOwner, controlOf } from '../sim/game/war';
 import { legalStatus, payFine, bribe, buyFakeTransponder, startCustomsScan, resolveCustomsScan, CustomsScan, ScanOption } from '../sim/game/law';
@@ -178,7 +179,7 @@ function orbitScreen(): string {
   if (b.kind !== 'derelict') h += btn(P.scanned[b.id] ? 'Surveyed' : 'Run survey scan', 'scan', '', '', P.scanned[b.id] ? ' ' : st.scan ? '' : 'Needs Survey Scanner');
   if (giant) h += btn('Skim the atmosphere', 'skim', '', '', st.scoop ? (P.fuel >= st.fuelMax && cargoFree() <= 0 ? 'Tanks and hold full' : '') : 'Needs Fuel Scoop');
   if (b.kind === 'field') h += btn('Anchor and core-drill', 'drill', '', '', st.drill ? (cargoFree() <= 0 ? 'Hold full' : '') : 'Needs Core Drill');
-  if (b.kind === 'derelict') h += btn((P.looted[b.id] || 0) >= 2 ? 'Picked clean' : 'Board the derelict', 'explore', b.id, 'pri', (P.looted[b.id] || 0) >= 2 ? ' ' : '');
+  if (b.kind === 'derelict') h += btn((P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? 'Picked clean' : 'Board the derelict', 'explore', b.id, 'pri', (P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? ' ' : '');
   h += '</div></div>';
   if (b.sites.length) {
     h += '<h3>Landing sites</h3>';
@@ -454,7 +455,8 @@ function exploreState(key: string, where: string) {
   const n = P.looted[key] || 0;
   const max = where === 'derelict' ? 2 : where === 'ruins' ? 3 : 99;
   const cool = where === 'wild' && P.looted[key + 'd'] && P.day - P.looted[key + 'd'] < 6;
-  return { n, done: n >= max, cool };
+  const open = expeditionOpen(where as 'derelict' | 'ruins' | 'wild'); // the campaign's own expedition is never locked out by earlier runs
+  return { n, done: n >= max && !open, cool: !!cool && !open };
 }
 function tExplore(): string {
   const s = site; const stt = exploreState(s.id, s.kind); const st = stats();
@@ -464,11 +466,10 @@ function tExplore(): string {
   return h;
 }
 acts.explore = key => {
-  const where = body.kind === 'derelict' ? 'derelict' : site.kind === 'ruins' ? 'ruins' : 'wild';
+  const where = exploreWhere(body.kind, site?.kind);
   const n = P.looted[key] || 0; evResult = ''; evNote = ''; evKey = key; cv = null; cvDone = false; ev = null;
   // Event chains first (the one an expedition objective wants, else a chain already running, else the next offer); the one-step events after.
-  const id = nextChain(where, expeditionChain(P.sys) ?? undefined);
-  if (id) { const resume = !!P.story.chains[id]; cv = startChain(id); if (cv && !resume) expeditionRun(); }
+  cv = startExpedition(where); // a chain's own steps count toward a campaign expedition (campaign.ts), not the run
   if (!cv) { const pool = EVENTS.filter(e => e.where === where); ev = pool[(hashStr(key) + n) % pool.length]; expeditionRun(); }
   const back = render!;
   open(() => eventScreen(back));
@@ -651,19 +652,24 @@ let gsel = -1; const gv = { x: 0, y: 0, k: 0.55, init: false };
 const gopt = { range: true, trade: false, terr: false };
 export function galaxyScreen() { gsel = P.routeTo ?? P.sys; if (!gv.init) { gv.x = galaxy()[P.sys].x; gv.y = galaxy()[P.sys].y; gv.init = true; } openMap(galaxyRender, galaxyDraw); }
 const fx = (n: number) => n.toFixed(1);
+/** Where the running campaign missions want the player (objective not yet met): shown on the galaxy map and in the route planner. */
+function campaignTargets(): { sys: number; title: string; text: string }[] {
+  return activeMissions().map(m => ({ m, o: objectiveView(m.id) })).filter(x => x.o && !x.o.met).map(x => ({ sys: x.o!.sys, title: x.m.title, text: x.o!.text }));
+}
 function galaxyRender(): string {
   const g = galaxy(); const s = g[gsel]; const seen = P.visited.includes(s.id);
   const known = seen || s.links.some(l => P.visited.includes(l));
   const cost = app.world.jumpCost(), plan = planRoute(P.sys, s.id, cost, P.fuel), here = s.id === P.sys;
   const chain = plan.legs.length ? `<div class="gchain"><b>${t('map.chain')}</b>${plan.legs.map(l => `<div class="leg${l.left < -1e-9 ? ' out' : ''}">${t('map.leg', { from: esc(g[l.from].name), to: esc(g[l.to].name), fuel: fx(l.fuel), left: fx(Math.max(0, l.left)) })}</div>`).join('')}</div>` : '';
   const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.jumps} jump${plan.jumps === 1 ? '' : 's'} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
+  const targets = campaignTargets().filter(x => x.sys === s.id).map(x => `<div class="dim pay">${esc(x.title)}: ${esc(x.text)}</div>`).join('');
   const short = plan.short > 0 ? `<div class="warn">${t('map.short', { n: fx(plan.short) })}</div>` : '';
   const bm = gopt.trade ? bestMargin(P.sys, P.day, 3, new Set(reachable(P.sys, cost, P.fuel).keys())) : null;
   const trade = gopt.trade ? `<div class="dim">${bm ? t('map.bestTrade', { good: esc(COMMODITY[bm.commodity].name), dest: esc(g[bm.toSys].name), gain: Math.round(bm.gain) }) : t('map.noTrade')}</div>` : '';
   const tog = (k: keyof typeof gopt, label: string) => `<button class="tg${gopt[k] ? ' on' : ''}" data-a="gopt" data-v="${k}" aria-pressed="${gopt[k]}">${label}</button>`;
   const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(s.name)}</b> ${facTag(systemOwner(s.id))} ${s.capital ? '<span class="tag">Capital</span>' : ''}${known ? `<span class="tag">Control ${Math.round(controlOf(s.id, systemOwner(s.id)))}%</span>` : ''}</div>
     <div class="dim">${known ? `${s.star.cls} · tech ${s.tech} · threat ${s.danger > 0.6 ? 'high' : s.danger > 0.3 ? 'moderate' : 'low'}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
-    <div class="dim">${fuelLine}</div>${short}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
+    <div class="dim">${fuelLine}</div>${targets}${short}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
     <div class="col r">${btn(P.routeTo === s.id ? t('map.routeSet') : t('map.plot'), 'plot', s.id, 'sm pri', here || P.routeTo === s.id ? ' ' : '')}${btn(t('map.autopilot'), 'autoroute', s.id, 'sm pri', plan.jumps ? (P.fuel < cost ? t('route.noFuel') : '') : ' ')}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>
     <div class="gopts">${tog('range', t('map.range'))}${tog('trade', t('map.trade'))}${tog('terr', t('map.territory'))}</div>`;
   return `<div class="panel"><header><div><h1>${t('map.title')}</h1><div class="sub">${t('map.hint')}</div></div><div class="cred">Day ${P.day}<small>Fuel ${fx(P.fuel)}/${fx(stats().fuelMax)}</small></div></header><div class="mapwrap"><canvas id="gmap"></canvas></div>${info}<footer>${btn('Close', 'close', '', 'big')}</footer></div>`;
@@ -693,7 +699,7 @@ function galaxyDraw() {
     for (const s of g) for (const l of s.links) if (l > s.id) { x.strokeStyle = 'rgba(120,150,200,0.22)'; x.beginPath(); x.moveTo(tx(s), ty(s)); x.lineTo(tx(g[l]), ty(g[l])); x.stroke(); }
     if (plan) { x.lineWidth = 2.5; for (const l of plan.legs) { x.strokeStyle = l.left >= -1e-9 ? '#40e0ff' : '#ff7a5a'; x.beginPath(); x.moveTo(tx(g[l.from]), ty(g[l.from])); x.lineTo(tx(g[l.to]), ty(g[l.to])); x.stroke(); } }
     if (bm) { x.strokeStyle = '#6fe08a'; x.lineWidth = 2; x.setLineDash([6, 5]); x.beginPath(); x.moveTo(tx(g[P.sys]), ty(g[P.sys])); x.lineTo(tx(g[bm.toSys]), ty(g[bm.toSys])); x.stroke(); x.setLineDash([]); }
-    const dests = new Set(P.missions.map(m => m.destSys));
+    const dests = new Set([...P.missions.map(m => m.destSys), ...campaignTargets().map(x => x.sys)]);
     x.font = '11px system-ui'; x.textAlign = 'center';
     for (const s of g) {
       const px = tx(s), py = ty(s); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
