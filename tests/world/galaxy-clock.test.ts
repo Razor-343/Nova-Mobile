@@ -13,7 +13,9 @@ import { SHIP } from '../../src/content/tables';
 import { migrateSave, MIGRATIONS } from '../../src/save/migrate';
 import { accept, arriveAt, finish } from '../../src/sim/game/missions';
 import { buyShipParked, assignCaptain, crewById, ownedShip, parkedShipQuote, rentPerDay, setFleetRole, storeAt, storageCapOf } from '../../src/sim/game/assets';
-import { missionStatus } from '../../src/sim/game/campaign';
+import { missionStatus, startDialogue, currentDialogue, choose } from '../../src/sim/game/campaign';
+import { chainView, chooseChain } from '../../src/sim/game/chains';
+import { startExpedition } from '../../src/sim/game/expedition';
 import { ownerStuckSave } from '../fixtures/owner-stuck-save';
 import type { Wingman } from '../../src/sim/game/living';
 
@@ -108,6 +110,14 @@ describe('protection while away', () => {
     const o = ownerStuckSave(); const p = migrateSave(json(o))!; setPlayer(p);
     expect(missionStatus('a1_02_wrong_crate')).toBe('active');
     awayFor(2000); expect(missionStatus('a1_02_wrong_crate')).toBe('active'); expect(p.story.obj['a1_02_wrong_crate']).toBeTruthy();
+    // ...and it can still be played to the end: the expedition chain, then the debrief, ends in 'done'
+    P.sys = p.story.obj['a1_02_wrong_crate'].sys;
+    expect(startExpedition('derelict')!.chain).toBe('q_wreck');
+    for (let g = 0; g < 50 && chainView('q_wreck'); g++) chooseChain('q_wreck', chainView('q_wreck')!.choices.find(x => x.available)!.index);
+    expect(p.story.obj['a1_02_wrong_crate'].met).toBe(true);
+    expect(startDialogue('a1_02_wrong_crate')?.phase).toBe('debrief');
+    for (let i = 0; i < 10 && currentDialogue(); i++) choose(currentDialogue()!.choices[0].index);
+    expect(missionStatus('a1_02_wrong_crate')).toBe('done');
   });
   it('contract deadlines are real time: a contract due in N galaxy days is due in N real hours, and lapses when that day ends', () => {
     const site = docked();
