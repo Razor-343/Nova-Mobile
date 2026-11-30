@@ -34,7 +34,9 @@ describe('determinism and ids (D5)', () => {
     }
   });
   it('pins the 180-system real layout (a change here is deliberate: say so in the PR and re-pin)', () => {
-    expect(createHash('sha256').update(JSON.stringify(all)).digest('hex')).toBe('d5025fcac59f47ae72868f735f377c6f346e6a22bfc3165000c803143213559f');
+    // Numbers are rounded to 9 significant digits: Math.pow / exp / cbrt may differ in the last bit between V8 builds.
+    const round = (_: string, v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Number(v.toPrecision(9)) : v;
+    expect(createHash('sha256').update(JSON.stringify(all, round)).digest('hex')).toBe('d7c1d062364ade5a943e520293f5ee29994228d6e08e3bbdde6c1bbcbb344357');
   });
   it('pins the legacy layout old saves use (AC7). ISL-61 changes legacy mission sites, so this is re-pinned on the rebase', () => {
     const legacy = galaxy().map(s => { const d = systemDetail(s.id); return [s.id, s.name, s.seed, d.extent, d.bodies.map(b => [b.id, b.kind, b.sub, b.orbitR, b.a0, b.radius, b.sites.map(x => x.id)])]; });
