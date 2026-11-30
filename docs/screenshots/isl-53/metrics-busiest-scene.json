@@ -1,6 +1,6 @@
 {
   "tier": "medium",
-  "ships": 29,
-  "maxCalls": 85,
-  "maxTriangles": 39459
+  "ships": 28,
+  "maxCalls": 92,
+  "maxTriangles": 41113
 }

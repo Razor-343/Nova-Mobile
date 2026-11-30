@@ -50,13 +50,13 @@ describe('touch aim assist', () => {
   it('pulling the trigger with no target locks the nearest hostile only on touch', () => {
     for (const touch of [false, true]) {
       const a = fresh(); const far = addRaider(a, a.player.x + 2500, a.player.z), near = addRaider(a, a.player.x + 900, a.player.z + 200);
-      void far; a.input.touchAim = touch; a.input.fire = true; a.step(SIM_DT);
+      void far; a.senseNow(); a.input.touchAim = touch; a.input.fire = true; a.step(SIM_DT);
       expect(a.target === near, `touch=${touch}`).toBe(touch);
     }
   });
   it('auto-lock skips contacts fire control cannot track: unseen-near loses to visible-far', () => {
     const a = fresh(); const unseen = addRaider(a, a.player.x + 1500, a.player.z), seen = addRaider(a, a.player.x + 2500, a.player.z);
-    a.player.combat.seen.set(seen.id, 1e9); expect(a.tracked(a.player, unseen)).toBe(false);
+    a.player.combat.seen.set(seen.id, 1e9); expect(a.tracked(a.player, unseen)).toBe(false); a.senseNow();
     a.input.touchAim = true; a.input.fire = true; a.step(SIM_DT);
     expect(a.target === seen).toBe(true);
   });

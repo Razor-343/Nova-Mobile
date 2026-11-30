@@ -5,28 +5,34 @@ import { esc, cr } from '../core/util';
 import { PROBE } from '../content/data/exploration';
 import { P } from '../sim/game/state';
 import { galaxy } from '../sim/game/galaxy';
-import { contactView, scanSystem, scanStrength, withinJumps, probeBlock, launchProbe, investigate, investigateBlock, contactById, discoveryLog, voidStorm } from '../sim/game/exploration';
+import { contactView, scanStrength, isInvestigated, CONTACT_REACH, withinJumps, probeBlock, launchProbe, investigate, investigateBlock, contactById, discoveryLog, voidStorm } from '../sim/game/exploration';
 import { endgameUnlocked, strongholdBoard, daysToRotation, weekOf, goalViews, claimGoal, trophies, pilotTitle } from '../sim/game/endgame';
 import { btn } from './widgets';
+import { app } from './app';
 
 const KIND: Record<string, string> = { anomaly: 'Anomaly', derelict: 'Derelict', scansite: 'Scan site' };
 
-/** The tab body. Notes whatever the scanner can resolve in the current system first (a new game starts without an arrival). */
+/** The tab body: the found-contact log (ISL-62), probes, the discovery log, the endgame board. */
 export function frontierTab(): string {
-  scanSystem(P.sys);
-  const sys = galaxy()[P.sys]; const view = contactView(); const strength = scanStrength();
+  const sys = galaxy()[P.sys]; const strength = scanStrength(); const w = app.world as typeof app.world | null;
   let h = `<div class="card"><div class="row"><span>Scan strength</span><b>${strength}</b></div>`;
   const storm = voidStorm(P.sys, P.day);
   if (storm > 0) h += `<div class="row"><span>Hazard</span><b class="warn">Void storm: shields draining</b></div>`;
   h += '</div>';
 
-  h += `<h3>Contacts in ${esc(sys.name)}</h3>`;
-  if (!view.listed.length) h += '<p class="dim">Nothing on the scanner.</p>';
-  for (const { contact: c, status } of view.listed) {
-    const blk = investigateBlock(c);
-    h += `<div class="card site contact" data-contact="${c.id}"><div><b>${esc(c.def.name)}</b> <span class="tag">${KIND[c.def.kind]}</span><div class="dim">${esc(status === 'done' ? c.def.text : c.def.blurb)}</div></div>${status === 'done' ? '<span class="dim">Done</span>' : btn('Investigate', 'finvest', c.id, 'pri', blk)}</div>`;
+  // Contacts are found in flight: passive sensors, the ping (P), or flying close. This tab is the log of what was found.
+  h += `<h3>Found contacts in ${esc(sys.name)}</h3>`;
+  const found = contactView().listed;
+  const tracks = w ? w.arena.sensors.view(w.player.x, w.player.z, false) : [];
+  if (!found.length) h += '<p class="dim">Nothing found here yet. Use the PING button in the flight view, or fly closer to a faint contact.</p>';
+  for (const { contact: c, status } of found) {
+    const blk = investigateBlock(c); const t = tracks.find(v => v.contactId === c.id);
+    h += `<div class="card site contact" data-contact="${c.id}"><div><b>${esc(c.def.name)}</b> <span class="tag">${KIND[c.def.kind]}</span><div class="dim">${esc(status === 'done' ? c.def.text : c.def.blurb)}</div></div><div class="col r">${status === 'done' ? '<span class="dim">Done</span>' : btn('Investigate', 'finvest', c.id, 'pri', blk)}${status === 'done' || !t ? '' : btn('Set course', 'ccourse', t.id, 'sm', t.dist <= CONTACT_REACH ? ' ' : '')}</div></div>`;
   }
-  if (view.hidden) h += `<p class="dim">${view.hidden} faint return${view.hidden > 1 ? 's' : ''} your scanner cannot resolve. A stronger scanner or a probe may help.</p>`;
+  const faint = tracks.filter(v => !v.resolved).length;
+  if (faint) h += `<p class="dim">${faint} faint return${faint > 1 ? 's' : ''} not yet identified. Close in or ping from a different position to narrow ${faint > 1 ? 'them' : 'it'} down.</p>`;
+  const elsewhere = Object.keys(P.looted).filter(k => k.startsWith('xp:seen:') && !k.startsWith(`xp:seen:${P.sys}:`)).length;
+  if (elsewhere) h += `<p class="dim">${elsewhere} contact${elsewhere > 1 ? 's' : ''} logged in other systems.</p>`;
 
   h += `<h3>Probes</h3><p class="dim">A probe reads a nearby system from a distance and reaches a little further than your scanner. ${cr(PROBE.cost)} each.</p>`;
   const near = [P.sys, ...withinJumps(P.sys, PROBE.jumps)].slice(0, 8);

@@ -9,7 +9,13 @@ export const IR_RANGE = 1300;
 /** Radar detection range (gu) of a cross-section-1 ship. */
 export const RADAR_RANGE = 1700;
 
-export const IR = 1, RADAR = 2;
+/** Passive radio range (gu) of an emission-1 source. A pinging scanner is a loud emitter (ISL-62). */
+export const EM_RANGE = 6000;
+
+export const IR = 1, RADAR = 2, EM = 4;
+
+/** Range at which an observer hears an emitter of `emission` (0 = silent). */
+export const emRange = (emission: number): number => EM_RANGE * Math.sqrt(Math.max(0, emission));
 
 /** Range at which an observer detects a contact on IR. */
 export const irRange = (irSignature: number): number => IR_RANGE * Math.sqrt(Math.max(0, irSignature));
@@ -20,10 +26,10 @@ export function radarRange(crossSection: number, jam = 0, eccm = 0): number {
   return RADAR_RANGE * Math.pow(Math.max(0, crossSection), 0.25) / (1 + j);
 }
 
-/** Bitmask of the sensors (IR | RADAR) that hold a contact at `range`. */
-export function detect(range: number, irSignature: number, crossSection: number, jam = 0, eccm = 0): number {
-  return (range <= irRange(irSignature) ? IR : 0) | (range <= radarRange(crossSection, jam, eccm) ? RADAR : 0);
+/** Bitmask of the sensors (IR | RADAR | EM) that hold a contact at `range`. `emission` is the contact's radio output. */
+export function detect(range: number, irSignature: number, crossSection: number, jam = 0, eccm = 0, emission = 0): number {
+  return (range <= irRange(irSignature) ? IR : 0) | (range <= radarRange(crossSection, jam, eccm) ? RADAR : 0) | (emission > 0 && range <= emRange(emission) ? EM : 0);
 }
 
 /** First detection of a contact by one sensor: what A5 beat 1 is asserted on. */
-export interface SensorEvent { observer: number; contact: number; sensor: typeof IR | typeof RADAR; range: number; tick: number }
+export interface SensorEvent { observer: number; contact: number; sensor: typeof IR | typeof RADAR | typeof EM; range: number; tick: number }

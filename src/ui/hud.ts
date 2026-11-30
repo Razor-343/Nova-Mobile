@@ -11,6 +11,10 @@ import { txt, css } from './dom';
 import { initCombatHud, updateCombatHud } from './combatHud';
 import { arcAlpha, avoidRects, combatState, edgePoint, offscreen, popupMotion, screenAngle, Rect } from '../render/hudmath';
 import { initFleetHud, updateFleetHud } from './fleetHud';
+import { initContactsHud, updateContactsHud, drawRadarContacts } from './contactsHud';
+import { frontierAct } from './frontierPanel';
+import { save } from '../save/store';
+import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
 
 const KEY_SEEN = 'driftline.hudkey.seen';
@@ -39,6 +43,7 @@ export function initHud(world: World) {
       </div>
       <div id="info"><b id="i-sys"></b><br>Day <span id="i-day"></span> · <span id="i-cr"></span> cr<br><span id="i-sp"></span> u/s <i class="cz" id="i-cz"></i></div>
     </div>
+    <div id="mrow">
     <div id="menu">
       <button id="menu-btn" aria-label="${i18n('hud.menu')}" aria-expanded="false" aria-controls="radial">${icon('menu', 'ic lg')}</button>
       <div id="radial" role="menu" aria-hidden="true">
@@ -48,6 +53,7 @@ export function initHud(world: World) {
         <button role="menuitemcheckbox" class="rb r3 tog" id="k-shake" data-h="shake" tabindex="-1">${icon('shake')}<span>${i18n('hud.shake')}</span></button>
         <button role="menuitemcheckbox" class="rb r4 tog" id="k-dmg" data-h="dmgnum" tabindex="-1">${icon('number')}<span>${i18n('hud.damageNumbers')}</span></button>
       </div>
+    </div>
     </div>
     </div>
     <canvas id="radar" width="240" height="240"></canvas>
@@ -99,7 +105,7 @@ export function initHud(world: World) {
   $('touch').addEventListener('pointerdown', () => closeRadial());
   $('k-ctx').addEventListener('click', contextAction);
   hold($('k-fire'), v => w.input.fire = v); hold($('k-msl'), v => w.input.fire2 = v);
-  initTouch(); initKeys(); initCombatHud(w); initFleetHud(w);
+  initTouch(); initKeys(); initCombatHud(w); initFleetHud(w); initContactsHud(w);
 }
 
 function tap_untarget() { if (!w.target) return; w.clearTarget(); app.toast(i18n('hud.untargeted')); }
@@ -125,7 +131,16 @@ function contextAction() {
   if (c.kind === 'body' && c.body) { w.autopilot = false; w.cruise = false; approach(c.body); }
   else if (c.kind === 'jump') w.startJump();
   else if (c.kind === 'board') { const why = beginBoarding(w.arena); if (why) app.toast(why); }
+  else if (c.kind === 'contact' && c.contact) investigateContact(c.contact);
   else if (c.hint) app.toast(c.label === 'JUMP' ? i18n('hud.cannotJump', { reason: c.hint }) : c.hint);
+}
+
+/** The context button next to an anomaly, drifting derelict or scan site: investigate it (the Frontier tab's action, from the cockpit). */
+function investigateContact(id: string) {
+  const r = frontierAct('finvest', id);
+  if (r.days) { P.day += r.days; syncWorld(); }
+  w.player.hull = P.hull;
+  app.toast(r.msgs.join(' ')); save();
 }
 
 function initTouch() {
@@ -206,7 +221,7 @@ export function updateHud() {
   setW('b-sh', st.shieldMax ? p.shield / st.shieldMax : 0); setW('b-hu', p.hull / st.hullMax); setW('b-en', p.energy / st.ecap); setW('b-fu', P.fuel / st.fuelMax); setW('b-dv', w.deltaV() / w.deltaVFull());
   const now = performance.now();
   if (now - lastSlow >= SLOW_MS) { lastSlow = now; slowUpdate(); }
-  drawRadar(); drawMarkers(); drawArcs(); drawPopups();
+  drawRadar(); drawMarkers(); updateContactsHud(insetCache); drawArcs(); drawPopups();
 }
 
 function slowUpdate() {
@@ -259,6 +274,7 @@ function drawRadar() {
     if (out) { dx *= max / d; dz *= max / d; } return [S / 2 + dx, S / 2 + dz, out];
   };
   for (const b of w.det.bodies) {
+    if (!w.arena.bodyKnown(b)) continue;
     const [bx, bz, out] = pt(b.x, b.z);
     if (out && b !== w.nav && b.kind !== 'star' && b.kind !== 'planet') continue;
     x.globalAlpha = out ? 0.45 : 1;
@@ -270,8 +286,9 @@ function drawRadar() {
     if (b === w.nav) { x.strokeStyle = '#40e0ff'; x.lineWidth = 2; x.beginPath(); x.arc(bx, bz, 11, 0, 7); x.stroke(); }
   }
   x.globalAlpha = 1;
+  drawRadarContacts(x, pt, k);
   for (const s of w.ships) {
-    if (s === p) continue; const [sx, sz, out] = pt(s.x, s.z); if (out) continue;
+    if (s === p || !w.arena.shipKnown(s)) continue; const [sx, sz, out] = pt(s.x, s.z); if (out) continue; // unidentified returns come from the sensor picture only
     x.fillStyle = w.hostile(p, s) ? '#ff5040' : s.ally ? '#6fe08a' : hex(FACTION[s.faction].color); x.beginPath(); x.arc(sx, sz, s === w.target ? 5 : 3.2, 0, 7); x.fill();
   }
   // own ship heading
@@ -298,6 +315,7 @@ function drawMarkers() {
   // labels for the nearest on-screen bodies
   const on: { b: Body; s: { x: number; y: number }; d: number }[] = [];
   for (const b of w.det.bodies) {
+    if (!w.arena.bodyKnown(b)) continue;
     const s = w.project(b.x, b.kind === 'star' ? 0 : w.bodyY(b), b.z); if (!s || s.x < 0 || s.y < 30 || s.x > W || s.y > H - 20) continue;
     on.push({ b, s, d: Math.hypot(b.x - p.x, b.z - p.z) });
   }

@@ -85,11 +85,11 @@ describe('scan strength gating', () => {
     expect(X.contactStatus(c)).toBe('revealed');
     expect(X.scanSystem(c.sys)).toEqual([]); // noted once
   });
-  it('arrival (bus jumpArrived) notes what the scanner resolves', () => {
+  it('arrival (bus jumpArrived) reveals nothing: contacts are physical objects found by the sensors (ISL-62)', () => {
     const off = X.registerExplorationHandlers();
     const c = withContact(x => x.def.scan === 1); goTo(c.sys); X.setScanStrengthBonus(() => 3);
     bus.emit('jumpArrived', { systemId: c.sys }); off();
-    expect(X.contactStatus(c)).toBe('revealed');
+    expect(X.contactStatus(c)).toBe('detectable'); expect(X.contactView(c.sys).listed).toEqual([]); expect(X.contactView(c.sys).hidden).toBeGreaterThan(0);
   });
   it('a hidden contact cannot be investigated until revealed', () => {
     const c = withContact(x => x.def.scan === 3); goTo(c.sys); P.mods = P.mods.filter(m => !MODULE[m].s.scan);
