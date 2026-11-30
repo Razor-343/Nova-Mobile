@@ -30,6 +30,10 @@ import { shipyardView, syncTurntable, disposeTurntable } from './shipyard';
 import { rankCard, skillsView, standingView, unlockList } from './progressView';
 import { repTier, REP_TIER_NAME } from '../sim/progression';
 import { engageRoute, cancelRoute } from './routeAuto';
+import { beginTalk, endTalk, pick, talkScreen, campaignBoard, campaignLog, giveUp } from './dialoguePanel';
+import { codexTab, newCodexCount, openCodex } from './codexPanel';
+import { hailScreen, spare } from './rivalHail';
+import type { Hail } from './storyModel';
 import { planRoute, reachable, bestMargin } from './routeModel';
 import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, tutorialBlock, acceptTutorial, showTip, setTips } from './tutorial/runtime';
 
@@ -375,7 +379,7 @@ function branchCards(s: Site): string {
 }
 function tMissions(): string {
   const list = boardOffers(site); const intro = new Set(P.tut.intro.map(x => x.id));
-  return (list.length ? list.map(m => (intro.has(m.id) && m === list.find(x => intro.has(x.id)) ? `<h3>${t('tut.introBoard')}</h3>` : '') + missionCard(m, btn('Accept', 'accept', m.id, 'sm pri', m.id.startsWith('tut|') ? tutorialBlock(m) : acceptBlock(m)))).join('') : '<p class="dim">The board is empty. New postings appear every few days.</p>')
+  return campaignBoard() + (list.length ? list.map(m => (intro.has(m.id) && m === list.find(x => intro.has(x.id)) ? `<h3>${t('tut.introBoard')}</h3>` : '') + missionCard(m, btn('Accept', 'accept', m.id, 'sm pri', m.id.startsWith('tut|') ? tutorialBlock(m) : acceptBlock(m)))).join('') : '<p class="dim">The board is empty. New postings appear every few days.</p>')
     + (P.missions.length ? '<h3>Your contracts</h3>' + P.missions.map(m => missionCard(m, '')).join('') : '');
 }
 acts.accept = id => {
@@ -490,9 +494,9 @@ acts.evdone = () => { msgs = []; open(evBack); };
 // ------------------------------------------------------------------ in-flight menu
 
 let mtab = 'ship';
-export function menuScreen(t = 'ship') { mtab = t; open(menuRender); }
+export function menuScreen(t = 'ship') { mtab = t; if (t === 'codex') openCodex(); open(menuRender); }
 function menuRender(): string {
-  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'missions', 'factions', 'log', 'game'].map(k => [k, t('menu.tab.' + k)]));
+  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'missions', 'factions', 'codex', 'log', 'game'].map(k => [k, t('menu.tab.' + k) + (k === 'codex' && newCodexCount() ? ` (${t('codex.newN', { n: newCodexCount() })})` : '')]));
   const tabs = `<nav class="tabs">${Object.keys(names).map(t => `<button class="${t === mtab ? 'on' : ''}" data-a="mtab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
   let h = '';
   const st = stats();
@@ -508,9 +512,11 @@ function menuRender(): string {
       + P.missions.filter(m => m.cargo && m.type !== 'mining').map(m => `<div class="card"><b>${COMMODITY[m.cargo!.id].name}</b><div class="dim">${m.cargo!.qty} t · contract cargo for ${m.destName}</div></div>`).join('')
       + (st.refine >= 0 ? refineCard(0) : '');
   } else if (mtab === 'missions') {
-    h = P.missions.length ? P.missions.map(m => missionCard(m, btn('Plot route', 'plot', m.destSys, 'sm pri', m.destSys === P.sys ? 'In this system' : '') + btn('Abandon', 'abandon', m.id, 'sm'))).join('') : '<p class="dim">No active contracts. Mission boards are at cities and stations.</p>';
+    h = campaignLog() + (P.missions.length ? P.missions.map(m => missionCard(m, btn('Plot route', 'plot', m.destSys, 'sm pri', m.destSys === P.sys ? 'In this system' : '') + btn('Abandon', 'abandon', m.id, 'sm'))).join('') : '<p class="dim">No active contracts. Mission boards are at cities and stations.</p>');
   } else if (mtab === 'factions') {
     h = standingView();
+  } else if (mtab === 'codex') {
+    h = codexTab();
   } else if (mtab === 'log') {
     h = P.log.length ? P.log.map(l => `<p class="dim">${l}</p>`).join('') : '<p class="dim">Nothing logged yet.</p>';
   } else {
@@ -527,7 +533,22 @@ function menuRender(): string {
   return frame(esc(P.name), `${galaxy()[P.sys].name} · Day ${P.day}`, msgs.map(m => `<p class="msg">${m}</p>`).join('') + h, btn(t('menu.resume'), 'close', '', 'big'), tabs);
 }
 acts.rescue = () => { const d0 = P.day; msgs = [callRescue().msg]; wages(d0); };
-acts.mtab = t => { mtab = t; msgs = []; refresh(true); };
+acts.mtab = t => { mtab = t; msgs = []; if (t === 'codex') openCodex(); refresh(true); };
+
+// story: dialogue, campaign board and rival hails (ISL-56). The screens live in dialoguePanel / rivalHail; this wires their actions.
+let talkBack: (() => void) | null = null;
+acts.cmtalk = id => {
+  const r = render, p = after;
+  if (!beginTalk(id)) { msgs = [t('story.cannotTalk')]; return; }
+  talkBack = r ? () => open(r, p) : null; open(talkScreen);
+};
+acts.dlgpick = v => { pick(Number(v)); refresh(true); };
+acts.dlgend = () => { endTalk(); save(); const b = talkBack; talkBack = null; if (b) b(); else close(); };
+acts.cmabandon = id => { if (confirm(t('story.confirmAbandon'))) { giveUp(id); msgs = []; } };
+/** A rival hail (rivalHail.ts) pauses the game on a card; either answer returns to flight. */
+export function openHail(h: Hail) { open(() => hailScreen(h)); }
+acts.hailfight = () => close();
+acts.hailspare = id => { spare(id); app.toast(t('hail.spared')); close(); };
 acts.jett = id => { delete P.cargo[id]; bus.emit('cargoChanged', {}); };
 acts.abandon = id => { const m = P.missions.find(x => x.id === id); if (m && confirm('Abandon this contract?')) abandon(m); };
 let saveText = '';

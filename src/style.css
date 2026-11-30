@@ -223,3 +223,11 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 @media (max-height:480px) { #fleet { top:calc(104px + var(--st)); } #wingmenu { left:calc(196px + var(--sl)); right:auto; bottom:calc(10px + var(--sb)); transform:none; width:244px; grid-template-columns:repeat(3,1fr); } }
 .crew { display:flex; gap:10px; align-items:center; } .crew .portrait { flex:none; border-radius:8px; border:1px solid var(--line); }
 .crew .who { flex:1; min-width:0; } .crew .who .dim { font-size:11px; }
+
+/* story dialogue, codex, rival hail (ISL-56) */
+.panel.dlg header, .panel.hail header { align-items:center; justify-content:flex-start; } .panel.dlg header .cred { margin-left:auto; }
+.spk .portrait, .portrait.nospk { display:block; border-radius:8px; border:2px solid var(--fac); } .portrait.nospk { display:flex; align-items:center; justify-content:center; background:#0e1626; color:var(--dim); font-size:26px; }
+.who { margin:2px 0 8px; } .card.line { border-left:3px solid var(--fac); } .choices .b.choice { text-align:left; white-space:normal; }
+.rpt { margin:4px 0; padding-left:18px; } .tag.new { border-color:var(--acc); color:var(--acc); } .codex-entry.locked { opacity:.6; border-style:dashed; }
+.story-offer .spk-s { float:left; margin:0 10px 4px 0; } .story-offer .spk-s .portrait { border:1px solid var(--line); }
+.panel.hail { max-width:520px; height:auto; align-self:center; border:1px solid var(--fac); border-radius:12px; padding-top:0; } .panel.hail footer { flex-direction:column; align-items:stretch; }

@@ -168,6 +168,23 @@ addLocale('en', {
   'map.plot': 'Plot route', 'map.routeSet': 'Route set', 'map.autopilot': 'Autopilot', 'map.fuel': 'Fuel {need} needed, you have {have}', 'map.short': 'Short by {n} fuel: refuel before you go.',
   'map.chain': 'Jump chain', 'map.leg': '{from} to {to}: fuel {fuel}, {left} left', 'map.range': 'Range', 'map.trade': 'Trade', 'map.territory': 'Territory',
   'map.bestTrade': 'Best trade from here: {good} to {dest}, about {gain} cr per tonne', 'map.noTrade': 'No profitable run in range.', 'map.rangeNote': 'Lit systems are in fuel range.',
+  // story: dialogue, campaign board, codex, rival hails (ISL-56)
+  'story.brief': 'Briefing', 'story.debrief': 'Debrief', 'story.act': 'Act {act}', 'story.actNow': 'Act {act}', 'story.narrator': 'Narration',
+  'story.unavailable': 'Not available', 'story.leave': 'Leave conversation', 'story.continue': 'Continue', 'story.noTalk': 'The conversation has ended.',
+  'story.accepted': 'Mission accepted', 'story.complete': 'Mission complete', 'story.objective': 'Objective', 'story.noReward': 'No further reward.',
+  'story.credits': '{n} cr', 'story.rep': '{faction} standing {n}', 'story.xp': '{n} experience', 'story.codexNew': 'Codex entry unlocked: {title}',
+  'story.patron': 'Patron: {faction}', 'story.actAdvance': 'Act {act} begins', 'story.ending': 'Ending reached: {ending}',
+  'story.board': 'Campaign', 'story.talk': 'Talk', 'story.reportIn': 'Report in', 'story.abandon': 'Abandon', 'story.active': 'In progress',
+  'story.objMet': 'Objective complete: report in.', 'story.campaign': 'Campaign', 'story.noActive': 'No campaign mission under way.',
+  'story.confirmAbandon': 'Abandon this mission? It can be offered again later.', 'story.cannotTalk': 'They have nothing for you right now.',
+  'menu.tab.codex': 'Codex',
+  'codex.title': 'Codex', 'codex.count': '{n} of {total} entries', 'codex.new': 'New', 'codex.newN': '{n} new', 'codex.locked': 'Locked entry',
+  'codex.lockedHint': 'Keep exploring to unlock it.',
+  'codex.cat.faction': 'Factions', 'codex.cat.place': 'Places', 'codex.cat.star': 'Stars', 'codex.cat.commodity': 'Commodities',
+  'codex.cat.maker': 'Makers', 'codex.cat.precursor': 'Precursors', 'codex.cat.character': 'People',
+  'hail.title': 'Incoming hail', 'hail.hostile': 'They are closing to attack.', 'hail.friendly': 'They mean you no harm.',
+  'hail.beaten': 'Their ship is crippled and breaking off.', 'hail.fight': 'Stand and fight', 'hail.wave': 'Wave back',
+  'hail.spare': 'Let them go', 'hail.press': 'Press the attack', 'hail.spared': 'You let them go.',
   // quality
   'quality.label': 'Graphics quality', 'quality.low': 'Low', 'quality.medium': 'Medium', 'quality.high': 'High',
 });
