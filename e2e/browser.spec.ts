@@ -97,8 +97,8 @@ test('fly, dock, save, reload and continue restores the same game', async ({ pag
   // Fly: hold forward thrust; the fixed-step sim advances, the ship accelerates and spends reaction mass.
   const s0 = await state();
   await page.keyboard.down('ArrowUp');
-  // Wait for the sim to advance rather than for wall-clock time: a loaded CI runner steps fewer ticks per second.
-  await page.waitForFunction(t => (window as any).__game.world.arena.sim.tick > t + 60, s0.tick, { timeout: 15000 });
+  // Wait on sim progress, not wall-clock: a loaded CI runner steps fewer ticks per second (ISL-70).
+  await page.waitForFunction((t0) => (window as any).__game.world.arena.sim.tick > t0 + 60, s0.tick, { timeout: 30000 });
   await page.keyboard.up('ArrowUp');
   const s1 = await state();
   expect(s1.tick).toBeGreaterThan(s0.tick + 30); expect(s1.speed).toBeGreaterThan(s0.speed); expect(s1.dv).toBeLessThan(s0.dv);

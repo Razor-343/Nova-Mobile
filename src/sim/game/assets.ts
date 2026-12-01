@@ -7,6 +7,7 @@ import { CREW_ROLE_DEFS, CREW_TRAITS, CREW_WAGE_PER_SKILL, FLEET_LIMITS, FLEET_R
 import { GALAXY_SEED } from '../../content/expand';
 import { RNG, clamp, hashStr } from '../../core/util';
 import { bus } from '../../core/events';
+import { securityOf } from './security';
 import { Site, allSites, findSite, galaxy, route, systemDetail } from './galaxy';
 import { P, addCargo, addCredits, cargoUsed, computeStats, installBlock, logLine, paxUsed, removeCargo, localPriceMul, unfitBlock } from './state';
 import { tradeQuote } from './economy';
@@ -442,8 +443,8 @@ export function releaseEscort(site: Site, wingId: string): Result {
 
 // ------------------------------------------------------------------ off-screen jobs on day ticks
 
-/** Average danger along a route (systems 0..1). */
-const laneDanger = (sys: number[]): number => sys.length ? sys.reduce((n, s) => n + galaxy()[s].danger, 0) / sys.length : 0;
+/** Average danger along a route (systems 0..1): 0 in the safest space, 1 in the worst, from the security status. */
+const laneDanger = (sys: number[]): number => sys.length ? sys.reduce((n, s) => n + (1 - securityOf(s)) / 2, 0) / sys.length : 0;
 
 /** Processes every ship job whose cycle finishes on or before `day`. Deterministic: a cycle's outcome depends only on the seed, the ship id, the day and the state it acts on. */
 export function jobsDay(day: number): void {
