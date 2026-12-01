@@ -16,6 +16,8 @@ Placement priority is registration order (floats), then windows (front-most firs
 - Phones (portrait or < 600 css px): windows dock as full-width sheets in the free area; height-resizable only; no drag.
 - Vertical scroll only inside windows (`overflow-x:hidden`).
 - Toasts: own lane at the bottom centre; one row always reserved, grows upward into free space, oldest dropped when full.
+- ISL-71 combat elements: the compact in-combat zoom/FACE buttons are ordinary buttons inside the registered `buttons` cluster, so the cluster's measured rect already covers them. The player reticle and target bracket are world-anchored (they follow the ship and the target), so they cannot be placed; they are not registered but are in the overlap audit (`#rt-ring`, `#bracket` in `HUD_SELECTORS`, run at all four viewports in the `combat` state).
+- The ping ripple is a screen-sized layer animated with a CSS property (`--pr`), never a scaled box, so it cannot extend past the viewport (that made `#hud` scroll sideways on slow frames; regression state `ping-ripple-midflight`).
 - Edge markers (off-screen contacts, targets) avoid `hudBlocks()` and fan out along the edge.
 - Persistence: `localStorage['driftline.settings.hudLayout']`, fractions of the viewport per orientation. Not the save file. Ship menu > System > "Reset HUD layout" clears it.
 - Out of scope: full-screen modal screens (docked station, maps, ship menu) cover the HUD and are not windows; their tab strips wrap instead of scrolling. In-world labels/markers anchored to on-screen positions may sit under the HUD.

@@ -105,7 +105,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
   css(pingBtn.querySelector('.cd') as HTMLElement, 'height', (Math.min(1, cd) * 100).toFixed(0) + '%');
   cls(pingBtn, 'wait', s.cooldown > 0); cls(pingBtn, 'ringing', s.sweepR >= 0);
   txt($('k-cont-n'), frameViews.length ? String(Math.min(99, frameViews.length)) : '');
-  const ps = w.project(p.x, 0, p.z); if (ps) css(pulse, 'transform', `translate(${ps.x.toFixed(0)}px,${ps.y.toFixed(0)}px)`);
+  const ps = w.project(p.x, 0, p.z); if (ps) { pulse.style.setProperty('--px', ps.x.toFixed(0) + 'px'); pulse.style.setProperty('--py', ps.y.toFixed(0) + 'px'); }
   measure();
   const area: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
   const nav = a.nav, tgt = a.target;

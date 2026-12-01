@@ -51,6 +51,11 @@ const STATES: State[] = [
     await page.waitForFunction(() => document.getElementById('hud')!.classList.contains('combat'), null, { timeout: 30000 });
   } },
   { name: 'contacts-open', setup: async page => { await nearDerelict(page); await page.locator('#k-ping').click(); await openContacts(page); } },
+  // Mid-flight ping ripple: it grows far past the screen edge and must be clipped, not scroll the HUD (CI caught it only when the sample landed mid-animation).
+  { name: 'ping-ripple-midflight', setup: async page => {
+    await nearDerelict(page); await page.locator('#k-ping').click();
+    await page.evaluate(() => { const a = document.getAnimations().filter(x => (x as any).animationName === 'pingout'); if (!a.length) throw new Error('no ripple animation'); for (const x of a) { x.pause(); x.currentTime = 1000; } });
+  } },
   { name: 'context-menu-open', setup: openMenu },
   { name: 'toast', setup: async page => { await ev(page, g => { for (const m of ['Autopilot engaged: heading for the nearest station.', 'Assist on', 'Target lost', 'Ping: nothing new in range']) g.world.on.toast(m); }); await expect(page.locator('#toast > div').first()).toBeVisible(); /* toasts expire on their own: under a slow software renderer fewer than four may remain */ } },
   { name: 'tutorial-coach', tutorial: true, setup: async page => { await expect(page.locator('#coach')).toBeVisible(); } },

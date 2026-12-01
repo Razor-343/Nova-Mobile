@@ -267,11 +267,14 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 #cmore { padding:4px 6px; font-size:11px; }
 @media (prefers-reduced-motion:reduce) { #sens button.ringing { transition:none; } }
 
-#pulse { position:absolute; left:0; top:0; width:0; height:0; pointer-events:none; }
-#pulse i { position:absolute; left:-20px; top:-20px; width:40px; height:40px; border:2px solid #40e0ff; border-radius:50%; opacity:0; box-shadow:0 0 10px rgba(64,224,255,.6); }
+/* Ping ripple (ISL-72): a screen-sized layer whose radial-gradient ring grows via --pr, so nothing ever extends past the viewport (a scaled box did, and scrolled the HUD sideways). */
+@property --pr { syntax:'<length>'; inherits:false; initial-value:0px; }
+#pulse { position:absolute; inset:0; pointer-events:none; }
+#pulse i { position:absolute; inset:0; opacity:0; --pr:0px;
+  background:radial-gradient(circle at var(--px,0) var(--py,0), transparent calc(var(--pr) - 3px), #40e0ff calc(var(--pr) - 3px), #40e0ff var(--pr), rgba(64,224,255,.25) calc(var(--pr) + 2px), transparent calc(var(--pr) + 8px)); }
 #pulse i.go { animation:pingout 1.2s ease-out; }
-@keyframes pingout { from { transform:scale(.4); opacity:.95; } to { transform:scale(16); opacity:0; } }
-@media (prefers-reduced-motion:reduce) { #pulse i.go { animation:pingfade .6s linear; } @keyframes pingfade { from { transform:scale(3); opacity:.8; } to { transform:scale(3); opacity:0; } } }
+@keyframes pingout { from { --pr:8px; opacity:.95; } to { --pr:320px; opacity:0; } }
+@media (prefers-reduced-motion:reduce) { #pulse i.go { animation:pingfade .6s linear; } @keyframes pingfade { from { --pr:60px; opacity:.8; } to { --pr:60px; opacity:0; } } }
 
 
 /* ---------- Layout system (ISL-72): see src/ui/layout and docs/hud-layout.md ----------

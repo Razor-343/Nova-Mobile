@@ -12,6 +12,8 @@ export type HudSnapshot = { boxes: HudBox[]; overflow: Overflow[]; viewport: { w
 export const HUD_SELECTORS = [
   '#stat', '#menu-btn', '#menu.open #radial button', '#k-ping', '#k-cont', '#radar', '#tgt', '#navbox', '#btns button', '#btns .ctx',
   '#cmb', '#cmb-tracks > *', '#clist', '#fleet', '#fleet .fl-chip', '#wingmenu', '#toast > div', '#coach', '#cmarks .cm',
+  // ISL-71: world-anchored combat overlays (player reticle ring, target bracket) must stay clear of the HUD too.
+  '#rt-ring', '#bracket',
 ];
 export const OVERLAY_SELECTORS = ['#overlay .mentor', '#overlay button', '#overlay h1', '#overlay h2'];
 const OVERFLOW_ROOTS = ['#hud', '#overlay', '#toast'];
