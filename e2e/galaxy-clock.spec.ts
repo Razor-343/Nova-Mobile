@@ -28,9 +28,9 @@ test('reopening after hours away: the galaxy catches up on the wall clock, crew 
   await page.reload(); await page.getByText('Continue').click(); await page.waitForFunction(() => (window as any).__game);
   const after = await page.evaluate(async () => {
     const P = (window as any).__game.P(); const W = await import('/src/sim/game/worldTick.ts'); const C = await import('/src/sim/clock.ts');
-    return { day: C.gameDay(), lastTick: P.lastTick, credits: P.credits, wing: P.fleet.length, catchUp: { ...W.lastCatchUp }, v: P.v, hasDay: 'day' in P };
+    return { day: C.gameDay(), lastTick: P.lastTick, credits: P.credits, wing: P.fleet.length, catchUp: { ...W.lastCatchUp }, v: P.v, current: (await import('/src/sim/game/state.ts')).SAVE_VERSION, hasDay: 'day' in P };
   });
-  expect(after.v).toBe(9); expect(after.hasDay).toBe(false);
+  expect(after.v).toBe(after.current); expect(after.hasDay).toBe(false);
   expect(after.lastTick).toBe(after.day); expect(after.day).toBeGreaterThanOrEqual(before.day + 40);
   expect(after.catchUp.away).toBeGreaterThanOrEqual(40); expect(after.catchUp.ticked).toBeLessThanOrEqual(60);
   expect(after.wing).toBe(1); expect(after.credits).toBe(100000 - 3 * 50); // wages capped at the last three days of the absence
