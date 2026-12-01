@@ -8,24 +8,41 @@ import { P } from '../sim/game/state';
 import { FLAGSHIP } from '../sim/game/holdings';
 import { crewRoleName, storageCapOf, storageUsed } from '../sim/game/assets';
 import {
-  claimBlock, claimCost, convertBlock, defenceOf, holdingLimitsText, holdingOfSite, materialsNeeded, moduleLimit, orderBlock, oreOf, powerOf, raidChance,
+  claimBlock, claimCost, convertBlock, defenceOf, holdingAtBody, holdingLimitsText, holdingOfSite, holdingSiteId, materialsNeeded, moduleLimit, orderBlock, oreOf, powerOf, raidChance,
   runStates, staffOf, upkeepOf, upgradeBlock, upgradeCostOf,
 } from '../sim/game/bases';
 import { findBody } from '../sim/game/galaxy';
+import { Holding } from '../sim/game/baseTypes';
 import { cr, esc } from '../core/util';
 import { bar, btn } from './widgets';
+import { keyModuleOf, nextSteps } from './holdingSteps';
 
 const matText = (m: Record<string, number>): string => Object.keys(m).map(k => `${m[k]} t ${COMMODITY[k].name}`).join(', ') || 'none';
 const crewText = (m: Partial<Record<string, number>>): string => Object.keys(m).map(k => `${m[k]} ${k}`).join(', ') || 'no crew';
 
-/** The claim card on an orbit screen (any planet, moon or asteroid cluster) and on a wild ground site. */
-export function claimCard(b: Body, mode: 'ground' | 'orbit'): string {
+/**
+ * The claim card on an orbit screen (any planet, moon or asteroid cluster) and on a wild ground site. Once the body is claimed it
+ * becomes a "Your station" card with a Land button (`landBlk` is the reason landing is blocked, if any).
+ */
+export function claimCard(b: Body, mode: 'ground' | 'orbit', landBlk = ''): string {
+  const mine = holdingAtBody(b.id);
+  if (mine) {
+    const what = mine.kind === 'station' ? 'station' : 'outpost';
+    return `<div class="card site yours"><div><b>Your ${what}: ${esc(mine.name)}</b><div class="dim">Open the Holding tab to see what to build next.</div></div>${btn(`Go to your ${what}`, 'land', holdingSiteId(mine), 'pri', landBlk)}</div>`;
+  }
   const blk = claimBlock(b, mode);
   const what = mode === 'ground'
     ? 'Stake this ground and build an outpost: a mining rig, refinery, depot and hab. It produces goods over time, and can grow into a station.'
     : 'Claim this orbit and build a station: a core, then modules bolted to it. Needs materials hauled in and crew ashore.';
-  const have = blk === 'You already hold a claim here.';
-  return `<div class="card site"><div><b>${mode === 'ground' ? 'Claim this ground' : 'Claim this orbit'}</b><div class="dim">${what} ${holdingLimitsText()}.</div></div>${have ? '' : btn(`Claim · ${cr(claimCost(b))}`, 'bclaim', mode, 'pri', blk)}</div>`;
+  return `<div class="card site"><div><b>${mode === 'ground' ? 'Claim this ground' : 'Claim this orbit'}</b><div class="dim">${what} ${holdingLimitsText()}.</div></div>${btn(`Claim · ${cr(claimCost(b))}`, 'bclaim', mode, 'pri', blk)}</div>`;
+}
+
+/** The "Next steps" card at the top of the Holding tab, until the first module runs. */
+function stepsCard(h: Holding): string {
+  const steps = nextSteps(h); if (!steps) return '';
+  const mark = { done: '✓', current: '▶', todo: '○' };
+  return `<div class="card steps"><h3>Next steps</h3><ol class="dim" style="list-style:none;padding:0;margin:0">${steps.map(s =>
+    `<li data-step="${s.n}" data-state="${s.state}" aria-current="${s.state === 'current' ? 'step' : 'false'}"${s.state === 'current' ? ' style="color:#fff"' : ''}><b>${mark[s.state]} ${s.n}. ${esc(s.label)}</b> <span class="tag ${s.state === 'done' ? 'good' : ''}">${s.state === 'done' ? 'Done' : s.state === 'current' ? 'Now' : 'Later'}</span><div class="dim">${esc(s.detail)}</div></li>`).join('')}</ol></div>`;
 }
 
 export function holdingView(site: Site): string {
@@ -45,6 +62,8 @@ export function holdingView(site: Site): string {
     ${besieged ? `<div class="row"><span>Besieged</span><b class="warn">until day ${h.besiegedUntil}</b></div>` : ''}
     <div class="row"><span>Raids</span><b>${h.raidsHeld} repelled, ${h.raidsLost} lost</b></div>
     <div class="dim">${esc(h.last)}</div></div>`;
+
+  out = stepsCard(h) + out;
 
   // materials
   const need = materialsNeeded(h), store = P.assets.storage[site.id]?.cargo ?? {};
@@ -72,11 +91,13 @@ export function holdingView(site: Site): string {
 
   // order
   out += '<h3>Build</h3>';
-  const avail = BASE_MODULES.filter(d => d.where === 'both' || d.where === h.kind);
+  const key = keyModuleOf(h), firstStep = !!nextSteps(h) && !h.modules.some(m => m.id === key);
+  const avail = BASE_MODULES.filter(d => d.where === 'both' || d.where === h.kind).sort((a, b) => +(b.id === key) - +(a.id === key)); // the key module first
   out += avail.map(d => {
-    const blk = orderBlock(h, d.id);
-    return `<div class="card site"><div><b>${esc(d.name)}</b><div class="dim">${esc(d.desc)}</div>
-      <div class="dim">${cr(d.cost)} · ${matText(d.materials)} · ${d.days} days · power ${d.power > 0 ? '+' : ''}${d.power} · ${crewText(d.crew)}${d.berths ? ` · +${d.berths} berths` : ''}${d.storage ? ` · +${d.storage} storage` : ''}</div></div>${btn('Order', 'border', d.id, 'sm pri', blk)}</div>`;
+    const blk = orderBlock(h, d.id), first = firstStep && d.id === key;
+    return `<div class="card site${first ? ' first-step' : ''}"${first ? ' style="border-color:#6fe08a"' : ''}><div><b>${esc(d.name)}</b>${first ? ' <span class="tag good">Step 1: order this first</span>' : ''}<div class="dim">${esc(d.desc)}</div>
+      <div class="dim">${cr(d.cost)} · ${matText(d.materials)} · ${d.days} days · power ${d.power > 0 ? '+' : ''}${d.power} · ${crewText(d.crew)}${d.berths ? ` · +${d.berths} berths` : ''}${d.storage ? ` · +${d.storage} storage` : ''}</div>
+      ${blk ? `<div class="warn">${esc(blk)}</div>` : ''}</div>${btn('Order', 'border', d.id, 'sm pri', blk)}</div>`;
   }).join('');
   if (h.kind === 'outpost') out += '<p class="dim">Station modules (core, dock, market, turrets and more) unlock when this outpost becomes a station.</p>';
 
