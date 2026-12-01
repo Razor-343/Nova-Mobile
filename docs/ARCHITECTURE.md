@@ -195,3 +195,20 @@ Content: `src/content/data/bases.ts` (modules, limits, rules, raid tuning; `vali
 ## Industry jobs (ISL-66, Addendum D3)
 
 Timed refining, fabrication, research, crew training, maintenance, comms and trade jobs on ships and ISL-27 stations, on the real clock. Full rules in `docs/jobs.md`. Content: `src/content/jobs.ts` (recipes, items, station bays, rules) checked by `content/validateJobs.ts`; notes in `docs/research/jobs.md`. Engine: `src/sim/jobs.ts` (pure timing); hosts, limits and transactions: `src/sim/game/jobs.ts`. UI: the Jobs tab of the in-flight menu (`ui/jobsPanel.ts`), so it is reachable during travel. Save v11 adds `P.jobs`. Tests: `tests/jobs/`, `tests/content/jobs.test.ts`, `e2e/jobs.spec.ts`.
+
+## Interstellar space (ISL-64, Addendum C3 + D2)
+
+Between systems the game has three ways of travelling besides the jump lanes. All rules are UI-free; the panel only formats them. Notes: `docs/research/interstellar.md`, `docs/research/astro-galaxy.md`, `docs/research/modules-longhaul.md`.
+
+| Module | Role |
+|---|---|
+| `src/sim/relativity.ts` | Closed-form relativistic flip-and-burn (`planHaul`, `galaxyTimeAt`): ship time, galaxy time, speed cap and coast. Pure, in ly, years and g. |
+| `src/content/data/interstellar.ts` | Every number: `LY.perUnit` (0.06 ly per map unit), dark-system cells, supercruise legs and fuel, haul and probe constants, the contact kinds with their densities, signatures and choices. |
+| `src/sim/game/darkSystems.ts` | Lane-less "dark" systems: ids from `DARK.idBase`, generated from (seed, size, cell). `galaxy()[id]` resolves them (galaxy.ts, galaxyScale.ts `setExtraSystems`), so arena, markets, saves and the map need no second code path. |
+| `src/sim/game/deepSpace.ts` | Deep-space sites from the seed (comets and Oort clouds, rogue planets, brown dwarfs, route beacons, arks, relics, hideouts, signals) and the sensor reach (`reachLy`, on ISL-62's profile). |
+| `src/sim/game/interstellar.ts` | Quotes (sub-light and supercruise), departure, the trip state machine (`settleTrip`: safe hold at each contact, arrival), crew sleep and ageing, pre-departure warnings, probes, destinations. |
+| `src/ui/interstellarPanel.ts`, `interstellarModel.ts` | The planner, the trip and hold views and the actions; `panels.ts` opens it from the galaxy map and `main.ts` pumps it once a second. |
+
+**Save.** `SAVE_VERSION` stays 11. `Player.trip`, `Player.deep`, `Player.survey` and `CrewMember.dilation` are optional (the `galaxySize` precedent); `migrate.ts` sanitises them (`cleanInterstellar`) and accepts dark system ids (`systemExists`).
+
+**Clock.** A trip is a start and an end in wall-clock ms (`sim/clock.ts`), settled whenever anyone looks. A contact puts it in a safe hold; the wait is added to the end. Years skipped while the app is closed are skimmed in summary (`worldTick.summarySkip`).

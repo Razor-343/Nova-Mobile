@@ -620,16 +620,19 @@ let proxy: Sys[] | null = null;
  * An array-shaped view of every system: `g[id]` and `g.length` are cheap and generate only the sector asked for; anything that
  * iterates (filter, for-of, find) generates every sector, so scale-aware code should use `activeSystems()` instead.
  */
+/** Ids from `extraFrom` up belong to a second id space (dark systems, ISL-64); galaxy.ts installs the resolver. */
+let extraFrom = Infinity, extra: (id: number) => Sys | undefined = () => undefined;
+export function setExtraSystems(from: number, f: (id: number) => Sys | undefined): void { extraFrom = from; extra = f; }
 export function lazyGalaxy(): Sys[] {
   if (proxy) return proxy;
   const n = idLimit();
   return proxy = new Proxy([] as Sys[], {
     get(t, k, r) {
       if (k === 'length') return n;
-      if (typeof k === 'string' && k !== '' && k.charCodeAt(0) <= 57 && k.charCodeAt(0) >= 48) return systemAt(+k);
+      if (typeof k === 'string' && k !== '' && k.charCodeAt(0) <= 57 && k.charCodeAt(0) >= 48) return +k >= extraFrom ? extra(+k) : systemAt(+k);
       return Reflect.get(t, k, r);
     },
-    has(t, k) { return typeof k === 'string' && /^\d+$/.test(k) ? validId(+k) : Reflect.has(t, k); },
+    has(t, k) { return typeof k === 'string' && /^\d+$/.test(k) ? (+k >= extraFrom ? !!extra(+k) : validId(+k)) : Reflect.has(t, k); },
   });
 }
 
