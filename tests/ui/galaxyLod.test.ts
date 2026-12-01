@@ -1,7 +1,10 @@
 // Galaxy-map zoom ramps, label culling and viewport culling (ISL-83). The draw itself is checked in e2e/galaxy-map-lod.spec.ts.
 import { describe, it, expect, afterEach } from 'vitest';
 import { galaxy } from '../../src/sim/game/galaxy';
-import { CELL, LEGACY_SIZE, sectorBounds, sectorBuilt, sectorCount, sectorsInRect, setGalaxySize } from '../../src/sim/game/galaxyScale';
+import {
+  CELL, LEGACY_SIZE, regionCentreX, regionCentreY, regionCount, regionOfSector, regionSummary, sectorBounds, sectorBuilt, sectorCount, sectorX0, sectorY0,
+  sectorsInRect, sectorsOfRegion, setGalaxySize, summarisedSectors,
+} from '../../src/sim/game/galaxyScale';
 import {
   CAPITAL_LABEL_K0, DETAIL_K0, DOT_K, FADE_K0, FADE_K1, ICON_K, LABEL_K0, LOD_SECTOR_K, LabelGrid, buildNext, clearWanted, detailAlpha, labelAlpha, laneStyle,
   lodOf, markRadius, posX, posY, sectorAtScreen, smooth, starDotCount, starDotSize, systemMix, tintAlpha, visibleSectors, wantSector, zoomRange,
@@ -104,6 +107,24 @@ describe('viewport culling', () => {
     setGalaxySize(2000); const a = visibleSectors(v, 412, 520, 40, out).length;
     setGalaxySize(10000); const b = visibleSectors(v, 412, 520, 40, out).length;
     expect(a).toBe(b); expect(b).toBeLessThanOrEqual(Math.ceil((412 + 80) / 0.3 / CELL + 1) * Math.ceil((520 + 80) / 0.3 / CELL + 1));
+  });
+  it("a visible region's owner lookup reads only that region's sectors", () => {
+    setGalaxySize(10000);
+    // membership and centres are built once with the grid: lookups return the cached list instead of scanning every sector
+    expect(sectorsOfRegion(7)).toBe(sectorsOfRegion(7));
+    for (let ri = 0; ri < regionCount(); ri++) {
+      const m = sectorsOfRegion(ri); expect(m.length).toBeGreaterThan(0); expect(m.length).toBeLessThanOrEqual(10);
+      expect(m.every(si => regionOfSector(si) === ri)).toBe(true);
+      const b = m.map(sectorBounds);
+      expect(regionCentreX(ri)).toBeCloseTo(b.reduce((t, q) => t + (q.x0 + q.x1) / 2, 0) / m.length);
+      expect(regionCentreY(ri)).toBeCloseTo(b.reduce((t, q) => t + (q.y0 + q.y1) / 2, 0) / m.length);
+    }
+    expect(Array.from({ length: regionCount() }, (_, ri) => sectorsOfRegion(ri).length).reduce((a, b) => a + b, 0)).toBe(sectorCount());
+    for (let si = 0; si < sectorCount(); si += 13) { const b = sectorBounds(si); expect([sectorX0(si), sectorY0(si)]).toEqual([b.x0, b.y0]); }
+    // an uncached owner summary touches exactly the region's own sectors, none of the other ~990
+    setGalaxySize(LEGACY_SIZE); setGalaxySize(10000); expect(summarisedSectors()).toBe(0);
+    const ri = regionOfSector(500); regionSummary(ri, 40, {});
+    expect(summarisedSectors()).toBe(sectorsOfRegion(ri).length);
   });
   it('positions come from the layout without generating sectors, and wanted sectors are built off the draw', () => {
     setGalaxySize(10000); const id = 4321, si = Math.floor(id / 100);

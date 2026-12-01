@@ -47,7 +47,7 @@ export function setGalaxySize(n: unknown): boolean {
 
 // ---------------------------------------------------------------- hierarchy
 
-interface Grid { sectors: number; gw: number; gh: number; cells: [number, number][]; at: Map<number, number>; region: number[]; regions: number; rmax: number }
+interface Grid { sectors: number; gw: number; gh: number; cells: [number, number][]; at: Map<number, number>; region: number[]; regions: number; members: number[][]; rcx: Float64Array; rcy: Float64Array; rmax: number }
 let grid: Grid | null = null;
 function theGrid(): Grid {
   if (grid) return grid;
@@ -59,21 +59,30 @@ function theGrid(): Grid {
   const pick = all.slice(0, sectors).sort((a, b) => a[2] - b[2] || a[1] - b[1]);   // row-major ids
   const cells = pick.map(p => [p[1], p[2]] as [number, number]);
   const at = new Map<number, number>(); cells.forEach(([gx, gy], i) => at.set(gy * gw + gx, i));
-  const rids = new Map<number, number>(); const region: number[] = [];
-  for (const [gx, gy] of cells) {
+  // regions, their member sectors and centres, all in this one pass: nothing after construction needs to scan every sector
+  const rids = new Map<number, number>(); const region: number[] = []; const members: number[][] = [];
+  cells.forEach(([gx, gy], si) => {
     const k = Math.floor(gy / REGION_ROWS) * 64 + Math.floor(gx / REGION_COLS);
-    if (!rids.has(k)) rids.set(k, rids.size);
-    region.push(rids.get(k)!);
-  }
-  return grid = { sectors, gw, gh, cells, at, region, regions: rids.size, rmax: Math.max(gw, gh) * CELL / 2 };
+    if (!rids.has(k)) { rids.set(k, rids.size); members.push([]); }
+    const ri = rids.get(k)!; region.push(ri); members[ri].push(si);
+  });
+  const rcx = new Float64Array(rids.size), rcy = new Float64Array(rids.size);
+  members.forEach((m, ri) => { for (const si of m) { rcx[ri] += (cells[si][0] - gw / 2 + 0.5) * CELL; rcy[ri] += (cells[si][1] - gh / 2 + 0.5) * CELL; } rcx[ri] /= m.length; rcy[ri] /= m.length; });
+  return grid = { sectors, gw, gh, cells, at, region, regions: rids.size, members, rcx, rcy, rmax: Math.max(gw, gh) * CELL / 2 };
 }
 
 export const sectorCount = () => size / SECTOR_SYSTEMS;
 export const regionCount = () => theGrid().regions;
 export const sectorOf = (sysId: number) => Math.floor(sysId / SECTOR_SYSTEMS);
 export const regionOfSector = (si: number) => theGrid().region[si] ?? 0;
-/** Sector indexes of a region. */
-export function sectorsOfRegion(ri: number): number[] { const g = theGrid(); const out: number[] = []; g.region.forEach((r, i) => { if (r === ri) out.push(i); }); return out; }
+/** Sector indexes of a region, ascending (built with the grid, so a lookup never scans other sectors). Shared: do not mutate. */
+export const sectorsOfRegion = (ri: number): readonly number[] => theGrid().members[ri] ?? [];
+/** Map centre of a region (the mean of its sectors' centres). */
+export const regionCentreX = (ri: number) => theGrid().rcx[ri] ?? 0;
+export const regionCentreY = (ri: number) => theGrid().rcy[ri] ?? 0;
+/** Top-left corner of a sector in map units, without allocating (sectorBounds returns an object). */
+export const sectorX0 = (si: number) => { const g = theGrid(); return (g.cells[si][0] - g.gw / 2) * CELL; };
+export const sectorY0 = (si: number) => { const g = theGrid(); return (g.cells[si][1] - g.gh / 2) * CELL; };
 /** Map rectangle of a sector. */
 export function sectorBounds(si: number): { x0: number; y0: number; x1: number; y1: number } {
   const g = theGrid(); const [gx, gy] = g.cells[si];
@@ -456,6 +465,8 @@ export interface SectorSummary {
   priceIndex: number; traffic: number; tech: number; danger: number;
 }
 const summaryCache = new Map<number, Omit<SectorSummary, 'priceIndex' | 'traffic' | 'contested'> & { border: number }>();
+/** How many sectors have a cached base summary (tests check that summaries stay local). */
+export const summarisedSectors = () => summaryCache.size;
 
 /**
  * One line per sector of the galaxy, from the cheap owner layer (no lanes, no bodies) with the player's galaxy diff laid over it
@@ -479,7 +490,7 @@ export function sectorSummary(si: number, day: number, diffOwner: Record<string,
   return { ...base, byFaction: by, dominant, contested: ff.hot, priceIndex: m.price, traffic: sectorTraffic(si, day), tech: base.tech, danger: base.danger };
 }
 
-export interface RegionSummary { region: number; name: string; sectors: number[]; systems: number; byFaction: Record<string, number>; dominant: string }
+export interface RegionSummary { region: number; name: string; sectors: readonly number[]; systems: number; byFaction: Record<string, number>; dominant: string }
 export function regionSummary(ri: number, day: number, diffOwner: Record<string, string> = {}): RegionSummary {
   const secs = sectorsOfRegion(ri); const by: Record<string, number> = {};
   for (const si of secs) { const s = sectorSummary(si, day, diffOwner); for (const f in s.byFaction) by[f] = (by[f] ?? 0) + s.byFaction[f]; }

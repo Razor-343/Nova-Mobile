@@ -10,8 +10,8 @@ import { FACTION } from '../content/tables';
 import { hex } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
 import {
-  CELL, SECTOR_SYSTEMS, galaxySize, isScaled, layoutOf, onGalaxyReset, regionCount, regionName, regionOfSector, regionSummary, sectorAtPoint, sectorBounds,
-  sectorBuilt, sectorCount, sectorGrid, sectorName, sectorOf, sectorSummary, sectorSystems, sectorsInRect,
+  CELL, SECTOR_SYSTEMS, galaxySize, isScaled, layoutOf, onGalaxyReset, regionCentreX, regionCentreY, regionCount, regionName, regionOfSector, regionSummary,
+  sectorAtPoint, sectorBounds, sectorBuilt, sectorCount, sectorGrid, sectorName, sectorOf, sectorSummary, sectorSystems, sectorX0, sectorY0, sectorsInRect,
 } from '../sim/game/galaxyScale';
 
 export type Lod = 'galaxy' | 'region' | 'sector';
@@ -148,19 +148,9 @@ export function visibleSectors(v: MapView, W: number, H: number, marginPx: numbe
   return sectorsInRect(v.x - hw, v.y - hh, v.x + hw, v.y + hh, out);
 }
 
-// Per-galaxy caches: sector origins (sectorBounds allocates), region centres, and the overview's day-dependent data.
-let ox = new Float64Array(0), oy = new Float64Array(0), rcx = new Float64Array(0), rcy = new Float64Array(0), rstamp = new Int32Array(0), stamp = 0;
-function sectorOrigins(): void {
-  if (ox.length === sectorCount()) return;
-  const n = sectorCount(), rn = regionCount(); ox = new Float64Array(n); oy = new Float64Array(n);
-  rcx = new Float64Array(rn); rcy = new Float64Array(rn); rstamp = new Int32Array(rn); const rc = new Int32Array(rn);
-  for (let si = 0; si < n; si++) {
-    const b = sectorBounds(si), r = regionOfSector(si); ox[si] = b.x0; oy[si] = b.y0;
-    rcx[r] += b.x0 + CELL / 2; rcy[r] += b.y0 + CELL / 2; rc[r]++;
-  }
-  for (let r = 0; r < rn; r++) if (rc[r]) { rcx[r] /= rc[r]; rcy[r] /= rc[r]; }
-}
-onGalaxyReset(() => { ox = new Float64Array(0); tint.clear(); regionOwner.clear(); pending.length = 0; });
+// Per-galaxy stamp of the regions already labelled this frame (sized by region count, never by a sector scan).
+let rstamp = new Int32Array(0), stamp = 0;
+onGalaxyReset(() => { rstamp = new Int32Array(0); tint.clear(); regionOwner.clear(); pending.length = 0; });
 
 /** Key of the day-dependent overview data: it changes with the galaxy, the day and the player's conquests. */
 const dataKey = (day: number, diff: Record<string, string>) => `${galaxySize()}|${day}|${Object.keys(diff).length}`;
@@ -188,7 +178,7 @@ class TintMap {
       if (this.filled[si]) continue;
       if (performance.now() > deadline) { more = true; break; }
       const s = sectorSummary(si, day, diff), f = FACTION[s.dominant];
-      const gx = Math.round(ox[si] / CELL + gw / 2) + 1, gy = Math.round(oy[si] / CELL + gh / 2) + 1, i = (gy * (gw + 2) + gx) * 4;
+      const gx = Math.round(sectorX0(si) / CELL + gw / 2) + 1, gy = Math.round(sectorY0(si) / CELL + gh / 2) + 1, i = (gy * (gw + 2) + gx) * 4;
       if (f) { d[i] = (f.color >> 16) & 255; d[i + 1] = (f.color >> 8) & 255; d[i + 2] = f.color & 255; d[i + 3] = Math.round(255 * tintAlpha((s.byFaction[s.dominant] ?? 0) / s.systems, s.dominant === 'independent')); }
       this.filled[si] = 1; this.dirty = true;
     }
@@ -245,7 +235,7 @@ const secs: number[] = [], near: number[] = [];
  */
 export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, v: MapView, o: OverviewOpts): boolean {
   if (o.alpha <= 0.004) return false;
-  sectorOrigins();
+  if (rstamp.length !== regionCount()) rstamp = new Int32Array(regionCount());
   const k = v.k, w = CELL * k, tx = (wx: number) => (wx - v.x) * k + W / 2, ty = (wy: number) => (wy - v.y) * k + H / 2;
   visibleSectors(v, W, H, w, near);                          // one cell of margin so the smoothed tint has its neighbours
   let more = tint.update(near, o.day, o.diff, o.deadline);
@@ -253,9 +243,9 @@ export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, 
   visibleSectors(v, W, H, 2, secs);
   // sector borders: faint hairlines in one stroke (a shared edge is not drawn twice), the player's sector a little brighter
   const mySector = sectorOf(o.me);
-  x.beginPath(); for (const si of secs) x.rect(tx(ox[si]), ty(oy[si]), w, w);
+  x.beginPath(); for (const si of secs) x.rect(tx(sectorX0(si)), ty(sectorY0(si)), w, w);
   x.globalAlpha = o.alpha * lerp(0.06, 0.14, smooth(0.02, 0.2, k)); x.strokeStyle = 'rgb(130,160,215)'; x.lineWidth = 0.5; x.stroke();
-  x.globalAlpha = o.alpha * 0.45; x.strokeStyle = '#fff'; x.lineWidth = 1; x.strokeRect(tx(ox[mySector]), ty(oy[mySector]), w, w); x.globalAlpha = 1;
+  x.globalAlpha = o.alpha * 0.45; x.strokeStyle = '#fff'; x.lineWidth = 1; x.strokeRect(tx(sectorX0(mySector)), ty(sectorY0(mySector)), w, w); x.globalAlpha = 1;
   drawStarDots(x, W, H, v, secs, o.alpha);
   // names: regions first (they win at galaxy zoom), then sectors where there is room
   const key = dataKey(o.day, o.diff); if (key !== regionKey) { regionOwner.clear(); regionKey = key; }
@@ -263,19 +253,19 @@ export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, 
   x.textAlign = 'center';
   if (ra > 0.02) for (const si of secs) {
     const ri = regionOfSector(si); if (rstamp[ri] === stamp) continue; rstamp[ri] = stamp;
-    const px = tx(rcx[ri]), py = ty(rcy[ri]), name = regionName(ri), big = rf > 0.05;
-    if (!o.labels.place(px, py + (big ? 16 : 4), textWidth(name, 13), big ? 30 : 15)) continue;
+    const px = tx(regionCentreX(ri)), py = ty(regionCentreY(ri)), name = regionName(ri), big = rf > 0.05;
+    // the owner line: a summary of the region's own sectors only (at most 10, membership cached with the grid), within the frame budget
+    let f = big ? regionOwner.get(ri) : undefined;
+    if (big && f === undefined && performance.now() < o.deadline) regionOwner.set(ri, f = regionSummary(ri, o.day, o.diff).dominant);
+    if (big && f === undefined) more = true;               // over this frame's budget: the owner line follows on the next frame
+    const owner = f === undefined ? '' : FACTION[f]?.short ?? 'Unclaimed';
+    if (!o.labels.place(px, py + (big ? 16 : 4), Math.max(textWidth(name, 13), big ? textWidth(owner || 'Unclaimed', 11) : 0), big ? 30 : 15)) continue;
     x.font = '13px system-ui'; x.globalAlpha = ra; x.fillStyle = '#dfe8fa'; haloText(x, name, px, py);
-    if (big) {
-      let f = regionOwner.get(ri);
-      if (f === undefined && performance.now() < o.deadline) regionOwner.set(ri, f = regionSummary(ri, o.day, o.diff).dominant);
-      if (f === undefined) more = true;                     // over this frame's budget: the owner line follows on the next frame
-      else { x.font = '11px system-ui'; x.globalAlpha = rf; x.fillStyle = facCol(f); haloText(x, FACTION[f]?.short ?? 'Unclaimed', px, py + 14); }
-    }
+    if (owner) { x.font = '11px system-ui'; x.globalAlpha = rf; x.fillStyle = facCol(f!); haloText(x, owner, px, py + 14); }
   }
   const sa = sectorLabelAlpha(w) * o.alpha, st = sectorStatsAlpha(w) * o.alpha;
   if (sa > 0.02) for (const si of secs) {
-    const px = tx(ox[si] + CELL / 2), py = ty(oy[si]) + 18, name = sectorName(si);   // a title along the top of the cell
+    const px = tx(sectorX0(si) + CELL / 2), py = ty(sectorY0(si)) + 18, name = sectorName(si);   // a title along the top of the cell
     if (!o.labels.place(px, py + (st > 0.02 ? 14 : 2), Math.max(textWidth(name, 12), st > 0.02 ? 150 : 0), st > 0.02 ? 30 : 15)) continue;
     x.font = '12px system-ui'; x.globalAlpha = sa; x.fillStyle = '#d2e1fa'; haloText(x, name, px, py - 2);
     if (st > 0.02) {
