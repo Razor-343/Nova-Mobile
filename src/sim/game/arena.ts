@@ -666,7 +666,7 @@ export class Arena {
       this.ambushT = r.range(35, 80);
       const lawNear = this.det.bodies.some(b => b.kind === 'station' && b.sub !== 'pirate' && (b.x - p.x) ** 2 + (b.z - p.z) ** 2 < 3000 ** 2);
       if (!lawNear && !this.hostileNear(4000) && r.chance(ambushChanceOf(sys.id)) && rep('redwake') < 25) {
-        const n = r.int(1, this.pirateGrade().group); const a = r.range(0, TAU);
+        const g = this.pirateGrade(), n = r.int(g.groupMin, g.group); const a = r.range(0, TAU);
         const f = tf === 'ashen' || (securityOf(sys.id) < -0.5 && r.chance(0.2)) ? 'ashen' : 'redwake';
         for (let i = 0; i < n; i++) { if (this.ships.length >= this.budgets.maxShips) break; const s = this.spawn('pirate', f, p.x + Math.cos(a + i * 0.3) * SECURITY.ambushRange, p.z + Math.sin(a + i * 0.3) * SECURITY.ambushRange); this.flash(s.x, s.z, 0xff8080, 120); }
         this.on.toast('Contacts dropping out of cruise nearby');

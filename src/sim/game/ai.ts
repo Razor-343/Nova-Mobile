@@ -38,7 +38,7 @@ export function combatStrength(def: ShipDef, mods: readonly string[]): number {
 }
 
 /** What a pirate may be, given the system's security band (0 high, 1 low, 2 null) and the player's combat strength. */
-export interface PirateGrade { tier: number; maxSize: number; maxCost: number; group: number }
+export interface PirateGrade { tier: number; maxSize: number; maxCost: number; group: number; groupMin: number }
 export function pirateGrade(strength: number, band: number): PirateGrade {
   const S = SECURITY;
   const tier = clamp(1 + Math.floor(strength / S.tierStep), 1, S.tierCap[band]);
@@ -46,7 +46,7 @@ export function pirateGrade(strength: number, band: number): PirateGrade {
   return {
     tier, maxSize: Math.min(S.sizeCap[band], sizeByStrength),
     maxCost: Math.max(S.hullCostFloor, strength * S.hullCostPerStrength),
-    group: Math.min(S.groupMax[band], 1 + Math.floor(strength / S.groupStep)),
+    group: clamp(1 + Math.floor(strength / S.groupStep), S.groupMin[band], S.groupMax[band]), groupMin: S.groupMin[band],
   };
 }
 

@@ -21,9 +21,9 @@ describe('starter ship vs graded pirates', () => {
     console.log('null-sec ambush, flee:', t);
     expect(t.escaped).toBeGreaterThanOrEqual(7);
   });
-  it('keeps null-sec dangerous: a group of three usually beats a starter that stays to fight', () => {
-    const t = tally('null', 3, 'fight', 120, undefined, 12);
-    console.log('null-sec group of 3, fight 120 s:', t);
+  it('keeps null-sec dangerous: a graded group usually beats a starter that stays to fight', () => {
+    const t = tally('null', 'graded', 'fight', 120, undefined, 12);
+    console.log('null-sec graded group, fight 120 s:', t);
     expect(t.loss).toBeGreaterThan(t.win);
   });
   it('reports starter vs tier-1 pirate time-to-kill (both directions) and mid-tier vs mid-tier time-to-kill', () => {
