@@ -11,6 +11,9 @@ import { txt, css } from './dom';
 import { initCombatHud, updateCombatHud } from './combatHud';
 import { arcAlpha, avoidRects, combatState, edgePoint, offscreen, popupMotion, screenAngle, Rect } from '../render/hudmath';
 import { initFleetHud, updateFleetHud } from './fleetHud';
+import { RETICLE_R, hullMarkerPx, needsHullMarker, bracketSize, inFiringArc, reticleShape, wedgePath, wrapAngle } from './reticle';
+import { TOUCH_GIMBAL, GIMBAL } from '../sim/game/arena';
+import { safeRect } from '../render/combatCamera';
 import { initContactsHud, updateContactsHud, drawRadarContacts } from './contactsHud';
 import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
@@ -54,6 +57,7 @@ export function initHud(world: World) {
         <button role="menuitem" class="rb r2" data-h="menu" tabindex="-1">${icon('ship')}<span>${i18n('hud.ship')}</span></button>
         <button role="menuitemcheckbox" class="rb r3 tog" id="k-shake" data-h="shake" tabindex="-1">${icon('shake')}<span>${i18n('hud.shake')}</span></button>
         <button role="menuitemcheckbox" class="rb r4 tog" id="k-dmg" data-h="dmgnum" tabindex="-1">${icon('number')}<span>${i18n('hud.damageNumbers')}</span></button>
+        <button role="menuitemcheckbox" class="rb r5 tog" id="k-frame" data-h="frame" tabindex="-1">${icon('target')}<span>${i18n('hud.frame')}</span></button>
       </div>
     </div>
     </div>
@@ -61,11 +65,11 @@ export function initHud(world: World) {
     <canvas id="radar" width="240" height="240"></canvas>
     <div id="tgt"><button id="t-x" class="tx" data-h="untarget" aria-label="${i18n('hud.untarget')}">✕</button><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
     <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
-    <div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
+    <svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-hull" d="M0 -.5L.36 .5L0 .28L-.36 .5Z"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
-      <div class="rowb nc"><button data-h="zoomin" aria-label="Zoom in">${icon('plus')}</button><button data-h="zoomout" aria-label="Zoom out">${icon('minus')}</button><button data-h="auto" id="k-auto">${icon('auto')}${i18n('hud.auto')}</button><button data-h="cruise" id="k-cruise">${icon('cruise')}${i18n('hud.cruise')}</button></div>
+      <div class="rowb"><button class="zb" data-h="zoomin" aria-label="${i18n('hud.zoomIn')}">${icon('plus')}</button><button class="zb" data-h="zoomout" aria-label="${i18n('hud.zoomOut')}">${icon('minus')}</button><button class="fc" data-h="face" id="k-face" aria-pressed="false">${i18n('hud.face')}</button><button class="nc" data-h="auto" id="k-auto">${icon('auto')}${i18n('hud.auto')}</button><button class="nc" data-h="cruise" id="k-cruise">${icon('cruise')}${i18n('hud.cruise')}</button></div>
       <div class="rowb"><button data-h="assist" id="k-assist" class="on">${i18n('hud.assist')}</button><button data-h="target" class="mid">${icon('target')}<span>${i18n('hud.target')}</span></button><button id="k-msl" class="mid">${icon('missile')}<span>${i18n('hud.missile')}</span></button><button id="k-fire" class="fire">${icon('fire')}<span>${i18n('hud.fire')}</span></button></div>
     </div>`;
   radar = ($('radar') as HTMLCanvasElement).getContext('2d')!;
@@ -88,7 +92,9 @@ export function initHud(world: World) {
     galaxy: () => { closeRadial(); galaxyScreen(); }, system: () => { closeRadial(); systemScreen(); }, menu: () => { closeRadial(); menuScreen('ship'); },
     shake: () => { w.setFeel({ shake: !w.feel.shake }); syncToggles(); app.toast(i18n(w.feel.shake ? 'hud.shakeOn' : 'hud.shakeOff')); },
     dmgnum: () => { w.setFeel({ damageNumbers: !w.feel.damageNumbers }); syncToggles(); app.toast(i18n(w.feel.damageNumbers ? 'hud.dmgOn' : 'hud.dmgOff')); },
-    zoomin: () => { w.camH = clamp(w.camH * 0.7, 70, 9000); }, zoomout: () => { w.camH = clamp(w.camH * 1.4, 70, 9000); },
+    zoomin: () => w.zoomBy(0.7), zoomout: () => w.zoomBy(1.4),
+    face: () => { w.face = !w.face; syncToggles(); app.toast(i18n(w.face ? 'hud.faceOn' : 'hud.faceOff')); },
+    frame: () => { w.setFeel({ combatFraming: !w.feel.combatFraming }); syncToggles(); app.toast(i18n(w.feel.combatFraming ? 'hud.frameOn' : 'hud.frameOff')); },
     untarget: tap_untarget, auto: toggleAuto, cruise: toggleCruise, assist: toggleAssist, target: () => w.cycleTarget(),
   };
   $('hud').addEventListener('click', e => { const el = (e.target as HTMLElement).closest('[data-h]') as HTMLElement; if (el) tap[el.dataset.h!](); });
@@ -153,7 +159,7 @@ function investigateContact(id: string) {
 function initTouch() {
   const t = $('touch'), stick = $('stick'), knob = stick.firstElementChild as HTMLElement;
   const pts = new Map<number, { x: number; y: number; sx: number; sy: number; t: number; moved: boolean }>();
-  let joy = -1, pinch = 0;
+  let joy = -1, pinch = 0, lastTap = 0;
   const setJoy = (dx: number, dy: number) => {
     const m = Math.hypot(dx, dy), R = 56, k = m > R ? R / m : 1;
     w.input.jx = dx / (m || 1); w.input.jy = dy / (m || 1); w.input.jmag = Math.min(1, m / R);
@@ -171,7 +177,7 @@ function initTouch() {
     if (Math.hypot(p.x - p.sx, p.y - p.sy) > 10) p.moved = true;
     if (pts.size === 2) {
       const [a, b] = [...pts.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y);
-      if (pinch > 0 && d > 0) w.camH = clamp(w.camH * pinch / d, 70, 9000); pinch = d; return;
+      if (pinch > 0 && d > 0) w.zoomBy(pinch / d); pinch = d; return;
     }
     // Any drag steers. It starts as a stick wherever the thumb first lands.
     if (p.moved && joy < 0 && (e.pointerType !== 'mouse' || e.buttons === 1)) {
@@ -182,10 +188,15 @@ function initTouch() {
   const up = (e: PointerEvent) => {
     const p = pts.get(e.pointerId); if (!p) return; pts.delete(e.pointerId); pinch = 0;
     if (joy === e.pointerId) endJoy();
-    else if (!p.moved && performance.now() - p.t < 400) w.pick(e.clientX, e.clientY);
+    else if (!p.moved && performance.now() - p.t < 400) {
+      // A second tap on the ship already selected toggles face-target assist.
+      const before = w.target, now = performance.now();
+      if (w.pick(e.clientX, e.clientY) && before && w.target === before && isShip(before) && now - lastTap < 350) { w.face = !w.face; syncToggles(); app.toast(i18n(w.face ? 'hud.faceOn' : 'hud.faceOff')); }
+      lastTap = now;
+    }
   };
   t.addEventListener('pointerup', up); t.addEventListener('pointercancel', up);
-  t.addEventListener('wheel', e => { e.preventDefault(); w.camH = clamp(w.camH * (e.deltaY > 0 ? 1.12 : 0.89), 70, 9000); }, { passive: false });
+  t.addEventListener('wheel', e => { e.preventDefault(); w.zoomBy(e.deltaY > 0 ? 1.12 : 0.89); }, { passive: false });
 }
 
 function initKeys() {
@@ -215,6 +226,8 @@ const closeRadial = () => { if ($('menu').classList.contains('open')) setRadial(
 function syncToggles() {
   $('k-shake').classList.toggle('on', w.feel.shake); $('k-shake').setAttribute('aria-checked', String(w.feel.shake));
   $('k-dmg').classList.toggle('on', w.feel.damageNumbers); $('k-dmg').setAttribute('aria-checked', String(w.feel.damageNumbers));
+  $('k-frame').classList.toggle('on', w.feel.combatFraming); $('k-frame').setAttribute('aria-checked', String(w.feel.combatFraming));
+  $('k-face').classList.toggle('on', w.face); $('k-face').setAttribute('aria-pressed', String(w.face));
 }
 
 // The HUD markup is built once in initHud. Per frame we only write values that changed, never innerHTML. Bars update every frame;
@@ -335,6 +348,7 @@ let insetCache = EDGE_INSET, insetAt = 0;
 let blocks: Rect[] = [];
 function measureBlocks() {
   blocks = ['lcol', 'radar', 'btns', 'tgt', 'navbox'].map(id => $(id).getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - 4, t: r.top - 4, r: r.right + 4, b: r.bottom + 4 }));
+  w.safeRect = safeRect(window.innerWidth, window.innerHeight, blocks, { l: insetCache.l, t: 8, r: insetCache.r, b: 8 });
 }
 
 function drawMarkers() {
@@ -370,15 +384,41 @@ function drawMarkers() {
   edge(edges.tgt, t ? t.x : 0, t ? t.z : 0, !!t, t ? fmt(Math.hypot(t.x - p.x, t.z - p.z)) : '', t && isShip(t) ? (w.hostile(p, t) ? '#ff6a5a' : hex(FACTION[t.faction].color)) : '#c0b0a0');
   const inc = w.incoming();
   for (let i = 0; i < 4; i++) { const m = inc[i]; edge(edges['m' + i], m ? m.x : 0, m ? m.z : 0, !!m, m ? '!' : ''); }
-  const ld = $('lead'), lp = w.input.touchAim && t && isShip(t) ? w.leadPoint() : null, ls = lp ? w.project(lp.x, 0, lp.z) : null;
-  if (ls) { css(ld, 'display', 'block'); css(ld, 'transform', `translate(${ls.x.toFixed(0)}px,${ls.y.toFixed(0)}px) translate(-50%,-50%)`); } else css(ld, 'display', 'none');
+  const ld = $('lead'), lp = t && isShip(t) ? w.leadPoint() : null, ls = lp ? w.project(lp.x, 0, lp.z) : null;
+  if (ls && lp) {
+    css(ld, 'display', 'block'); css(ld, 'transform', `translate(${ls.x.toFixed(0)}px,${ls.y.toFixed(0)}px) translate(-50%,-50%)`);
+    ld.classList.toggle('arc', inFiringArc(p.rot, p, lp, w.input.touchAim ? TOUCH_GIMBAL : GIMBAL));
+  } else css(ld, 'display', 'none');
+  drawReticle();
   const br = $('bracket');
   const ts = t ? w.project(t.x, 0, t.z) : null;
   if (t && ts) {
-    const size = clamp((isShip(t) ? t.radius : (t as Roid).r) * 2.6 * (H / w.camHNow) * 0.9, 26, 220);
+    const size = bracketSize(isShip(t) ? t.radius : (t as Roid).r, H, w.camHNow);
     css(br, 'display', 'block'); css(br, 'width', size + 'px'); css(br, 'transform', `translate(${ts.x - size / 2}px,${ts.y - size / 2}px)`);
     br.style.height = size + 'px'; css(br, 'borderColor', isShip(t) && w.hostile(p, t) ? '#ff5040' : '#40e0ff');
   } else css(br, 'display', 'none');
+}
+
+/** The fixed-size ring around the player's hull: nose chevron, prograde / retrograde markers and the firing cone. Shown in combat or when the hull is tiny. */
+function drawReticle() {
+  const el = $('reticle'), p = w.player, [px, pz, rot] = w.playerPose(), c = w.project(px, 0, pz);
+  if (!c || !(combat || w.framing)) { css(el, 'display', 'none'); return; }
+  const g = w.input.touchAim ? TOUCH_GIMBAL : GIMBAL, sp = Math.hypot(p.vx, p.vz);
+  // Screen angle of a world heading: project the hull and a point 200 u along that heading (the view is tilted, so angles are not preserved).
+  const ang = (a: number) => { const q = w.project(px + Math.cos(a) * 200, 0, pz + Math.sin(a) * 200); return q ? screenAngle(c, q) : 0; };
+  const nose = ang(rot), coneLo = ang(rot - g);
+  const s = reticleShape({ nose, vel: ang(Math.atan2(p.vz, p.vx)), speed: sp, assist: w.assist, coneLo, coneHi: ang(rot + g) });
+  css(el, 'display', 'block'); css(el, 'transform', `translate(${(c.x - 60).toFixed(1)}px,${(c.y - 60).toFixed(1)}px)`);
+  const set = (id: string, k: string, v: string) => { const n = $(id); if (n.getAttribute(k) !== v) n.setAttribute(k, v); };
+  // Hull marker: when the real hull projects under MIN_HULL_PX, draw a fixed-size silhouette along the projected nose so the ship stays readable.
+  const hl = p.radius * 2, ha = w.project(px - Math.cos(rot) * hl / 2, 0, pz - Math.sin(rot) * hl / 2), hb = w.project(px + Math.cos(rot) * hl / 2, 0, pz + Math.sin(rot) * hl / 2);
+  const hullPx = ha && hb ? Math.hypot(hb.x - ha.x, hb.y - ha.y) : 0, hullOn = needsHullMarker(hullPx);
+  set('rt-hull', 'visibility', hullOn ? 'visible' : 'hidden');
+  if (hullOn) set('rt-hull', 'transform', `rotate(${((nose * 180 / Math.PI) + 90).toFixed(1)}) scale(${hullMarkerPx(hullPx).toFixed(1)})`);
+  set('rt-cone', 'd', wedgePath(s.wedge.from, s.wedge.to, RETICLE_R * 1.9));
+  set('rt-nose', 'transform', `translate(${s.chevron.x.toFixed(1)} ${s.chevron.y.toFixed(1)}) rotate(${((s.chevron.rot * 180 / Math.PI) + 90).toFixed(1)})`);
+  const mk = (id: string, m: { x: number; y: number } | null, extra = '') => { if (m) { set(id, 'transform', `translate(${m.x.toFixed(1)} ${m.y.toFixed(1)})${extra}`); set(id, 'visibility', 'visible'); } else set(id, 'visibility', 'hidden'); };
+  mk('rt-pro', s.prograde); mk('rt-retro', s.retro);
 }
 
 /** Red arcs at the screen edge pointing at where recent hits came from. */

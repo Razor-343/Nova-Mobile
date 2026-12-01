@@ -2,7 +2,8 @@
 import './style.css';
 import { app } from './ui/app';
 import { World } from './render/scene';
-import { galaxy, systemDetail } from './sim/game/galaxy';
+import { galaxy, route, systemDetail } from './sim/game/galaxy';
+import { LEGACY_SIZE, generatedSectors, homeSystemId, isScaled, setGalaxySize } from './sim/game/galaxyScale';
 import { P, newPlayer } from './sim/game/state';
 import { loadBest, save, initSaves } from './save/store';
 import { t } from './core/i18n';
@@ -15,7 +16,7 @@ import { finish } from './sim/game/missions';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
 import { tickRoute } from './ui/routeAuto';
-import { registerWorldHandlers } from './sim/game/worldTick';
+import { registerWorldHandlers, syncWorld } from './sim/game/worldTick';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -25,12 +26,14 @@ app.toast = (msg: string) => {
   setTimeout(() => d.classList.add('out'), 3200); setTimeout(() => d.remove(), 3800);
 };
 
-app.startGame = async (name: string | null, skipTutorial = false) => {
+app.startGame = async (name: string | null, skipTutorial = false, size: number = LEGACY_SIZE) => {
   const fresh = !!name;
   if (name) {
-    const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
-    // New games fly the real star-system layout (ISL-63); saves from before it keep the legacy one (layout.ts).
-    newPlayer(name, home.id, 'real'); beginTutorial(home.id, skipTutorial);
+    setGalaxySize(size);
+    const home = isScaled(size) ? galaxy()[homeSystemId()] : galaxy().find(s => s.capital && s.faction === 'concord')!;
+    // New games fly the real star-system layout (ISL-63) at every galaxy size; saves from before it keep the legacy one (layout.ts).
+    newPlayer(name, home.id, 'real'); if (isScaled(size)) P.galaxySize = size;
+    beginTutorial(home.id, skipTutorial);
     // Start beside the capital's trade hub so the first dock is seconds away (measured from the hub: it orbits its world).
     const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub') || systemDetail(home.id).bodies[1];
     P.pos = { x: 250, z: 110 }; P.frame = hub.id;
@@ -61,7 +64,7 @@ app.startGame = async (name: string | null, skipTutorial = false) => {
   requestAnimationFrame(loop);
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail }; // debug handle, dev server only
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld }; // debug handle, dev server only
 };
 
 // Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.

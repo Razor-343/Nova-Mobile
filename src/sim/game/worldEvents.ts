@@ -4,12 +4,16 @@ import { FACTION, GALAXY_SEED } from '../../content/tables';
 import { EVENTS } from '../../content/data/world';
 import { RNG } from '../../core/util';
 import { galaxy } from './galaxy';
+import { activeSystems, galaxySize, isScaled, onGalaxyReset } from './galaxyScale';
 import { WorldEvent, WorldEventKind } from './living';
 import { P } from './state';
 import { pushNews } from './news';
 
 let inhabited: number[] | null = null;
-const inhabitedSystems = () => inhabited ??= galaxy().filter(s => FACTION[s.faction] && !FACTION[s.faction].pirate).map(s => s.id);
+onGalaxyReset(() => { inhabited = null; });
+// Scaled galaxies roll events only near the player; the rest of the galaxy is summarised per sector (galaxyScale.ts).
+const inhabitedSystems = () => isScaled(galaxySize()) ? activeSystems(P?.sys ?? 0).filter(s => FACTION[s.faction] && !FACTION[s.faction].pirate).map(s => s.id)
+  : inhabited ??= galaxy().filter(s => FACTION[s.faction] && !FACTION[s.faction].pirate).map(s => s.id);
 
 const active = (e: WorldEvent, day: number) => e.start <= day && e.until >= day;
 
