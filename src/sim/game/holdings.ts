@@ -22,6 +22,8 @@ export interface CrewMember {
   ship: string | null; at: string;  // `at`: site id where they wait while ashore
   hiredDay: number;
   unpaid: number;                   // consecutive unpaid days; three and they quit
+  /** ISL-64: years of galaxy time they did not live through (cryosleep, time dilation on a long haul); see interstellar.ts crewAge. */
+  dilation?: number;
 }
 
 /** An off-screen job, simulated in summary on day ticks (assets.ts runJobs). */

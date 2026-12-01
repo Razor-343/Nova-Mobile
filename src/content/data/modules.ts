@@ -225,6 +225,18 @@ for (const [faction, name, slot, cost, mass, power, desc, s, analogue, kind] of 
   ...(kind ? { kind } : {}), ref: { analogue, researchDoc: 'docs/research/modules-faction.md' },
 });
 
+// Long-haul parts (ISL-64, Addendum C3): sub-light interstellar drives, braking, reaction mass, cryosleep and life support.
+// `lhAccel` is the drive's acceleration in g, `lhBeta` its top speed as a fraction of c, `lhFlow` the fuel (reaction mass) a year of
+// thrust burns. Research notes: docs/research/modules-longhaul.md. The speeds are gameplay-scaled and said so there.
+nf('longhaul', 'Project Orion nuclear pulse propulsion (Dyson 1968; General Atomics 1958-65)', 'orionpulse', 'Pulse-Unit Drive', 'C', 16000, 36, -4, 3, 'Fission pulse units behind a pusher plate: cheap, heavy and slow to reach any speed. The first interstellar drive anyone can afford.', { lhAccel: [0.3, 0.5, 0.7], lhBeta: [0.04, 0.07, 0.1], lhFlow: [9, 8, 7] }, DRV);
+nf('longhaul', 'Project Daedalus fusion rocket (British Interplanetary Society, 1973-78)', 'fusiontorch', 'Fusion Torch', 'C', 30000, 28, -10, 4, 'Pellets of fusion fuel burned in a magnetic nozzle: real acceleration and a high top speed. Thirsty.', { lhAccel: [0.4, 0.8, 1.2], lhBeta: [0.12, 0.4, 0.7], lhFlow: [6, 5, 4] }, DRV);
+fam('bussard', 'Interstellar Ramscoop', 'C', 6000, 9, -4, 3, 'Scoops the thin hydrogen between the stars and burns it: no reaction mass at all, but only a gentle push. Rare and late.',
+  () => ({ s: { lhAccel: 0.3, lhBeta: 0.9, lhFlow: 0 } }), [3], { kind: 'drive', core: true, ref: { analogue: 'Bussard interstellar ramjet (Bussard, 1960, Astronautica Acta 6, 179)', researchDoc: 'docs/research/modules-longhaul.md' } });
+nf('longhaul', 'Magnetic sail (Zubrin and Andrews, 1991) and mini-magnetospheric plasma propulsion (Winglee et al., 2000)', 'magbrake', 'Braking Magsail', 'U', 5200, 9, -5, 3, 'A superconducting loop pushed against the interstellar medium: the braking burn needs far less reaction mass.', { lhBrake: [0.3, 0.5, 0.7] });
+nf('longhaul', 'Space Shuttle External Tank (about 720 t of propellant) and Centaur stainless balloon tanks', 'rmtank', 'Reaction-Mass Tank', 'U', 2600, 14, 0, 2, 'A large, light tank of reaction mass for the long haul. The only way to carry a torch\'s appetite.', { fuel: [12, 36, 100] });
+nf('longhaul', 'SpaceWorks torpor habitat (Bradford, NASA NIAC, 2014); therapeutic hypothermia (Bernard et al., 2002)', 'cryopod', 'Cryosleep Pods', 'U', 6800, 8, -3, 3, 'Induced torpor for the crew: they do not age, eat or draw wages for the trip.', { lhCryo: [2, 6, 16] });
+nf('longhaul', 'Biosphere 2 (1991-93) and BIOS-3 (Krasnoyarsk) closed ecosystems; ISS water recovery', 'lifeloop', 'Long-Haul Life Support', 'U', 4000, 10, -4, 2, 'A closed loop of air, water and food that carries a crew for years before the stores run out.', { lhLife: [6, 20, 60] });
+
 MODULES.push(...weaponModules());
 
 export const MODULE: Record<string, ModuleDef> = Object.fromEntries(MODULES.map(m => [m.id, m]));

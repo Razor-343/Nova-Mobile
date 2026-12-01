@@ -8,7 +8,9 @@ import { overlayHoldings } from './bases'; // the player's own sites (ISL-27)
 import { claimants, controlOf, systemOwner } from './war';
 import { isReal, onLayoutChange } from './layout';
 import { realSystemDetail } from './realSites';
-import { galaxySize, isScaled, lazyGalaxy, onGalaxyReset, routeScaled, sectorMood, sectorOf } from './galaxyScale';
+import { galaxySize, isScaled, lazyGalaxy, onGalaxyReset, routeScaled, sectorMood, sectorOf, setExtraSystems } from './galaxyScale';
+import { DARK } from '../../content/data/interstellar';
+import { darkSystem, moodSector } from './darkSystems';
 
 export { GALAXY_SEED };
 
@@ -18,6 +20,8 @@ export interface Sys {
   id: number; name: string; x: number; y: number; faction: string; // 'none' = unclaimed and uninhabited
   links: number[]; minors: string[]; seed: number; danger: number; tech: number; capital?: boolean;
   star: { cls: string; color: number; radius: number; heat: number };
+  /** A lane-less dark system (ISL-64): unclaimed, richer ore, more dangerous. Absent on every lane system. */
+  dark?: boolean;
 }
 
 export interface Site {
@@ -85,17 +89,26 @@ export const SITE_SERVICES: Record<string, string[]> = {
 };
 
 let systems: Sys[] | null = null;
+let systemsView: Sys[] | null = null;
+setExtraSystems(DARK.idBase, darkSystem);
+/** The 180 galaxy's array with dark systems (ids >= DARK.idBase, ISL-64) readable through it. A thin view: lane systems read straight through. */
+function withDark(base: Sys[]): Sys[] {
+  return systemsView ??= new Proxy(base, {
+    get(t, k, r) { return typeof k === 'string' && k !== '' && k.charCodeAt(0) <= 57 && k.charCodeAt(0) >= 48 && +k >= DARK.idBase ? darkSystem(+k) : Reflect.get(t, k, r); },
+    has(t, k) { return typeof k === 'string' && /^\d+$/.test(k) && +k >= DARK.idBase ? !!darkSystem(+k) : Reflect.has(t, k); },
+  });
+}
 const detailCache = new Map<number, SysDetail>();
 
 // A new galaxy size invalidates detail on both layouts (ISL-63 keeps the other layout's cache stashed).
-onGalaxyReset(() => { systems = null; detailCache.clear(); overlaid.clear(); stashed.clear(); });
+onGalaxyReset(() => { systems = null; systemsView = null; detailCache.clear(); overlaid.clear(); stashed.clear(); });
 /** Detail of systems beyond the 180 galaxy is kept in a small LRU, so a long trip does not grow memory (Addendum B4). */
 const DETAIL_CAP = 48;
 
 /** Every system. At 180 this is the original array; larger sizes return a lazy array that generates a sector when an id inside it is read (galaxyScale.ts). */
 export function galaxy(): Sys[] {
   if (isScaled(galaxySize())) return lazyGalaxy();
-  if (systems) return systems;
+  if (systems) return withDark(systems);
   const r = new RNG(GALAXY_SEED);
   const out: Sys[] = [];
   const R = 1150, MIN = 62;
@@ -172,7 +185,7 @@ export function galaxy(): Sys[] {
   // owners, standing and saves can name them; the ids are deterministic, so nothing about them is stored in a save.
   for (const s of out) s.minors = registerMinors(s.id, FACTION[s.faction]).map(g => g.id);
   systems = out;
-  return out;
+  return withDark(out);
 }
 
 export function weighted<T extends { w: number }>(r: RNG, arr: T[]): T {
@@ -243,8 +256,14 @@ function overlayOwner(det: SysDetail): void {
   }
 }
 
+/** Dark systems are richer: every body's ore richness is multiplied (ISL-64, Addendum C3), capped at 1. */
+function enrichDark(det: SysDetail): void {
+  if (!det.sys.dark) return;
+  for (const b of det.bodies) for (const k of Object.keys(b.res)) b.res[k] = Math.min(1, +(b.res[k] * DARK.richness).toFixed(3));
+}
+
 function generateDetail(id: number): SysDetail {
-  if (isReal()) { const real = realSystemDetail(galaxy()[id]); detailCache.set(id, real); return real; }
+  if (isReal()) { const real = realSystemDetail(galaxy()[id]); enrichDark(real); detailCache.set(id, real); return real; }
   const sys = galaxy()[id];
   const r = new RNG(sys.seed);
   const bodies: Body[] = [];
@@ -384,6 +403,7 @@ function generateDetail(id: number): SysDetail {
   for (const b of bodies) for (const s of b.sites) s.fee = s.kind === 'city' ? 120 : s.kind === 'station' ? 80 : s.services.includes('market') ? 40 : 0;
 
   const det: SysDetail = { sys, bodies, extent: orbit };
+  enrichDark(det);
   updateOrbits(det, 0);
   detailCache.set(id, det);
   return det;
@@ -459,7 +479,7 @@ export function undisturbedPrice(site: Site, cid: string, day: number): number {
   let f = 0.9 + (h % 1000) / 5000;
   if (e.out.includes(cid)) f *= ECON_SPREAD.out; else if (e.in.includes(cid)) f *= ECON_SPREAD.in;
   f *= 1 + 0.07 * Math.sin(day / 6 + (h % 628) / 100);
-  if (isScaled(galaxySize())) f *= sectorMood(sectorOf(site.sysId), day).price; // a scaled galaxy's markets follow their sector's summary price index
+  if (isScaled(galaxySize())) f *= sectorMood(moodSector(site.sysId), day).price; // a scaled galaxy's markets follow their sector's summary price index
   return c.base * f * worldPriceFactor(site, cid, day);
 }
 /** Which commodities a site has in stock to sell. */

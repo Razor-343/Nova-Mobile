@@ -10,7 +10,8 @@ import { formatReal, realMs } from './sim/clock';
 import { loadBest, save, initSaves } from './save/store';
 import { t } from './core/i18n';
 import { initQuality } from './core/quality';
-import { initPanels, titleScreen, deathScreen, isOpen, openHail, openBoarding } from './ui/panels';
+import { initPanels, titleScreen, deathScreen, isOpen, openHail, openBoarding, pumpInterstellar } from './ui/panels';
+import { interstellarActive } from './ui/interstellarPanel';
 import { takeEncounter } from './sim/game/arenaBoarding';
 import { pollRivalHail } from './ui/rivalHail';
 import { initHud, updateHud } from './ui/hud';
@@ -58,15 +59,15 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
     setTimeout(() => app.toast(t('start.dockHint')), 4200);
   }
   // Reopening a save: the galaxy clock kept running, so the world catches up now (sim/game/worldTick.ts).
-  syncWorld();
+  syncWorld(); pumpInterstellar(app.toast); // a trip that ended, or a hold that began, while the game was closed
   if (lastCatchUp.away > 0) setTimeout(() => app.toast(t('start.awayReturn', { days: String(lastCatchUp.away), time: formatReal(realMs(lastCatchUp.away)) })), 900);
   let last = performance.now(), lastSync = last;
   let stopped = false;
   const loop = (now: number) => {
     if (stopped) return;
-    if (now - lastSync >= 1000) { lastSync = now; syncWorld(); } // the galaxy day rolls over on the wall clock, not on player actions (ISL-65)
+    if (now - lastSync >= 1000) { lastSync = now; syncWorld(); pumpInterstellar(app.toast); } // the galaxy day rolls over on the wall clock, not on player actions (ISL-65)
     const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
-    if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); const board = takeEncounter(world.arena); if (board) openBoarding(board); }
+    if (!world.paused && !interstellarActive()) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); const board = takeEncounter(world.arena); if (board) openBoarding(board); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

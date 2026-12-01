@@ -6,6 +6,7 @@
 // Cost follows the screen, not the galaxy: only the sectors in the viewport's grid cells are visited, star dots thin out as a
 // sector shrinks, overview data (territory, region owners) is filled in incrementally and cached, and sectors are generated one
 // per animation frame (`buildNext`) instead of inside a zoom or pan event.
+import { darkSystem, isDarkId } from '../sim/game/darkSystems';
 import { FACTION } from '../content/tables';
 import { hex } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
@@ -139,8 +140,8 @@ const starCol = (n: number) => { let c = starCols.get(n); if (!c) starCols.set(n
 // ---------------------------------------------------------------- positions and visible sectors
 
 /** Map position of any system without generating its sector (scaled galaxies read the cheap layout). */
-export function posX(id: number): number { return isScaled(galaxySize()) ? layoutOf(sectorOf(id)).x[id % SECTOR_SYSTEMS] : galaxy()[id].x; }
-export function posY(id: number): number { return isScaled(galaxySize()) ? layoutOf(sectorOf(id)).y[id % SECTOR_SYSTEMS] : galaxy()[id].y; }
+export function posX(id: number): number { return isDarkId(id) ? darkSystem(id)?.x ?? 0 : isScaled(galaxySize()) ? layoutOf(sectorOf(id)).x[id % SECTOR_SYSTEMS] : galaxy()[id].x; }
+export function posY(id: number): number { return isDarkId(id) ? darkSystem(id)?.y ?? 0 : isScaled(galaxySize()) ? layoutOf(sectorOf(id)).y[id % SECTOR_SYSTEMS] : galaxy()[id].y; }
 
 /** Sectors overlapping the viewport grown by `marginPx`, into `out`. Visits only the grid cells on screen. */
 export function visibleSectors(v: MapView, W: number, H: number, marginPx: number, out: number[]): number[] {

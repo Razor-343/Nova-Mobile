@@ -99,6 +99,8 @@ export const sizeClassOfHull = (hull: number): SizeClass => SIZE_CLASSES.find(c 
 export const STAT_KEYS: readonly string[] = [
   'hull', 'shield', 'regen', 'resist', 'ecap', 'eregen', 'thrust', 'turn', 'speed', 'jump', 'fuel', 'cruise', 'cargo', 'scan', 'scoop',
   'tractor', 'refine', 'cabins', 'heat', 'repair', 'stealth', 'probes', 'salvage', 'drill', 'grav', 'pd',
+  // Long-haul parts (ISL-64, content/data/interstellar.ts LONG_HAUL_KEYS)
+  'lhAccel', 'lhBeta', 'lhFlow', 'lhBrake', 'lhCryo', 'lhLife',
 ];
 
 
