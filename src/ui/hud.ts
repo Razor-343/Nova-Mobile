@@ -14,6 +14,7 @@ import { initFleetHud, updateFleetHud } from './fleetHud';
 import { RETICLE_R, hullMarkerPx, needsHullMarker, bracketSize, inFiringArc, reticleShape, wedgePath, wrapAngle } from './reticle';
 import { TOUCH_GIMBAL, GIMBAL } from '../sim/game/arena';
 import { safeRect } from '../render/combatCamera';
+import { largestGap } from './layout/geometry';
 import { initContactsHud, updateContactsHud, drawRadarContacts } from './contactsHud';
 import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
@@ -343,9 +344,16 @@ function safeInset() {
 let insetCache = EDGE_INSET, insetAt = 0;
 /** Blocks edge indicators must not land on: status, menu, radar and button cluster. Re-measured about once a second. */
 let blocks: Rect[] = [];
+const SAFE_GAP_MIN = 24;
 function measureBlocks() {
   blocks = hudBlocks(14);
-  w.safeRect = safeRect(window.innerWidth, window.innerHeight, blocks, { l: insetCache.l, t: 8, r: insetCache.r, b: 8 });
+  // The camera steers the ship centre, so pad by the ring radius: the ring then clears every HUD block, not just the ship's centre point.
+  const cam = hudBlocks(RETICLE_R + 6), area = { l: insetCache.l, t: 8, r: insetCache.r, b: 8 };
+  const safe = safeRect(window.innerWidth, window.innerHeight, cam, area);
+  // On a crowded screen safeRect gives up and returns the whole inset screen: steer into the largest free gap instead, so the ring still clears the HUD.
+  const whole = { l: area.l, t: area.t, r: window.innerWidth - area.r, b: window.innerHeight - area.b };
+  const full = safe.l === whole.l && safe.t === whole.t && safe.r === whole.r && safe.b === whole.b;
+  w.safeRect = full ? largestGap(whole, cam, SAFE_GAP_MIN) ?? safe : safe;
 }
 
 function drawMarkers() {

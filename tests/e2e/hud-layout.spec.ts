@@ -75,9 +75,9 @@ const STATES: State[] = [
   { name: 'owner-contacts-menu-toast', setup: async page => { await nearDerelict(page); await pingToast(page); await openContacts(page); await openMenu(page); } },
 ];
 
-// The software (swiftshader) renderer keeps drawing a big canvas until its page is closed. Close it before the next test's browser.newContext, which
+// The software (swiftshader) renderer keeps drawing a big canvas until its page is closed. Blank it, then close it before the next test's browser.newContext, which
 // otherwise starved and hit the fixture timeout twice at 2552x1351 in CI.
-test.afterEach(async ({ page }) => { await page.close(); });
+test.afterEach(async ({ page }) => { await page.goto('about:blank').catch(() => { }); await page.close().catch(() => { }); });
 
 for (const vp of VIEWPORTS) for (const st of STATES) {
   test(`HUD layout: ${st.name} @ ${vp.name}`, async ({ page }, info) => {

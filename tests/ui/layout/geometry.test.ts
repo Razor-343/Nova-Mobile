@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { clampInto, contains, freeRects, intersects, rectOf, rw, rh, area } from '../../../src/ui/layout/geometry';
+import { clampInto, contains, freeRects, largestGap, intersects, rectOf, rw, rh, area } from '../../../src/ui/layout/geometry';
 
 describe('layout geometry', () => {
   it('intersects: touching edges do not count, overlapping interiors do', () => {
@@ -12,6 +12,12 @@ describe('layout geometry', () => {
     expect(clampInto(-50, 500, 40, 20, within)).toEqual({ x: 8, y: 48 });
     expect(clampInto(90, 10, 40, 20, within)).toEqual({ x: 68, y: 10 });
     expect(clampInto(30, 30, 200, 200, within)).toEqual({ x: 8, y: 8 });
+  });
+  it('largestGap picks the biggest free rect that is at least min wide and tall', () => {
+    const b = rectOf(0, 0, 100, 100), blocks = [rectOf(0, 30, 100, 20)];
+    expect(largestGap(b, blocks)).toEqual({ l: 0, t: 50, r: 100, b: 100 });
+    expect(largestGap(b, blocks, 55)).toBeNull();
+    expect(largestGap(b, [rectOf(0, 0, 100, 100)])).toBeNull();
   });
   it('freeRects of an empty area is the area itself', () => {
     expect(freeRects(rectOf(0, 0, 100, 50), [])).toEqual([{ l: 0, t: 0, r: 100, b: 50 }]);

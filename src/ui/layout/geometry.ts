@@ -53,3 +53,10 @@ export function freeRects(bounds: Rect, obstacles: readonly Rect[]): Rect[] {
   }
   return out;
 }
+
+/** The largest-area free rect of `bounds` once `obstacles` are removed, at least `min` wide and tall; null if there is none. */
+export function largestGap(bounds: Rect, obstacles: readonly Rect[], min = 0): Rect | null {
+  let best: Rect | null = null;
+  for (const g of freeRects(bounds, obstacles)) if (rw(g) >= min && rh(g) >= min && (!best || area(g) > area(best))) best = g;
+  return best;
+}
