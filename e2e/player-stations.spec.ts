@@ -78,7 +78,9 @@ test('claim an orbit, see the beacon in space, fly there and dock, order the cor
   await expect(page.locator('#overlay')).toContainText('dock there to order the core');
   // The orbit screen no longer lists the station as a landing site.
   const siteId = await page.evaluate(() => { const P = (window as any).__game.P(); return `${P.bases.list[0].body}/${P.bases.list[0].id}`; });
-  await expect(page.locator(`#overlay button[data-a="land"][data-v="${siteId}"]`)).toHaveCount(0);
+  await expect(page.locator(`#overlay .card.site:not(.yours) button[data-a="land"][data-v="${siteId}"]`)).toHaveCount(0);
+  // The Your station card instead sets course for it (ISL-119 card, ISL-120 label).
+  await expect(page.locator(`#overlay .card.yours button[data-a="land"][data-v="${siteId}"]`)).toHaveText('Set course');
   await card(page, 'close').click();
 
   // In space: a station body with the holding's site, its beacon model in the scene, on the scan list and the system map.
