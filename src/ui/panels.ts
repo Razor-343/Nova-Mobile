@@ -40,6 +40,9 @@ import { storageView } from './storagePanel';
 import { crewView } from './crewPanel';
 import { assetsView } from './assetsPanel';
 import { initHoldingsActs } from './holdingsActs';
+import { claimCard, holdingView } from './basesPanel';
+import { initBasesActs } from './basesActs';
+import { holdingOfSite, isOrbitalSite } from '../sim/game/bases';
 import { shipyardView, syncTurntable, disposeTurntable } from './shipyard';
 import { rankCard, skillsView, standingView, unlockList } from './progressView';
 import { repTier, REP_TIER_NAME } from '../sim/progression';
@@ -162,8 +165,9 @@ function resList(b: Body): string {
 }
 function landBlock(b: Body, s: Site): string {
   const st = stats();
-  if (b.hot && !st.heat) return 'Needs Thermal Plating';
-  if (b.grav > 1.6 && !st.grav && b.kind !== 'station') return 'Needs Lift Compensator';
+  const surface = !isOrbitalSite(s);  // an orbital station docks in orbit: the host's heat and gravity do not reach it
+  if (surface && b.hot && !st.heat) return 'Needs Thermal Plating';
+  if (surface && b.grav > 1.6 && !st.grav && b.kind !== 'station') return 'Needs Lift Compensator';
   if (FACTION[s.faction] && rep(s.faction) < s.minRep) return s.minRep > 0 ? 'Restricted: standing too low' : 'Landing denied: hostile';
   return '';
 }
@@ -197,6 +201,7 @@ function orbitScreen(): string {
   if (b.kind === 'field') h += btn('Anchor and core-drill', 'drill', '', '', st.drill ? (cargoFree() <= 0 ? 'Hold full' : '') : 'Needs Core Drill');
   if (b.kind === 'derelict') h += btn((P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? 'Picked clean' : 'Board the derelict', 'explore', b.id, 'pri', (P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? ' ' : '');
   h += '</div></div>';
+  if (b.kind === 'planet' || b.kind === 'moon' || b.kind === 'field') h += claimCard(b, 'orbit');
   if (b.sites.length) {
     h += '<h3>Landing sites</h3>';
     for (const s of b.sites) {
@@ -263,10 +268,11 @@ function siteScreen(): string {
   if (s.services.some(x => ['repair', 'fuel', 'carto', 'refine', 'drill'].includes(x))) tabsAvail.splice(1, 0, 'services');
   if (s.services.some(x => ['market', 'outfit', 'shipyard', 'bar', 'repair'].includes(x))) tabsAvail.push('storage'); // ISL-55: storage, parked ships
   if (s.services.includes('bar')) tabsAvail.push('crew');                                                         // ISL-55: crew and fleet roles
+  if (holdingOfSite(s.id)) { tabsAvail.splice(1, 0, 'base'); if (!tabsAvail.includes('storage')) tabsAvail.push('storage'); } // ISL-27: the player's own outpost or station
   const names = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.tab.' + String(k)) });
   const hint = hintTab();
   const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${tabIcon(t)}<span>${names[t]}</span></button>`).join('')}</nav>`;
-  const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore, storage: () => storageView(s), crew: () => crewView(s) };
+  const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore, storage: () => storageView(s), crew: () => crewView(s), base: () => holdingView(s) };
   const sys = galaxy()[s.sysId];
   return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${gameDay()}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
 }
@@ -290,7 +296,7 @@ function tOverview(): string {
     ${s.services.includes('market') ? `<div class="row"><span>Economy</span><b>${ECON[s.econ].name}</b></div><div class="row"><span>Exports</span><b>${ECON[s.econ].out.map(c => COMMODITY[c].name).join(', ')}</b></div><div class="row"><span>Pays extra for</span><b>${ECON[s.econ].in.map(c => COMMODITY[c].name).join(', ')}</b></div>` : ''}
     <div class="row"><span>Tech level</span><b>${s.tech}</b></div>
     <div class="row"><span>Facilities</span><b>${s.services.map(x => SVC[x]).join(', ')}</b></div></div>
-    ${f ? `<p class="dim">${f.desc}</p>` : ''}${legalCard()}${insuranceCard()}${newsCard()}`;
+    ${f ? `<p class="dim">${f.desc}</p>` : ''}${s.kind === 'wild' ? claimCard(body, 'ground') : ''}${legalCard()}${insuranceCard()}${newsCard()}`;
 }
 
 /** Customs scan minigame (8.5): what the scan found, and the four ways out. */
@@ -374,6 +380,7 @@ acts.sell = v => { const [id, q] = v.split('|'); if ((P.cargo[id] || 0) <= 0 || 
 acts.slot = v => { slotTab = v as Slot; };
 acts.fit = id => { if (!installModule(id)) return; app.world.refit(); msgs = []; };
 // unfit, sellfit, storage, crew and assets actions: see holdingsActs.ts (unfit now moves the module to storage; selling is explicit)
+initBasesActs(acts, { site: () => site, body: () => body, say: m => { msgs = [m]; }, save, refresh: () => { systemDetail(body.sysId); site = body.sites.find(x => x.id === site?.id) ?? site; } });
 initHoldingsActs(acts, { site: () => site, say: m => { msgs = [m]; }, refit: () => app.world.refit(), wingsChanged: () => crewChanged(), save });
 
 // shipyard: see shipyard.ts

@@ -32,6 +32,9 @@ let strengthSource: (() => number) | null = null;
  * The source is read once, when the clamp locks.
  */
 export function setBoardingStrengthSource(fn: (() => number) | null): void { strengthSource = fn; }
+let lossSink: ((lost: number) => void) | null = null;
+/** Where a boarding party's losses go (ISL-27 turns them into marine casualties); null restores the no-crew default (nobody to lose). */
+export function setMarineLossSink(fn: ((lost: number) => void) | null): void { lossSink = fn; }
 /** Boarding strength in marine-equivalents: the source's value, or the no-crew default when unset or invalid. */
 export function boardingStrength(): number {
   const base = content.tuning.baseStrength, v = strengthSource ? strengthSource() : base;
@@ -341,6 +344,7 @@ export function applyBoardingDelta(d: BoardingDelta, e: BoardingEncounter): { ca
   for (const c of d.cargo) { const q = addCargo(c.id, c.qty); if (q > 0) got.push({ id: c.id, qty: q }); }
   for (const [f, v] of Object.entries(d.rep)) adjustRep(f, v);
   if (d.xp) addXp(P, 'combat', d.xp);
+  if (d.marinesLost > 0 && lossSink) lossSink(d.marinesLost);
   let prize: Wingman | null = null;
   if (d.prize && P.fleet.length < MAX_FLEET && !P.fleet.some(w => w.id === d.prize!.id)) { prize = { ...d.prize, mods: d.prize.mods.slice() }; P.fleet.push(prize); }
   if (d.ship === 'captured') logLine(`Captured the ${e.target.name}`);
