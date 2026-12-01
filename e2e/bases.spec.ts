@@ -39,12 +39,31 @@ test('claim, build, haul, staff, produce and sell: the station loop through the 
   await page.screenshot({ path: info.outputPath('claim.png') });
   await card(page, 'bclaim', 'orbit').click();
   expect(await P(page, 'P.bases.list.length')).toBe(1);
-  // Land on the new station and open the Holding tab.
-  const siteId = await P(page, 'P.bases.list[0].body + "/" + P.bases.list[0].id') as string;
-  await page.locator(`#overlay button[data-a="land"][data-v="${siteId}"]`).click();
+  // The claim card turned into "Your station", and the landing site is badged. Land through that card, not by id.
+  await expect(card(page, 'bclaim')).toHaveCount(0);
+  await expect(page.locator('#overlay .card.yours')).toContainText('Your station:');
+  await expect(page.locator('#overlay .site .tag', { hasText: 'Yours' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('claimed.png') });
+  await page.locator('#overlay .card.yours button[data-a="land"]').click();
+  // Overview: you own it, nothing built yet.
+  await expect(page.locator('#overlay')).toContainText('Owner'); await expect(page.locator('#overlay .tag', { hasText: /^You$/ })).toBeVisible();
+  await expect(page.locator('#overlay')).toContainText('None yet: build the station core on the Holding tab');
+  // Holding tab: the checklist, the core first, and a readable reason when it cannot be afforded yet.
+  await page.evaluate(() => { (window as any).__game.P().credits = 39_265; });
   await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
-  await expect(card(page, 'border', 'core')).toBeEnabled(); await expect(card(page, 'border', 'dock')).toBeDisabled();
-  for (const m of ['core', 'rig', 'market']) { await card(page, 'border', m).click(); }
+  await expect(page.locator('#overlay .steps li')).toHaveCount(4);
+  await expect(page.locator('#overlay .steps li[data-step="1"]')).toHaveAttribute('data-state', 'current');
+  await expect(page.locator('#overlay .first-step')).toContainText('Station core');
+  await expect(page.locator('#overlay .first-step')).toContainText('Need 20,735 more cr (costs 60,000)');
+  await expect(card(page, 'border', 'core')).toBeDisabled();
+  await page.screenshot({ path: info.outputPath('holding-steps.png') });
+  await page.evaluate(() => { (window as any).__game.P().credits = 2_000_000; });
+  await page.locator('#overlay [data-a="tab"][data-v="storage"]').click(); await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
+  await expect(card(page, 'border', 'core')).toBeEnabled(); await expect(card(page, 'border', 'dock')).toBeDisabled(); // the dock needs the core ordered first
+  await card(page, 'border', 'core').click();
+  await expect(page.locator('#overlay .steps li[data-step="1"]')).toHaveAttribute('data-state', 'done');
+  await expect(page.locator('#overlay .steps li[data-step="2"]')).toHaveAttribute('data-state', 'current');
+  for (const m of ['rig', 'market']) { await card(page, 'border', m).click(); }
   await expect(page.locator('#overlay')).toContainText('Materials needed');
   await page.screenshot({ path: info.outputPath('holding-building.png') });
   // Haul: put each needed material in the hold (hauling trips are scripted), press Deliver, let a day pass.

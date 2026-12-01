@@ -44,8 +44,9 @@ import { settleJobs } from '../sim/game/jobs';
 import { assetsView } from './assetsPanel';
 import { initHoldingsActs } from './holdingsActs';
 import { claimCard, holdingView } from './basesPanel';
+import { facilitiesText } from './holdingSteps';
 import { initBasesActs } from './basesActs';
-import { holdingOfSite, isOrbitalSite } from '../sim/game/bases';
+import { holdingAtBody, holdingOfSite, isOrbitalSite } from '../sim/game/bases';
 import { shipyardView, syncTurntable, disposeTurntable } from './shipyard';
 import { rankCard, skillsView, standingView, unlockList } from './progressView';
 import { repTier, REP_TIER_NAME } from '../sim/progression';
@@ -207,13 +208,13 @@ function orbitScreen(): string {
   if (b.kind === 'field') h += btn('Anchor and core-drill', 'drill', '', '', st.drill ? (cargoFree() <= 0 ? 'Hold full' : '') : 'Needs Core Drill');
   if (b.kind === 'derelict') h += btn((P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? 'Picked clean' : 'Board the derelict', 'explore', b.id, 'pri', (P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? ' ' : '');
   h += '</div></div>';
-  if (b.kind === 'planet' || b.kind === 'moon' || b.kind === 'field') h += claimCard(b, 'orbit');
+  if (b.kind === 'planet' || b.kind === 'moon' || b.kind === 'field') h += claimCard(b, 'orbit', holdingAtBody(b.id) ? landBlock(b, b.sites.find(x => x.holding) ?? b.sites[0]) : '');
   if (b.sites.length) {
     h += '<h3>Landing sites</h3>';
     for (const s of b.sites) {
       const blk = landBlock(b, s);
       const svc = s.services.map(x => SVC[x]).join(' · ');
-      h += `<div class="card site"><div><b>${s.name}</b> ${s.faction !== 'none' ? facTag(s.faction) : ''}<div class="dim">${SITE_KIND[s.kind]}${s.services.includes('market') ? ' · ' + ECON[s.econ].name : ''}</div><div class="dim">${svc}</div></div>${btn(s.fee ? `Land · ${s.fee} cr` : 'Land', 'land', s.id, 'pri', blk)}</div>`;
+      h += `<div class="card site"><div><b>${s.name}</b> ${s.holding ? '<span class="tag good">Yours</span>' : s.faction !== 'none' ? facTag(s.faction) : ''}<div class="dim">${SITE_KIND[s.kind]}${s.services.includes('market') ? ' · ' + ECON[s.econ].name : ''}</div><div class="dim">${svc}</div></div>${btn(s.fee ? `Land · ${s.fee} cr` : 'Land', 'land', s.id, 'pri', blk)}</div>`;
     }
   } else if (giant) h += '<p class="dim">No surface. Look for stations in orbit.</p>';
   return frame(b.name, kind, h, btn('Break orbit', 'close', '', 'big'));
@@ -295,14 +296,14 @@ acts.depart = () => {
 };
 
 function tOverview(): string {
-  const s = site; const f = FACTION[s.faction];
+  const s = site; const f = FACTION[s.faction], mine = holdingOfSite(s.id);
   return `<p>${s.desc}</p><div class="card">
-    <div class="row"><span>Authority</span>${facTag(s.faction)}</div>
+    ${mine ? '<div class="row"><span>Owner</span><span class="tag good">You</span></div>' : `<div class="row"><span>Authority</span>${facTag(s.faction)}</div>`}
     ${f ? `<div class="row"><span>Your standing</span><b>${REP_TIER_NAME[repTier(rep(s.faction))]} (${Math.round(rep(s.faction))})</b></div><div class="chipsrow">${unlockList(s.faction, repTier(rep(s.faction))).map(x => `<span class="chip good">${esc(x)}</span>`).join('')}</div>` : ''}
     ${s.services.includes('market') ? `<div class="row"><span>Economy</span><b>${ECON[s.econ].name}</b></div><div class="row"><span>Exports</span><b>${ECON[s.econ].out.map(c => COMMODITY[c].name).join(', ')}</b></div><div class="row"><span>Pays extra for</span><b>${ECON[s.econ].in.map(c => COMMODITY[c].name).join(', ')}</b></div>` : ''}
     <div class="row"><span>Tech level</span><b>${s.tech}</b></div>
-    <div class="row"><span>Facilities</span><b>${s.services.map(x => SVC[x]).join(', ')}</b></div></div>
-    ${f ? `<p class="dim">${f.desc}</p>` : ''}${s.kind === 'wild' ? claimCard(body, 'ground') : ''}${legalCard()}${insuranceCard()}${newsCard()}`;
+    <div class="row"><span>Facilities</span><b>${mine ? esc(facilitiesText(mine)) : s.services.map(x => SVC[x]).join(', ')}</b></div></div>
+    ${f ? `<p class="dim">${f.desc}</p>` : ''}${s.kind === 'wild' ? claimCard(body, 'ground', holdingAtBody(body.id) ? landBlock(body, body.sites.find(x => x.holding) ?? s) : '') : ''}${legalCard()}${insuranceCard()}${newsCard()}`;
 }
 
 /** Customs scan minigame (8.5): what the scan found, and the four ways out. */
