@@ -3,6 +3,7 @@ import { app } from './app';
 import { World, isShip, Ship, Roid } from '../render/scene';
 import { FACTION } from '../content/tables';
 import { Body, galaxy } from '../sim/game/galaxy';
+import { routePlotting } from '../sim/game/navigation';
 import { P } from '../sim/game/state';
 import { approach, galaxyScreen, systemScreen, menuScreen, isOpen } from './panels';
 import { clamp, fmt, hex } from '../core/util';
@@ -286,6 +287,7 @@ function slowUpdate() {
   const n = w.nav, hop = w.nextHop();
   if (n) { css($('navbox'), 'display', 'block'); txt($('n-name'), n.name); txt($('n-sub'), `${dist(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))}${w.autopilot ? ' · AUTOPILOT' : ''}`); }
   else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
+  else if (routePlotting(P.sys, P.routeTo)) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), i18n('route.plotting')); }
   else css($('navbox'), 'display', 'none');
   if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(), s = w.stats, v = w.vfxCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed} · ${s.calls} calls ${(s.triangles / 1000).toFixed(0)}k tri ${s.frameMs.toFixed(1)} ms · fx ${v.particles}/${v.cap}`; })());
   updateCombatHud(); updateFleetHud();

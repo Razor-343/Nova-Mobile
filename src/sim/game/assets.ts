@@ -8,7 +8,8 @@ import { GALAXY_SEED } from '../../content/expand';
 import { RNG, clamp, hashStr } from '../../core/util';
 import { bus } from '../../core/events';
 import { securityOf } from './security';
-import { Site, allSites, findSite, galaxy, route, systemDetail } from './galaxy';
+import { galaxySize, isFarRoute, isScaled, sampleRoute } from './galaxyScale';
+import { Site, allSites, findSite, galaxy, route, routeJumps, systemDetail } from './galaxy';
 import { P, addCargo, addCredits, cargoUsed, computeStats, installBlock, logLine, paxUsed, removeCargo, localPriceMul, unfitBlock } from './state';
 import { tradeQuote } from './economy';
 import { storageBonus } from './bases';
@@ -390,8 +391,8 @@ const oreIn = (sys: number): { id: string; rich: number } | null => {
 /** Days one cycle of a job takes. */
 export function cycleDays(s: OwnedShip, j: { role: JobRole; sys: number; from?: string; to?: string }): number {
   const base = FLEET_ROLE_DEFS.find(d => d.id === j.role)!.cycle;
-  if (j.role === 'hauler' && j.from && j.to) return Math.max(1, 2 * route(sysOfSite(j.from), sysOfSite(j.to)).length + 1);
-  if (j.role === 'miner') return base + 2 * route(s.sys, j.sys).length;
+  if (j.role === 'hauler' && j.from && j.to) return Math.max(1, 2 * routeJumps(sysOfSite(j.from), sysOfSite(j.to)) + 1);
+  if (j.role === 'miner') return base + 2 * routeJumps(s.sys, j.sys);
   return base;
 }
 
@@ -501,7 +502,9 @@ function runCycle(s: OwnedShip, j: NonNullable<OwnedShip['job']>, day: number, r
     const id = j.commodity && from?.cargo[j.commodity] ? j.commodity : from ? Object.keys(from.cargo).sort((x, y) => from.cargo[y] - from.cargo[x] || (x < y ? -1 : 1))[0] : undefined;
     if (!from || !id) { j.done++; j.last = `Day ${day}: nothing to haul at ${siteLabel(j.from!)}.`; return; }
     const taken = Math.min(st.cargo, from.cargo[id]); let n = taken;
-    const lane = route(sysOfSite(j.from!), sysOfSite(j.to!));
+    const a = sysOfSite(j.from!), b = sysOfSite(j.to!);
+    // A far crossing in a huge galaxy is not routed here (the work follows its length): its danger is taken from systems sampled along the coarse chain.
+    const lane = isScaled(galaxySize()) && isFarRoute(a, b) ? sampleRoute(a, b) : route(a, b);
     let note = '';
     if (r.chance(clamp(laneDanger(lane) * 0.35, 0, 0.5) / fx.aim) && !isAwayDay(day)) { // nothing hostile reaches an unattended ship (D1)
       const lost = Math.floor(n * r.range(0.15, 0.5)); n -= lost; dmg(r.range(0.05, 0.2));

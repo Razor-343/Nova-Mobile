@@ -11,8 +11,8 @@ export const LY = { perUnit: 0.06 };
 export const DARK = {
   /** Cell side in map units (36 ly) and the chance a cell holds a dark system: about one dark system per 20 lane systems. */
   cell: 600, chance: 0.7,
-  /** Ids from `idBase` up: idBase + (cx + idOffset) * idStride + (cy + idOffset). */
-  idBase: 1_000_000, idStride: 256, idOffset: 100,
+  /** Ids from `idBase` up: idBase + (cx + idOffset) * idStride + (cy + idOffset). Above every lane id of every galaxy size (a 1,000,000-system real-shaped galaxy numbers sectors by grid cell, so its ids run past 1,000,000). */
+  idBase: 100_000_000, idStride: 256, idOffset: 100,
   /** A dark system keeps at least this many map units from every lane system (the sector generator's minimum is 62). */
   minSeparation: 62,
   danger: [0.7, 1] as [number, number],

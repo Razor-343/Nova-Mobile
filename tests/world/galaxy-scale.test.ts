@@ -35,7 +35,7 @@ describe('A1: 180 is the default and reproduces existing seeds exactly', () => {
     expect(fingerprint()).toBe('1862229720');
     expect(detailDigest([0, 7, 99, 179])).toBe('3522636664');
   });
-  it('lists the four sizes', () => { expect([...GALAXY_SIZES]).toEqual([180, 600, 2000, 10000]); });
+  it('lists the six sizes', () => { expect([...GALAXY_SIZES]).toEqual([180, 600, 2000, 10000, 100000, 1000000]); });
   it('an unknown size falls back to 180', () => { setGalaxySize(777); expect(galaxySize()).toBe(180); expect(galaxy().length).toBe(180); });
   it('switching size and back gives back the identical 180 galaxy', () => { setGalaxySize(600); void galaxy()[5]; setGalaxySize(180); expect(fingerprint()).toBe('1862229720'); });
 });
@@ -111,7 +111,9 @@ describe('B4: route planning across sectors', () => {
   });
   it('plans, hops and fuels a cross-sector route like any other', () => {
     setGalaxySize(10000); const home = homeSystemId(); const far = galaxy().length - 1;
-    const plan = planRoute(home, far, 0.5, 6); expect(plan.jumps).toBeGreaterThan(40); expect(plan.short).toBeGreaterThan(0);
+    let plan = planRoute(home, far, 0.5, 6); expect(plan.plotting, 'the first call does a slice, not the whole route').toBe(true);
+    for (let i = 0; plan.plotting && i < 1000; i++) plan = planRoute(home, far, 0.5, 6); // the map asks again every frame
+    expect(plan.plotting).toBe(false); expect(plan.jumps).toBeGreaterThan(40); expect(plan.short).toBeGreaterThan(0);
     expect(nextHop(home, far)).toBe(plan.chain[0]); expect(nextHop(home, home)).toBe(-1);
   });
   it('180 routes are untouched', () => { expect(route(0, 100)).toEqual(route(0, 100)); expect(route(0, 100).length).toBeGreaterThan(0); });

@@ -8,6 +8,7 @@ import { P } from '../sim/game/state';
 import { galaxy, Body } from '../sim/game/galaxy';
 import type { World } from '../render/scene';
 import { starDetour } from './routeModel';
+import { routePlotting } from '../sim/game/navigation';
 
 let active = false;
 let jumpPoint: Body | null = null;
@@ -25,7 +26,7 @@ export function cancelRoute(world?: World): void {
 export function engageRoute(): string {
   const w = app.world;
   if (P.routeTo === null || P.routeTo === P.sys) return t('route.none');
-  if (w.nextHop() < 0) return t('route.none');
+  if (w.nextHop() < 0 && !routePlotting(P.sys, P.routeTo)) return t('route.none');
   if (P.fuel < w.jumpCost()) return t('route.noFuel');
   active = true; jumpPoint = null; blockedToast = 0; return '';
 }
@@ -45,6 +46,7 @@ export function tickRoute(w: World): void {
   if (!active) return;
   if (w.jumping) return; // spooling; the next system's first frame picks the route up again
   const hop = w.nextHop();
+  if (hop < 0 && routePlotting(P.sys, P.routeTo)) return; // a far route is plotted a slice a frame; wait for it
   if (hop < 0 || P.routeTo === null) { app.toast(t('route.done')); cancelRoute(w); return; }
   if (P.fuel < w.jumpCost()) { app.toast(t('route.noFuel')); cancelRoute(w); return; }
   const p = w.player;
