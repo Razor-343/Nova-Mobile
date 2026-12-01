@@ -253,7 +253,7 @@ describe('crew hook and saves', () => {
     const d = obj('x:3:x0', 5000, 0, {}, { kind: 'anomaly', contactId: '3:x0' }); new SensorSuite().ping(prof(), 0, 0, [d]);
     expect(Object.values(P.looted).every(v => typeof v === 'number')).toBe(true);
     const copy = JSON.parse(JSON.stringify(P)); expect(copy.looted['sn:found:x:3:x0']).toBeGreaterThan(0);
-    expect(SAVE_VERSION).toBe(10); // ISL-62 adds no bump; v9 is the ISL-65 galaxy clock
+    expect(SAVE_VERSION).toBe(11); // ISL-62 adds no bump; v9 is the ISL-65 galaxy clock, v11 the ISL-66 jobs
   });
 });
 
