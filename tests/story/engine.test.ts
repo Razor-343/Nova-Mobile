@@ -19,6 +19,7 @@ import { rivalInstance, rivalEncounter, noteRivalEvent, rivalBehaviour, rivalMem
 import { chainOffers, startChain, chooseChain, chainView, nextChain, onChainFinished } from '../../src/sim/game/chains';
 import { expandChains } from '../../src/content/generators';
 import { STORY_FIXTURE, TEMPLATES_FIXTURE, CAMPAIGN_FIXTURE, RIVALS_FIXTURE } from '../fixtures/story';
+import { setGameDay } from '../../src/sim/clock';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 const reload = () => { const p = migrateSave(JSON.parse(JSON.stringify(P)))!; setPlayer(p); return p; };
@@ -231,7 +232,7 @@ describe('rivals', () => {
   it('a recently met rival waits out the cooldown', () => {
     const sys = galaxy().find(s => systemOwner(s.id) === 'ashen')!.id;
     const day = [...Array(200).keys()].find(d => rivalEncounter(sys, d + 1) === 'cinder')! + 1;
-    P.day = day; noteRivalEvent('cinder', 'met', sys);
+    setGameDay(day); noteRivalEvent('cinder', 'met', sys);
     for (let d = day; d < day + RIVAL_COOLDOWN; d++) expect(rivalEncounter(sys, d)).toBeNull();
   });
 });
@@ -282,7 +283,7 @@ describe('chains', () => {
 
 describe('save v7: the story field', () => {
   it('one migration per version step, and a v6 save gains an empty story with the start codex', () => {
-    expect(SAVE_VERSION).toBe(9); expect(MIGRATIONS.length).toBe(8);
+    expect(SAVE_VERSION).toBe(10); expect(MIGRATIONS.length).toBe(9);
     const v6 = JSON.parse(JSON.stringify(P)); v6.v = 6; delete v6.story;
     expect(migrateRaw(v6)!.story).toEqual(storyDefaults());
     const p = migrateSave(v6)!; expect(p.v).toBe(SAVE_VERSION); expect(p.story).toEqual({ ...storyDefaults(), codex: ['cx_start'] });

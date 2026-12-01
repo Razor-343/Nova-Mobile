@@ -1,3 +1,4 @@
+import { dayAt } from '../../src/sim/clock';
 // ISL-27 integration: saves, the economy (a credit sink until established), crew hooks, codex finds, the assets overview, determinism.
 import { describe, it, expect, afterEach } from 'vitest';
 import { advance, buildNow, claimGround, claimOrbit, newGame, station } from './helpers';
@@ -40,7 +41,7 @@ describe('save v9: the bases section', () => {
   it('a v8 save loads with no holdings (one migration step, nothing lost)', () => {
     newGame(); const raw = JSON.parse(JSON.stringify(P)); raw.v = 8; delete raw.bases;
     expect(MIGRATIONS).toHaveLength(SAVE_VERSION - 1);
-    const p = migrateSave(raw)!; expect(p.v).toBe(SAVE_VERSION); expect(p.bases).toEqual(basesDefaults(p.day)); expect(p.credits).toBe(P.credits);
+    const p = migrateSave(raw)!; expect(p.v).toBe(SAVE_VERSION); expect(p.bases).toEqual(basesDefaults(dayAt(p.gclock.epoch, p.gclock.seen))); expect(p.credits).toBe(P.credits);
     expect(migrateRaw({ ...raw })!.bases).toBeTruthy();
   });
   it('hostile bases data is dropped or clamped: unknown modules and ids, a second holding on one body, negative materials, over-limit lists', () => {

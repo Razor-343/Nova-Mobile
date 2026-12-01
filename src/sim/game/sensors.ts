@@ -16,6 +16,7 @@ import {
 } from '../../content/data/sensors';
 import { hashStr } from '../../core/util';
 import { P } from './state';
+import { gameDay } from '../clock';
 
 // ---------------------------------------------------------------- objects and signatures
 
@@ -122,7 +123,7 @@ export interface PingResult { ok: boolean; msg: string; reach: number; found: st
 
 const store = {
   found: (id: string) => !!P.looted['sn:found:' + id],
-  mark: (id: string) => { if (!P.looted['sn:found:' + id]) P.looted['sn:found:' + id] = P.day || 1; },
+  mark: (id: string) => { if (!P.looted['sn:found:' + id]) P.looted['sn:found:' + id] = gameDay() || 1; },
 };
 /** Objects whose find is kept in the save (the Frontier log): the physical, fixed ones. Ships, wrecks and markers are per visit. */
 const persists = (o: SpaceObject) => !o.moving && o.kind !== 'wreck' && o.kind !== 'mission' && o.kind !== 'station';

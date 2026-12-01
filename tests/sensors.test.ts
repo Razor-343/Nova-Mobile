@@ -13,6 +13,7 @@ import { gatherObjects, registerMissionSites, livePos } from '../src/sim/game/se
 import { contactsIn } from '../src/sim/game/exploration';
 import { galaxy } from '../src/sim/game/galaxy';
 import { detect, emRange } from '../src/sim/ai/sensors';
+import { gameDay } from '../src/sim/clock';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 
@@ -252,7 +253,7 @@ describe('crew hook and saves', () => {
     const d = obj('x:3:x0', 5000, 0, {}, { kind: 'anomaly', contactId: '3:x0' }); new SensorSuite().ping(prof(), 0, 0, [d]);
     expect(Object.values(P.looted).every(v => typeof v === 'number')).toBe(true);
     const copy = JSON.parse(JSON.stringify(P)); expect(copy.looted['sn:found:x:3:x0']).toBeGreaterThan(0);
-    expect(SAVE_VERSION).toBe(9); // ISL-62 adds no bump; v9 is ISL-27's bases section
+    expect(SAVE_VERSION).toBe(10); // ISL-62 adds no bump; v9 is the ISL-65 galaxy clock
   });
 });
 
@@ -323,7 +324,7 @@ describe('the live arena', () => {
   });
   it('accepting a survey contract marks its body at once, with no scan', () => {
     const a = fresh(); const b = a.det.bodies.find(x => x.kind === 'planet')!;
-    P.missions.push({ id: 'm1', type: 'survey', title: 'Survey job', desc: '', faction: 'concord', reward: 1, deadline: P.day + 9, destSys: a.det.sys.id, destName: a.det.sys.name, bodyId: b.id } as any);
+    P.missions.push({ id: 'm1', type: 'survey', title: 'Survey job', desc: '', faction: 'concord', reward: 1, deadline: gameDay() + 9, destSys: a.det.sys.id, destName: a.det.sys.name, bodyId: b.id } as any);
     a.senseNow(); const v = a.sensors.view(a.player.x, a.player.z).find(c => c.id === 'm:m1');
     expect(v).toBeDefined(); expect(v!.resolved && v!.mission && v!.filter === 'mission').toBe(true);
     expect(v!.bodyIdx).toBe(b.idx);

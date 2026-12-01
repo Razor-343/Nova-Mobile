@@ -3,6 +3,7 @@
 import { COMMODITY } from '../content/tables';
 import { BASE_LIMITS, BASE_MODULE, BASE_MODULES, BASE_RULES } from '../content/data/bases';
 import { Body, Site } from '../sim/game/galaxy';
+import { gameDay } from '../sim/clock';
 import { P } from '../sim/game/state';
 import { FLAGSHIP } from '../sim/game/holdings';
 import { crewRoleName, storageCapOf, storageUsed } from '../sim/game/assets';
@@ -31,7 +32,7 @@ export function holdingView(site: Site): string {
   const h = holdingOfSite(site.id); if (!h) return '<p class="dim">This is not one of your holdings.</p>';
   const body = findBody(h.body)!, st = staffOf(h), pw = powerOf(h), rs = runStates(h);
   const used = storageUsed(site.id), cap = storageCapOf(site.id), ore = oreOf(body);
-  const besieged = P.day < h.besiegedUntil;
+  const besieged = gameDay() < h.besiegedUntil;
   let out = `<div class="card"><div class="row"><span>${h.kind === 'station' ? 'Station' : 'Outpost'} on</span><b>${esc(body.name)}</b></div>
     <div class="row"><span>Modules</span><b>${h.modules.length}/${moduleLimit(h)}</b></div>
     <div class="row"><span>Power</span><b class="${pw.draw > pw.supply ? 'warn' : ''}">${pw.draw}/${pw.supply}</b></div>

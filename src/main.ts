@@ -5,6 +5,8 @@ import { World } from './render/scene';
 import { galaxy, route, systemDetail } from './sim/game/galaxy';
 import { LEGACY_SIZE, generatedSectors, homeSystemId, isScaled, setGalaxySize } from './sim/game/galaxyScale';
 import { P, newPlayer } from './sim/game/state';
+import { syncWorld, lastCatchUp, registerWorldHandlers } from './sim/game/worldTick';
+import { formatReal, realMs } from './sim/clock';
 import { loadBest, save, initSaves } from './save/store';
 import { t } from './core/i18n';
 import { initQuality } from './core/quality';
@@ -16,7 +18,6 @@ import { finish } from './sim/game/missions';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
 import { tickRoute } from './ui/routeAuto';
-import { registerWorldHandlers, syncWorld } from './sim/game/worldTick';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -54,8 +55,12 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
     setTimeout(() => app.toast(t('start.welcome', { name: P.name })), 600);
     setTimeout(() => app.toast(t('start.dockHint')), 4200);
   }
-  let last = performance.now();
+  // Reopening a save: the galaxy clock kept running, so the world catches up now (sim/game/worldTick.ts).
+  syncWorld();
+  if (lastCatchUp.away > 0) setTimeout(() => app.toast(t('start.awayReturn', { days: String(lastCatchUp.away), time: formatReal(realMs(lastCatchUp.away)) })), 900);
+  let last = performance.now(), lastSync = last;
   const loop = (now: number) => {
+    if (now - lastSync >= 1000) { lastSync = now; syncWorld(); } // the galaxy day rolls over on the wall clock, not on player actions (ISL-65)
     const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
     if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); const board = takeEncounter(world.arena); if (board) openBoarding(board); }
     requestAnimationFrame(loop);

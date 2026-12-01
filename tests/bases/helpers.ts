@@ -1,3 +1,4 @@
+import { gameDay, advanceGameDays } from '../../src/sim/clock';
 // Shared setup for the ISL-27 suites: a player with money, a body to claim, and crew placed ashore at a holding.
 import '../assets/helpers';
 import { newPlayer, P } from '../../src/sim/game/state';
@@ -12,7 +13,7 @@ import { FACTION } from '../../src/content/tables';
 import { syncWorld } from '../../src/sim/game/worldTick';
 import type { CrewRole } from '../../src/sim/game/holdings';
 
-export const advance = (days: number) => { P.day += days; syncWorld(); };
+export const advance = (days: number) => { advanceGameDays(days); syncWorld(); };
 
 /** The first system (in id order) with a rich landable body that has unclaimed ground, not held by pirates, and a given danger ceiling. */
 export function claimable(skip = 0, maxDanger = 0.2, minDanger = 0): { sys: number; ground: Body; orbit: Body; field: Body | null } {
@@ -31,7 +32,7 @@ export function newGame(credits = 1e7, skip = 0, maxDanger = 0.2, minDanger = 0)
 }
 /** Puts `n` crew of `role` ashore at the holding's site (they are paid like any crew). */
 export function station(h: Holding, role: CrewRole, n = 1, skill = 5): void {
-  for (let i = 0; i < n; i++) P.assets.crew.push({ id: `t${P.assets.nextId++}`, name: `Crew ${role} ${i}`, portrait: 0, role, skill, xp: 0, wage: 0, morale: 70, traits: [], ship: null, at: holdingSiteId(h), hiredDay: P.day, unpaid: 0 });
+  for (let i = 0; i < n; i++) P.assets.crew.push({ id: `t${P.assets.nextId++}`, name: `Crew ${role} ${i}`, portrait: 0, role, skill, xp: 0, wage: 0, morale: 70, traits: [], ship: null, at: holdingSiteId(h), hiredDay: gameDay(), unpaid: 0 });
 }
 /** Delivers the full material list of a module straight into a holding's store. */
 export function stock(h: Holding, id: BaseModuleId, times = 1): void {

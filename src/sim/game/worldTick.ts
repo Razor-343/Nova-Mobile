@@ -1,9 +1,10 @@
 // The world tick (ISL-25 M4). The living galaxy changes only here, one game day at a time: faction war, market events,
 // the weekly bulletin, wingman wages, bounty decay and market-depth recovery. syncWorld() catches up from P.lastTick to
-// P.day (at most TICK.catchUpCap days) and is idempotent, so every code path that moves P.day just calls it.
+// gameDay() (at most TICK.catchUpCap days) and is idempotent, so every code path that moves gameDay() just calls it.
 import { FACTION } from '../../content/tables';
 import { TICK, WAGES, WAR } from '../../content/data/world';
 import { cr } from '../../core/util';
+import { awayCharges, gameDay, isAwayDay, pulse } from '../clock';
 import { bus } from '../../core/events';
 import { galaxy } from './galaxy';
 import { P, addCredits, logLine } from './state';
@@ -19,15 +20,26 @@ import { registerEndgameHandlers } from './endgame';
 import { registerExplorationHandlers } from './exploration';
 import { registerCrewHooks } from './crewHooks';
 
-let ticking = false;
 
-/** Processes every day from P.lastTick+1 to P.day. Idempotent; call after any change to P.day. */
+let ticking = false;
+/** What the last catch-up did: days advanced, days actually simulated, and how many of them were an absence. For the welcome-back note and perf checks. */
+export const lastCatchUp = { days: 0, ticked: 0, away: 0, ms: 0 };
+
+/** Processes every day from P.lastTick+1 to the galaxy day. Idempotent; call whenever the world should be current. */
 export function syncWorld(): void {
-  if (!P || ticking || !(P.day > P.lastTick)) return;
+  if (!P || ticking) return;
+  pulse(); // finds an absence (app closed, tab suspended) before the days are ticked
+  const day = gameDay();
+  if (!(day > P.lastTick)) return;
   ticking = true;
+  const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   try {
-    for (let d = Math.max(P.lastTick + 1, P.day - TICK.catchUpCap + 1); d <= P.day; d++) tickDay(d);
-    P.lastTick = P.day;
+    const from = Math.max(P.lastTick + 1, day - TICK.catchUpCap + 1);
+    let away = 0;
+    for (let d = from; d <= day; d++) { if (isAwayDay(d)) away++; tickDay(d); }
+    lastCatchUp.days = day - P.lastTick; lastCatchUp.ticked = day - from + 1; lastCatchUp.away = away;
+    lastCatchUp.ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
+    P.lastTick = day;
   } finally { ticking = false; }
 }
 
@@ -50,8 +62,11 @@ export const unpaidDays = (id: string) => P.looted[unpaidKey(id)] ?? 0;
 
 /** Pays each wingman's daily wage in fleet order. Credits never go below 0; three unpaid days and the pilot walks. */
 export function payWages(day: number): void {
+  const away = isAwayDay(day);
+  if (away && !awayCharges(day)) return; // on leave: no wage accrues beyond the cap
   for (const w of P.fleet.slice()) {
     if (w.wage <= 0) continue;
+    if (away) { if (P.credits >= w.wage) addCredits(-w.wage); continue; } // on leave: pay what you can, nobody walks
     if (P.credits >= w.wage) { addCredits(-w.wage); delete P.looted[unpaidKey(w.id)]; continue; }
     const n = unpaidDays(w.id) + 1;
     if (n < WAGES.dismissAfter) { P.looted[unpaidKey(w.id)] = n; continue; }

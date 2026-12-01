@@ -9,6 +9,7 @@ import { boardingContent, setBoardingStrengthSource, setMarineLossSink } from '.
 import { setScanStrengthBonus } from './exploration';
 import { FLAGSHIP, crewFx, crewPower } from './holdings';
 import { pushNews } from './news';
+import { gameDay } from '../clock';
 import { P, logLine } from './state';
 
 /** A marine of skill 5 is worth one marine-equivalent in the boarding party. */
@@ -34,13 +35,13 @@ export function marineCasualties(lost: number): string[] {
   const dead: string[] = [];
   const marines = aboard('marine').sort((a, b) => a.skill - b.skill || (a.id < b.id ? -1 : 1));
   const fx = crewFx(P.assets.crew.filter(c => c.ship === FLAGSHIP));
-  const r = new RNG(`marines|${P.day}|${P.kills}|${marines.map(m => m.id).join(',')}|${lost}`);
+  const r = new RNG(`marines|${gameDay()}|${P.kills}|${marines.map(m => m.id).join(',')}|${lost}`);
   for (let i = 0; i < Math.min(Math.round(lost), marines.length); i++) {
     const m = marines[i];
     if (r.next() < fx.casualty) {
       P.assets.crew.splice(P.assets.crew.indexOf(m), 1); dead.push(m.name);
       for (const s of P.assets.ships) if (s.captain === m.id) { s.captain = null; s.role = null; s.job = null; }
-      pushNews({ day: P.day, kind: 'player', text: `${m.name}, ${CREW_ROLE_DEFS.find(d => d.id === m.role)!.name.toLowerCase()} aboard ${P.name}'s ship, was killed in a boarding.` });
+      pushNews({ day: gameDay(), kind: 'player', text: `${m.name}, ${CREW_ROLE_DEFS.find(d => d.id === m.role)!.name.toLowerCase()} aboard ${P.name}'s ship, was killed in a boarding.` });
       logLine(`${m.name} was killed in a boarding`);
     } else m.morale = clamp(m.morale - 15, 0, 100);
   }

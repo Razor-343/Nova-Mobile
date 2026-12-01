@@ -15,6 +15,7 @@ import { galaxy, systemDetail, GALAXY_SEED, type Body } from './galaxy';
 import { P, stats, addCredits, addCargo, logLine } from './state';
 import { gateRegion } from './storyPlaces';
 import { noteFind } from './codex';
+import { gameDay } from '../clock';
 
 // ---------------------------------------------------------------- scan strength
 
@@ -164,14 +165,14 @@ export function investigate(id: string): Finding {
   const roll = (x?: [number, number]) => (x ? r.int(x[0], x[1]) : 0);
   const f: Finding = { ...none(''), ok: true, text: c.def.text };
   f.data = Math.round(roll(pay.data) * (1 + stats().probes * 0.1));
-  f.credits = roll(pay.credits); f.fuel = roll(pay.fuel); f.days = pay.days ?? 0;
+  f.credits = roll(pay.credits); f.fuel = roll(pay.fuel); f.days = 0; // `pay.days` is flavour: no finding can skip the galaxy clock (ISL-65)
   const st = stats();
   if (pay.hull) { f.hull = Math.min(P.hull - 1, Math.round(st.hullMax * pay.hull)); P.hull -= f.hull; }
   P.data += f.data; if (f.credits) addCredits(f.credits);
   if (f.fuel) P.fuel = Math.min(st.fuelMax, P.fuel + f.fuel);
   if (pay.relics) { const want = roll(pay.relics); f.relics = addCargo('relics', want); }
-  P.looted['xp:done:' + id] = P.day;
   noteFind(c.def.id); // codex entry for an anomaly find (ISL-27)
+  P.looted['xp:done:' + id] = gameDay();
   if (pay.reveal) for (const s of withinJumps(c.sys, pay.reveal)) for (const k of contactsIn(s)) if (!seen(k.id) && canResolve(k, PROBE.boost)) { P.looted['xp:seen:' + k.id] = 1; f.revealed.push(k); }
   if (c.def.log) f.log = c.def.log.title;
   addXp(P, 'exploration', XP.scan * (c.def.kind === 'anomaly' ? 4 : 2) + f.data * XP.scanPerCredit);

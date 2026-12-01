@@ -15,6 +15,7 @@ import { gateRegion } from './storyPlaces';
 import { codexView, noteFind } from './codex';
 import { voidStorm, stormDrain } from './exploration';
 import type { Arena, SimShip } from './arena';
+import { gameDay } from '../clock';
 
 // ---------------------------------------------------------------- unlock
 
@@ -58,7 +59,7 @@ const shKey = (week: number, sys: number) => `xp:sh:${week}:${sys}`;
 export const strongholdCleared = (s: StrongholdSite): boolean => !!P.looted[shKey(s.week, s.sys)];
 
 /** The live stronghold in `sysId` today, or null: the endgame must be open, the rank met and this week's one not cleared. */
-export function activeStronghold(sysId: number, day = P.day): StrongholdSite | null {
+export function activeStronghold(sysId: number, day = gameDay()): StrongholdSite | null {
   if (!endgameUnlocked()) return null;
   const s = strongholdsOfWeek(weekOf(day)).find(x => x.sys === sysId);
   return s && !strongholdCleared(s) && rankOf(P) >= s.def.rank ? s : null;
@@ -66,7 +67,7 @@ export function activeStronghold(sysId: number, day = P.day): StrongholdSite | n
 
 export interface BoardRow { site: StrongholdSite; name: string; sysName: string; rankOk: boolean; cleared: boolean; trophy: boolean; }
 /** This week's board for the UI. Empty while the endgame is locked. */
-export function strongholdBoard(day = P.day): BoardRow[] {
+export function strongholdBoard(day = gameDay()): BoardRow[] {
   if (!endgameUnlocked()) return [];
   return strongholdsOfWeek(weekOf(day)).map(site => ({ site, name: site.def.name, sysName: galaxy()[site.sys].name, rankOk: rankOf(P) >= site.def.rank, cleared: strongholdCleared(site), trophy: !!P.looted['xp:trophy:' + site.def.id] }));
 }
@@ -80,7 +81,7 @@ export function claimStronghold(s: StrongholdSite): StrongholdReward | null {
   const credits = Math.round(r.credits * (first ? 1 : STRONGHOLD_REPEAT_PAY));
   addCredits(credits);
   const relics = addCargo('relics', r.relics);
-  if (first) P.looted['xp:trophy:' + s.def.id] = P.day;
+  if (first) P.looted['xp:trophy:' + s.def.id] = gameDay();
   addXp(P, 'combat', r.xp);
   logLine(`Cleared ${s.def.name}${first ? `, won the ${r.trophy}` : ''}.`);
   return { credits, relics, xp: r.xp, trophy: first ? r.trophy : null };
@@ -126,7 +127,7 @@ export function strongholdShipDestroyed(a: Arena, s: SimShip): void {
 /** Arena step hook (twice a second): void storms drain the player's shields in the gate region. `dt` is seconds per call. */
 export function voidStormStep(a: Arena, dt: number): void {
   if (!P.story || !gateRegion().includes(a.det.sys.id)) return;
-  const k = voidStorm(a.det.sys.id, P.day); if (k <= 0) return;
+  const k = voidStorm(a.det.sys.id, gameDay()); if (k <= 0) return;
   if (!P.story.codex.includes('fd_void_storm')) noteFind('void-storm'); // codex entry for flying into a storm (ISL-27)
   const p = a.player; if (p.st.shieldMax <= 0 || p.dead) return;
   p.shield = Math.max(VOID_STORM.minShield, p.shield - stormDrain(k, p.st.shieldMax, dt));
@@ -160,7 +161,7 @@ export function goalViews(): GoalView[] {
 export function claimGoal(id: string): string | null {
   if (!endgameUnlocked()) return null;
   const v = goalViews().find(x => x.def.id === id); if (!v || !v.met || v.claimed) return null;
-  P.looted['xp:goal:' + id] = P.day; addCredits(v.def.credits);
+  P.looted['xp:goal:' + id] = gameDay(); addCredits(v.def.credits);
   logLine(`Collection goal complete: ${v.def.title}.`);
   return `${v.def.title}: +${v.def.credits.toLocaleString('en')} cr.`;
 }

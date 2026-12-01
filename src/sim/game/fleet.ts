@@ -6,6 +6,7 @@ import { RNG, clamp, hashStr } from '../../core/util';
 import { MAX_FLEET, NEWS_CAP, WING_ORDERS, WingOrder, Wingman } from './living';
 import { P, addCredits, computeStats, logLine } from './state';
 import { escortCeiling, wingmanCap, wingmanBlock, wingmanHired, wingmanKill } from '../progression';
+import { gameDay } from '../clock';
 
 export { MAX_FLEET, WING_ORDERS };
 export type { WingOrder, Wingman };
@@ -46,7 +47,7 @@ export function wingmanHulls(faction: string, tech: number): ShipDef[] {
 }
 
 /** Candidates at a site for the current 3-day epoch: same site and epoch always give the same people. */
-export function candidates(site: { id: string; faction: string; tech: number }, day: number = P.day, count = 3): Candidate[] {
+export function candidates(site: { id: string; faction: string; tech: number }, day: number = gameDay(), count = 3): Candidate[] {
   const epoch = Math.floor(day / EPOCH_DAYS), r = new RNG(`${site.id}|wing|${epoch}`);
   const hulls = wingmanHulls(site.faction, site.tech);
   const out: Candidate[] = [];
@@ -65,7 +66,7 @@ export function candidates(site: { id: string; faction: string; tech: number }, 
 export const PORTRAITS = 12;
 
 const addNews = (text: string): void => {
-  P.news.unshift({ day: P.day, kind: 'player', text });
+  P.news.unshift({ day: gameDay(), kind: 'player', text });
   if (P.news.length > NEWS_CAP) P.news.length = NEWS_CAP;
 };
 
@@ -84,7 +85,7 @@ export function hire(c: Candidate): { ok: boolean; msg: string } {
   const why = hireBlock(c); if (why) return { ok: false, msg: why };
   addCredits(-c.fee);
   P.fleet.push({ id: c.id, name: c.name, portrait: c.portrait, skill: c.skill, wage: c.wage, line: c.line, faction: c.faction, ship: c.ship, mods: c.mods.slice(),
-    hull: c.hullMax, xp: 0, kills: 0, level: 1, order: 'defend', hiredDay: P.day });
+    hull: c.hullMax, xp: 0, kills: 0, level: 1, order: 'defend', hiredDay: gameDay() });
   logLine(`Hired ${c.name} (${SHIP[c.ship].name})`);
   // Command XP once per pilot: dismissing and re-signing the same candidate is not a way to farm it.
   const key = 'hire|' + c.id; if (!P.taken[key]) { P.taken[key] = 1; wingmanHired(P); }

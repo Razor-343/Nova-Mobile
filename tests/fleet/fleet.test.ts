@@ -9,6 +9,7 @@ import { migrateSave } from '../../src/save/migrate';
 import { SHIP } from '../../src/content/tables';
 import { SITE } from './helpers';
 import { escortCeiling } from '../../src/sim/progression';
+import { gameDay } from '../../src/sim/clock';
 
 (globalThis as { localStorage?: unknown }).localStorage ??= { getItem: () => null, setItem() { }, removeItem() { } };
 beforeEach(() => { newPlayer('Tester', 0); P.credits = 1e6; });
@@ -42,7 +43,7 @@ describe('hire, dismiss, cap', () => {
     const [c] = candidates(SITE, 1), cr = P.credits;
     expect(hire(c).ok).toBe(true);
     expect(P.credits).toBe(cr - c.fee);
-    const w = P.fleet[0]; expect(w).toMatchObject({ id: c.id, name: c.name, order: 'defend', level: 1, xp: 0, kills: 0, hull: hullMaxOf(w), hiredDay: P.day });
+    const w = P.fleet[0]; expect(w).toMatchObject({ id: c.id, name: c.name, order: 'defend', level: 1, xp: 0, kills: 0, hull: hullMaxOf(w), hiredDay: gameDay() });
     expect(hireBlock(c)).toMatch(/Already/); expect(hire(c).ok).toBe(false);
     expect(dismiss(c.id).ok).toBe(true); expect(P.fleet).toHaveLength(0); expect(dismiss(c.id).ok).toBe(false);
   });

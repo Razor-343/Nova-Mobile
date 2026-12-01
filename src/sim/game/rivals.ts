@@ -11,6 +11,7 @@ import { P, rep } from './state';
 import { emptyRivalMemory } from './storyState';
 import { story, rivalDef } from './storyContent';
 import { systemOwner } from './war';
+import { gameDay } from '../clock';
 
 export interface RivalInstance {
   id: string; def: RivalDef; seed: number;
@@ -46,7 +47,7 @@ export function noteRivalEvent(id: string, ev: RivalEvent, sysId: number = P.sys
   if (m.killed) return m;
   if (ev === 'killed') m.killed = true; else m[ev] += 1;
   m.grudge = clamp(m.grudge + GRUDGE[ev], -100, 100);
-  m.lastSys = sysId; m.lastDay = P.day;
+  m.lastSys = sysId; m.lastDay = gameDay();
   P.story.rivals[id] = m;
   return m;
 }

@@ -15,6 +15,7 @@ import { BASE_LIMITS, BASE_MODULE, BASE_RULES, BaseModuleDef, BaseModuleId, Base
 import { GALAXY_SEED } from '../../content/expand';
 import { RNG, clamp, hashStr } from '../../core/util';
 import { Body, Site, SysDetail, findBody, galaxy, systemDetail, undisturbedPrice } from './galaxy';
+import { gameDay } from '../clock';
 import { P, addCredits, computeStats, logLine } from './state';
 import { pushNews } from './news';
 import { Holding, BaseModuleState } from './baseTypes';
@@ -90,7 +91,7 @@ export function berthsOf(h: Holding): number {
   return n;
 }
 /** Power budget: supply from the claim and built, undamaged generators; draw from every built consumer. */
-export function powerOf(h: Holding, day: number = P.day): { supply: number; draw: number } {
+export function powerOf(h: Holding, day: number = gameDay()): { supply: number; draw: number } {
   let supply = BASE_RULES.basePower, draw = 0;
   for (const m of h.modules) { if (m.state !== 'built' || m.downUntil > day) continue; const p = def(m).power; if (p > 0) supply += p; else draw -= p; }
   return { supply, draw };
@@ -99,7 +100,7 @@ export function powerOf(h: Holding, day: number = P.day): { supply: number; draw
  * Which built modules run today. Modules are served in the order they were built: each needs power left in the budget and
  * its crew roles free among the staff. A damaged module is offline; a module without staff or power says why.
  */
-export function runStates(h: Holding, day: number = P.day): RunState[] {
+export function runStates(h: Holding, day: number = gameDay()): RunState[] {
   const pool: Partial<Record<BaseRole, number>> = {};
   for (const c of staffOf(h).crew) { const r = c.role as BaseRole; pool[r] = (pool[r] ?? 0) + 1; }
   let power = BASE_RULES.basePower;
@@ -118,8 +119,8 @@ export function runStates(h: Holding, day: number = P.day): RunState[] {
   }
   return out;
 }
-const runningOf = (h: Holding, id: BaseModuleId, day: number = P.day): RunState[] => runStates(h, day).filter(r => r.mod.id === id && r.running);
-export const defenceOf = (h: Holding, day: number = P.day): number => {
+const runningOf = (h: Holding, id: BaseModuleId, day: number = gameDay()): RunState[] => runStates(h, day).filter(r => r.mod.id === id && r.running);
+export const defenceOf = (h: Holding, day: number = gameDay()): number => {
   let n = RAID.watch * staffOf(h).crew.length;
   for (const r of runStates(h, day)) if (r.running) n += def(r.mod).defence ?? 0;
   return n + patrolsAt(h.sys).length * RAID.patrolShip;
@@ -162,10 +163,10 @@ export function claim(b: Body, mode: 'ground' | 'orbit'): Result {
   const why = claimBlock(b, mode); if (why) return fail(why);
   const cost = claimCost(b); spend(cost);
   const id = `h${P.bases.nextId++}`, kind: Holding['kind'] = mode === 'ground' ? 'outpost' : 'station';
-  const h: Holding = { id, name: holdingName(b, P.bases.nextId, kind), sys: b.sysId, body: b.id, mode, kind, since: P.day, modules: [], sell: true, besiegedUntil: 0, raidsHeld: 0, raidsLost: 0, last: 'Claim staked.' };
+  const h: Holding = { id, name: holdingName(b, P.bases.nextId, kind), sys: b.sysId, body: b.id, mode, kind, since: gameDay(), modules: [], sell: true, besiegedUntil: 0, raidsHeld: 0, raidsLost: 0, last: 'Claim staked.' };
   P.bases.list.push(h); syncDiff(); touchBases();
   logLine(`Claimed ${b.name}: ${h.name}`);
-  pushNews({ day: P.day, kind: 'player', text: `${P.name} stakes a claim on ${b.name}: ${h.name}.`, sys: b.sysId });
+  pushNews({ day: gameDay(), kind: 'player', text: `${P.name} stakes a claim on ${b.name}: ${h.name}.`, sys: b.sysId });
   return ok(`${h.name} claimed for ${cost.toLocaleString()} cr.`);
 }
 const spend = (n: number): void => { addCredits(-n); P.bases.ledger.spent += n; };
@@ -311,7 +312,7 @@ const findSiteOf = (h: Holding): Site | null => { const b = systemDetail(h.sys).
 // ------------------------------------------------------------------ raids
 
 /** The daily chance a raid is mounted against `h` (before the roll). */
-export function raidChance(h: Holding, day: number = P.day): number {
+export function raidChance(h: Holding, day: number = gameDay()): number {
   const sys = galaxy()[h.sys];
   let c = RAID.base + sys.danger * RAID.dangerMul + stockValue(h) * RAID.richMul;
   if (FACTION[systemOwner(h.sys)]?.pirate) c *= RAID.pirateMul;

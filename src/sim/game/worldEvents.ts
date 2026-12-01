@@ -8,6 +8,7 @@ import { activeSystems, galaxySize, isScaled, onGalaxyReset } from './galaxyScal
 import { WorldEvent, WorldEventKind } from './living';
 import { P } from './state';
 import { pushNews } from './news';
+import { gameDay } from '../clock';
 
 let inhabited: number[] | null = null;
 onGalaxyReset(() => { inhabited = null; });
@@ -18,7 +19,7 @@ const inhabitedSystems = () => isScaled(galaxySize()) ? activeSystems(P?.sys ?? 
 const active = (e: WorldEvent, day: number) => e.start <= day && e.until >= day;
 
 /** Events active in `sysId` on `day` (today by default). */
-export function eventsIn(sysId: number, day = P?.day ?? 0): WorldEvent[] {
+export function eventsIn(sysId: number, day = gameDay()): WorldEvent[] {
   return P ? P.worldEvents.filter(e => e.sys === sysId && active(e, day)) : [];
 }
 

@@ -55,21 +55,21 @@ test('claim, build, haul, staff, produce and sell: the station loop through the 
     await page.evaluate(({ id, q }) => { (window as any).__game.P().cargo = { [id]: q }; }, { id, q: Math.min(20, need[id]) });
     await page.locator('#overlay [data-a="tab"][data-v="storage"]').click(); await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
     await card(page, 'bdeliver').first().click();
-    await page.evaluate(() => { const g = (window as any).__game; g.P().day += 1; g.syncWorld(); });
+    await page.evaluate(async () => { const g = (window as any).__game; (await import('/src/sim/clock.ts')).advanceGameDays(1); g.syncWorld(); });
   }
-  await page.evaluate(() => { const g = (window as any).__game; g.P().day += 9; g.syncWorld(); });
+  await page.evaluate(async () => { const g = (window as any).__game; (await import('/src/sim/clock.ts')).advanceGameDays(9); g.syncWorld(); });
   expect(await P(page, 'P.bases.list[0].modules.every((m) => m.state === "built")')).toBe(true);
   // Staff: crew aboard the ship, stationed with one click each.
   await page.evaluate(() => {
     const P = (window as any).__game.P();
-    for (const role of ['engineer', 'engineer', 'quartermaster']) P.assets.crew.push({ id: 'e2e-' + P.assets.nextId++, name: role, portrait: 0, role, skill: 5, xp: 0, wage: 30, morale: 70, traits: [], ship: 'flag', at: P.bases.list[0].body + '/' + P.bases.list[0].id, hiredDay: P.day, unpaid: 0 });
+    for (const role of ['engineer', 'engineer', 'quartermaster']) P.assets.crew.push({ id: 'e2e-' + P.assets.nextId++, name: role, portrait: 0, role, skill: 5, xp: 0, wage: 30, morale: 70, traits: [], ship: 'flag', at: P.bases.list[0].body + '/' + P.bases.list[0].id, hiredDay: P.lastTick, unpaid: 0 });
   });
   await page.locator('#overlay [data-a="tab"][data-v="storage"]').click(); await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
   while (await card(page, 'bstaff').count()) await card(page, 'bstaff').first().click();
   await expect(page.locator('#overlay')).toContainText('Running');
   // Produce and trade.
   const before = await P(page, 'P.bases.ledger.earned') as number;
-  for (let i = 0; i < 20; i++) await page.evaluate(() => { const g = (window as any).__game; g.P().day += 1; g.syncWorld(); });
+  for (let i = 0; i < 20; i++) await page.evaluate(async () => { const g = (window as any).__game; (await import('/src/sim/clock.ts')).advanceGameDays(1); g.syncWorld(); });
   expect(await P(page, 'P.bases.ledger.earned') as number).toBeGreaterThan(before);
   await page.locator('#overlay [data-a="tab"][data-v="storage"]').click(); await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
   await page.screenshot({ path: info.outputPath('holding-running.png') });

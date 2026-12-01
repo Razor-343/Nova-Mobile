@@ -1,3 +1,4 @@
+import { gameDay, advanceGameDays } from '../../src/sim/clock';
 // ISL-27: the build-to-trade loop through the same action table the Holding tab's buttons use (initBasesActs), with the panel markup
 // checked at each step. The browser version of this loop is e2e/bases.spec.ts.
 import { describe, it, expect } from 'vitest';
@@ -45,7 +46,7 @@ describe('claim -> build -> haul -> staff -> produce -> trade, by the UI actions
     expect(h.modules.every(m => m.state === 'built')).toBe(true);
     // 4. nobody runs it yet; station crew from the ship
     html = holdingView(site); expect(html).toMatch(/needs 1 engineer/);
-    for (const role of ['engineer', 'engineer', 'quartermaster'] as const) P.assets.crew.push({ id: `c${P.assets.nextId++}`, name: role, portrait: 0, role, skill: 5, xp: 0, wage: 30, morale: 70, traits: [], ship: FLAGSHIP, at: site.id, hiredDay: P.day, unpaid: 0 });
+    for (const role of ['engineer', 'engineer', 'quartermaster'] as const) P.assets.crew.push({ id: `c${P.assets.nextId++}`, name: role, portrait: 0, role, skill: 5, xp: 0, wage: 30, morale: 70, traits: [], ship: FLAGSHIP, at: site.id, hiredDay: gameDay(), unpaid: 0 });
     expect(holdingView(site)).toMatch(/data-a="bstaff"/);
     for (const cm of P.assets.crew.slice()) u.acts.bstaff(cm.id);
     expect(P.assets.crew.every(x => x.ship === null && x.at === site.id)).toBe(true);

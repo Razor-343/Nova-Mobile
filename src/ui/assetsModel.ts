@@ -3,6 +3,7 @@
 import { COMMODITY, FACTION, MODULE, SHIP } from '../content/tables';
 import { FLEET_ROLE_DEFS, STORAGE } from '../content/data/crew';
 import { findSite, galaxy } from '../sim/game/galaxy';
+import { gameDay } from '../sim/clock';
 import { P, computeStats, shipValue } from '../sim/game/state';
 import { FLAGSHIP } from '../sim/game/holdings';
 import { crewRoleName, ownedShipValue, siteLabel, storageCapOf, storageUsed, rentPerDay, sysOfSite } from '../sim/game/assets';
@@ -70,7 +71,7 @@ export function buildAssets(): AssetsSummary {
   for (const h of P.bases.list) {  // ISL-27: outposts and stations; their stores are listed under the holding's own site
     const built = h.modules.filter(m => m.state === 'built').length, rs = runStates(h).filter(r => r.running).length;
     add(siteLoc(holdingSiteId(h)), 'outpost', h.kind === 'station' ? `Station: ${h.name}` : `Outpost: ${h.name}`,
-      `${built}/${h.modules.length} modules built, ${rs} running · ${staffOf(h).crew.length} staff${P.day < h.besiegedUntil ? ' · besieged' : ''}${h.last ? ' · ' + h.last : ''}`, holdingValue(h));
+      `${built}/${h.modules.length} modules built, ${rs} running · ${staffOf(h).crew.length} staff${gameDay() < h.besiegedUntil ? ' · besieged' : ''}${h.last ? ' · ' + h.last : ''}`, holdingValue(h));
   }
 
   const locations = [...locs.values()].filter(l => l.lines.length);

@@ -12,13 +12,14 @@ import { AMMO_COST } from '../../content/data/world';
 import { perkFx, repUnlocks, moduleAccess, addXp } from '../progression';
 import { XP } from '../../content/data/progression';
 import { noteRelicSale, noteScan, noteCodex } from './codex';
+import { gameDay } from '../clock';
 
 /** Multiplier the site faction's reputation tier puts on what the player buys there (1 at unaligned sites). */
 const tierMul = (faction: string) => (FACTION[faction] ? repUnlocks(rep(faction)).priceMul : 1);
 
 /** One tonne bought at `site` with the market pushed by `v` t: the depth price, the faction's tier discount or markup, and the Trade buy perk. */
 export function buyUnit(site: Site, id: string, v: number): number {
-  return Math.max(1, Math.round(priceAt(site, id, P.day, v) * tierMul(site.faction) * perkFx(P).buy));
+  return Math.max(1, Math.round(priceAt(site, id, gameDay(), v) * tierMul(site.faction) * perkFx(P).buy));
 }
 /**
  * One tonne sold to `site` with the market pushed by `v` t: 7% less for goods it stocks, plus the Trade sell perk. For
@@ -26,21 +27,21 @@ export function buyUnit(site: Site, id: string, v: number): number {
  */
 export function sellUnit(site: Site, id: string, v: number): number {
   const inStock = stock(site).includes(id);
-  const pr = Math.round(priceAt(site, id, P.day, v) * (inStock ? 0.93 : 1) * perkFx(P).sell);
+  const pr = Math.round(priceAt(site, id, gameDay(), v) * (inStock ? 0.93 : 1) * perkFx(P).sell);
   return Math.max(1, inStock ? Math.min(pr, buyUnit(site, id, v) - 1) : pr);
 }
 
 /** What the player pays for the next tonne at `site`. */
-export function buyPrice(site: Site, id: string): number { return buyUnit(site, id, depthValue(site, id, P.day)); }
+export function buyPrice(site: Site, id: string): number { return buyUnit(site, id, depthValue(site, id, gameDay())); }
 /** What `site` pays the player for a tonne at today's depth (the market's spot price). */
-export function sellPrice(site: Site, id: string): number { return sellUnit(site, id, depthValue(site, id, P.day)); }
+export function sellPrice(site: Site, id: string): number { return sellUnit(site, id, depthValue(site, id, gameDay())); }
 
 /**
  * Prices a trade of up to `qty` t tonne by tonne, walking market depth (10.2): each tonne bought raises the next
  * tonne's price, each tonne sold lowers it. Buying stops at `budget`. Returns the tonnes and the total.
  */
 export function tradeQuote(site: Site, id: string, qty: number, side: 'buy' | 'sell', budget = Infinity): { n: number; total: number } {
-  let v = depthValue(site, id, P.day), total = 0, n = 0;
+  let v = depthValue(site, id, gameDay()), total = 0, n = 0;
   // A bought tonne is priced before it leaves the market, a sold tonne after it arrives, so buying a lot and selling
   // it straight back walks the same prices and can never come out ahead.
   for (; n < qty; n++) {
@@ -82,7 +83,7 @@ export function averagePrice(cid: string, day: number): number {
   avgCache.set(key, avg); return avg;
 }
 /** The galaxy average price, or null until the player has the Trade III perk (Market Sense). */
-export function knownAveragePrice(cid: string): number | null { return perkFx(P).avgPrice ? averagePrice(cid, P.day) : null; }
+export function knownAveragePrice(cid: string): number | null { return perkFx(P).avgPrice ? averagePrice(cid, gameDay()) : null; }
 
 /**
  * Records a survey scan of `bodyId` at scanner level `scan` worth `value` cr of data. Only a better scan than before
