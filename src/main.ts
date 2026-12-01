@@ -61,16 +61,20 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
   syncWorld();
   if (lastCatchUp.away > 0) setTimeout(() => app.toast(t('start.awayReturn', { days: String(lastCatchUp.away), time: formatReal(realMs(lastCatchUp.away)) })), 900);
   let last = performance.now(), lastSync = last;
+  let stopped = false;
   const loop = (now: number) => {
+    if (stopped) return;
     if (now - lastSync >= 1000) { lastSync = now; syncWorld(); } // the galaxy day rolls over on the wall clock, not on player actions (ISL-65)
     const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
     if (!world.paused) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); const board = takeEncounter(world.arena); if (board) openBoarding(board); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
+  /** Test teardown: stops the render loop and releases the WebGL context, so a software-GL page with a huge canvas closes promptly. */
+  const stop = () => { stopped = true; const r = world.renderer; r.dispose(); r.forceContextLoss(); };
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld }; // debug handle, dev server only
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop }; // debug handle, dev server only
 };
 
 // Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.

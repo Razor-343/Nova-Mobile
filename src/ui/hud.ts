@@ -344,7 +344,13 @@ function safeInset() {
 let insetCache = EDGE_INSET, insetAt = 0;
 /** Blocks edge indicators must not land on: status, menu, radar and button cluster. Re-measured about once a second. */
 let blocks: Rect[] = [];
-const SAFE_GAP_MIN = 24;
+const SAFE_GAP_MIN = 24, SAFE_FIT_MIN = 110;
+/** A free gap thinner than SAFE_FIT_MIN is widened about its middle (within `whole`): the fitted camera height grows without bound as the gap thins, so a HUD reflow of a few px swung it by a factor of two and swamped the player's zoom. */
+function roomy(g: Rect, whole: Rect): Rect {
+  const grow = (lo: number, hi: number, wl: number, wh: number) => { const m = (lo + hi) / 2, half = Math.max((hi - lo) / 2, SAFE_FIT_MIN / 2); return [Math.max(wl, m - half), Math.min(wh, m + half)]; };
+  const [l, r] = grow(g.l, g.r, whole.l, whole.r), [t, b] = grow(g.t, g.b, whole.t, whole.b);
+  return { l, t, r, b };
+}
 function measureBlocks() {
   blocks = hudBlocks(14);
   // The camera steers the ship centre, so pad by the ring radius: the ring then clears every HUD block, not just the ship's centre point.
@@ -353,7 +359,8 @@ function measureBlocks() {
   // On a crowded screen safeRect gives up and returns the whole inset screen: steer into the largest free gap instead, so the ring still clears the HUD.
   const whole = { l: area.l, t: area.t, r: window.innerWidth - area.r, b: window.innerHeight - area.b };
   const full = safe.l === whole.l && safe.t === whole.t && safe.r === whole.r && safe.b === whole.b;
-  w.safeRect = full ? largestGap(whole, cam, SAFE_GAP_MIN) ?? safe : safe;
+  const gap = full ? largestGap(whole, cam, SAFE_GAP_MIN) : null;
+  w.safeRect = gap ? roomy(gap, whole) : safe;
 }
 
 function drawMarkers() {

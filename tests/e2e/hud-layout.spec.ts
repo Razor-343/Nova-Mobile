@@ -77,7 +77,11 @@ const STATES: State[] = [
 
 // The software (swiftshader) renderer keeps drawing a big canvas until its page is closed. Blank it, then close it before the next test's browser.newContext, which
 // otherwise starved and hit the fixture timeout twice at 2552x1351 in CI.
-test.afterEach(async ({ page }) => { await page.goto('about:blank').catch(() => { }); await page.close().catch(() => { }); });
+// Before that, stop the render loop and drop the WebGL context so the GPU process has nothing left to tear down (it hung in browserContext.close at 2552x1351).
+test.afterEach(async ({ page }) => {
+  await page.evaluate(() => (window as any).__game?.stop?.()).catch(() => { });
+  await page.goto('about:blank').catch(() => { }); await page.close().catch(() => { });
+});
 
 for (const vp of VIEWPORTS) for (const st of STATES) {
   test(`HUD layout: ${st.name} @ ${vp.name}`, async ({ page }, info) => {
