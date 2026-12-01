@@ -639,7 +639,9 @@ export function lazyGalaxy(): Sys[] {
 /** Systems that matter for per-day simulation: the whole galaxy up to 2,000 systems, the player's sector and its neighbours at Galaxy size. */
 export function activeSectors(centreSys: number): number[] {
   if (size <= 2000) return Array.from({ length: sectorCount() }, (_, i) => i);
-  const si = sectorOf(Math.max(0, Math.min(idLimit() - 1, centreSys)));
+  // a dark system (second id space) is simulated around the sector it lies in; real-shaped ids can leave holes, so a position with no sector falls back to the last id
+  const dark = centreSys >= extraFrom ? extra(centreSys) : undefined, at = dark ? sectorAtPoint(dark.x, dark.y) : -1;
+  const si = at >= 0 ? at : sectorOf(Math.max(0, Math.min(idLimit() - 1, centreSys)));
   return [si, ...neighbourSectors(si)].sort((a, b) => a - b);
 }
 export function activeSystems(centreSys: number): Sys[] {
