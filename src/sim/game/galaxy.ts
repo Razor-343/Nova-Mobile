@@ -184,7 +184,11 @@ export function weighted<T extends { w: number }>(r: RNG, arr: T[]): T {
 
 export function sysDist(a: Sys, b: Sys) { return Math.hypot(a.x - b.x, a.y - b.y); }
 
-/** Shortest route by number of jumps. Returns system ids excluding the start. */
+/**
+ * Shortest route by number of jumps, excluding the start. Exact at every size up to 10,000 systems and between nearby systems at any size.
+ * Between systems more than HIERARCHICAL_GAP sectors apart in a 100,000 or 1,000,000-system galaxy it is near-shortest, not proven shortest
+ * (a sector-level chain, then an exact search inside its corridor; measured against breadth-first search in tests/world/galaxy-scale-large.test.ts).
+ */
 export function route(from: number, to: number): number[] {
   if (isScaled(galaxySize())) return routeScaled(from, to);
   const g = galaxy(); const prev = new Map<number, number>([[from, -1]]); const q = [from];
