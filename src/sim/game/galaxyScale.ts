@@ -686,6 +686,8 @@ export interface RoutePlan {
   lastExpanded: number; expanded: number; chainExpanded: number;
   /** The search in progress (the coarse chain first, then the exact A*); gone when done. */
   search: Search | null; coarse: Coarse | null;
+  /** Work in progress between slices: the corridor being built from the chain, and the path being read back from the finished search. */
+  build: { corridor: Set<number>; at: number } | null; trace: { path: number[]; at: number; x: number } | null;
 }
 interface Search { g: Map<number, number>; prev: Map<number, number>; heap: MinHeap; done: Set<number>; corridor: ReadonlySet<number> | undefined; best: number }
 /** Every planning call expands at most this many systems (the coarse chain: sectors, as many as the chain is long), at every galaxy size. */
@@ -695,7 +697,7 @@ const isFar = (from: number, to: number) => isRealShape(size) && sectorGap(secto
 
 /** Starts a plan: the coarse chain for far routes, then the first slice of the exact search. */
 export function plotRoute(from: number, to: number): RoutePlan {
-  const plan: RoutePlan = { from, to, chain: [], path: [], plotting: false, lastExpanded: 0, expanded: 0, chainExpanded: 0, search: null, coarse: null };
+  const plan: RoutePlan = { from, to, chain: [], path: [], plotting: false, lastExpanded: 0, expanded: 0, chainExpanded: 0, search: null, coarse: null, build: null, trace: null };
   if (from === to || !validId(from) || !validId(to)) return plan;
   plan.plotting = true;
   if (isFar(from, to)) plan.coarse = coarseSearch(sectorOf(from), sectorOf(to)); else beginExact(plan, undefined);
@@ -706,17 +708,32 @@ function beginExact(plan: RoutePlan, corridor: ReadonlySet<number> | undefined):
   plan.search.heap.push([hOf(plan.from, plan.to), plan.from]);
 }
 
-/** Runs the next slice of plotting (the coarse chain, then the exact search; a no-op once plotting has ended). Returns the nodes expanded by the call, at most SLICE_NODES. */
+/**
+ * Runs the next slice of plotting (the coarse chain, the corridor, the exact search, then reading the path back; a no-op once plotting has ended).
+ * Every phase counts its units (sector pops, corridor sectors added, system expansions, path hops written) toward one budget, so a call does at
+ * most SLICE_NODES units of work whatever the route length. Returns the units done by the call.
+ */
 export function extendRoute(plan: RoutePlan): number {
   plan.lastExpanded = 0;
   let n = 0;
-  if (plan.coarse) { // level one: the chain of sectors (each call, either this or the exact search runs, never more than SLICE_NODES together)
+  if (plan.coarse) { // level one: the chain of sectors
     const c = plan.coarse, before = c.done.size, chain = coarseStep(c, SLICE_NODES); n = c.done.size - before; plan.chainExpanded += n;
-    if (chain) {
-      plan.coarse = null; plan.chain = chain; let corridor: Set<number> | undefined;
-      if (chain.length) { corridor = new Set<number>(chain); for (const si of chain) for (const m of sectorsInRing(si, CORRIDOR_RING)) corridor.add(m); }
-      beginExact(plan, corridor);
+    if (chain) { plan.coarse = null; plan.chain = chain; if (chain.length) plan.build = { corridor: new Set<number>(), at: 0 }; else beginExact(plan, undefined); }
+    plan.lastExpanded = n; plan.expanded += n; return n;
+  }
+  if (plan.build) { // the corridor: the ring around each chain sector, a few chain sectors per call
+    const b = plan.build, chain = plan.chain;
+    while (b.at < chain.length) {
+      const ring = sectorsInRing(chain[b.at], CORRIDOR_RING); if (n && n + ring.length + 1 > SLICE_NODES) break;
+      b.corridor.add(chain[b.at]); for (const m of ring) b.corridor.add(m); n += ring.length + 1; b.at++;
     }
+    if (b.at >= chain.length) { plan.build = null; beginExact(plan, b.corridor); }
+    plan.lastExpanded = n; plan.expanded += n; return n;
+  }
+  if (plan.trace) { // the path, read back from the target one slice of hops at a time (written in place, so nothing is shifted or reversed)
+    const t = plan.trace, s = plan.search!;
+    while (t.at >= 0 && n < SLICE_NODES) { t.path[t.at--] = t.x; t.x = s.prev.get(t.x)!; n++; }
+    if (t.at < 0) { plan.path = t.path; plan.trace = null; plan.plotting = false; plan.search = null; }
     plan.lastExpanded = n; plan.expanded += n; return n;
   }
   const s = plan.search;
@@ -724,7 +741,7 @@ export function extendRoute(plan: RoutePlan): number {
   const to = plan.to;
   while (s.heap.size && n < SLICE_NODES) {
     const [, c] = s.heap.pop(); if (s.done.has(c)) continue; s.done.add(c); n++;
-    if (c === to) { const path: number[] = []; for (let x = to; x !== plan.from; x = s.prev.get(x)!) path.unshift(x); plan.path = path; plan.plotting = false; plan.search = null; break; }
+    if (c === to) { const len = s.g.get(to)!; plan.trace = { path: new Array<number>(len), at: len - 1, x: to }; break; }
     if (hOf(c, to) < hOf(s.best, to)) s.best = c;
     const gc = s.g.get(c)!;
     for (const m of linksOf(c)) {
@@ -733,7 +750,7 @@ export function extendRoute(plan: RoutePlan): number {
       s.g.set(m, gn); s.prev.set(m, c); s.heap.push([gn + hOf(m, to), m]);
     }
   }
-  if (plan.search && !s.heap.size) { // the corridor held no route (never expected: the chain is made of gate lanes): search the whole graph, still in slices
+  if (plan.search && !plan.trace && !s.heap.size) { // the corridor held no route (never expected: the chain is made of gate lanes): search the whole graph, still in slices
     if (s.corridor) { s.corridor = undefined; s.g = new Map([[plan.from, 0]]); s.prev = new Map([[plan.from, -1]]); s.heap = new MinHeap(); s.done = new Set(); s.heap.push([hOf(plan.from, to), plan.from]); }
     else { plan.plotting = false; plan.search = null; }
   }
@@ -755,6 +772,17 @@ export function resolveRoute(plan: RoutePlan): number[] { while (plan.plotting) 
 
 /** The complete route, resolved synchronously: bounded work for near routes, but a far crossing takes as long as it takes. Not for interactive code. */
 export function routeScaled(from: number, to: number): number[] { return resolveRoute(plotRoute(from, to)); }
+/**
+ * A bounded stand-in for a far route's systems, for callers that only need what the route passes through (danger, not the hops): the two ends
+ * and one system in each of up to `count` sectors spread evenly along the coarse chain. Needs only the coarse level (a few hundred sector pops).
+ */
+export function sampleRoute(from: number, to: number, count = 8): number[] {
+  const chain = sectorChain(sectorOf(from), sectorOf(to)).chain; const out = new Set<number>([from, to]);
+  for (let k = 1; k <= count && chain.length > 2; k++) {
+    const si = chain[Math.floor(k * (chain.length - 1) / (count + 1))]; out.add(si * SECTOR_SYSTEMS + (from % SECTOR_SYSTEMS));
+  }
+  return [...out].filter(validId);
+}
 /** Whether a route between these two systems is planned hierarchically (far apart in a real-shaped galaxy) and so is a plot, not a lookup. */
 export const isFarRoute = (from: number, to: number): boolean => validId(from) && validId(to) && isFar(from, to);
 
@@ -810,7 +838,7 @@ function coarseSearch(a: number, b: number): Coarse {
 function coarseStep(c: Coarse, budget: number): number[] | null {
   for (let n = 0; c.heap.size; ) {
     const [, s] = c.heap.pop(); if (c.done.has(s)) continue; c.done.add(s);
-    if (s === c.goal) { const path: number[] = []; for (let x = s; x !== -1; x = c.prev.get(x)!) path.unshift(x); return path; }
+    if (s === c.goal) { const path: number[] = []; for (let x = s; x !== -1; x = c.prev.get(x)!) path.push(x); return path.reverse(); }
     for (const m of neighbourSectors(s, false)) { const gn = c.cost.get(s)! + 1 + 0.02 * c.stray(m); if (gn >= (c.cost.get(m) ?? Infinity)) continue; c.cost.set(m, gn); c.prev.set(m, s); c.heap.push([gn + c.h(m), m]); }
     if (++n >= budget) return null;
   }

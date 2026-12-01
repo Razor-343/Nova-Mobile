@@ -1,3 +1,4 @@
+import { securityOf } from '../../src/sim/game/security';
 // Galaxies beyond 10,000 systems (ISL-84): the 100,000 "Expanse" and the 1,000,000 "Milky Way". The design rule under test: cost scales with
 // what the player has visited or changed, never with the size of the galaxy, so each check here touches a bounded part of a 1M galaxy.
 import { describe, it, expect, afterEach } from 'vitest';
@@ -5,7 +6,7 @@ import { hashStr, RNG } from '../../src/core/util';
 import { galaxy, route, routeJumps, systemDetail } from '../../src/sim/game/galaxy';
 import {
   GALAXY_SIZES, LEGACY_SIZE, MAX_LANE_REAL, SECTOR_SYSTEMS, armCount, armName, armOfRegion, armOfSector, armSectorCount, coarseOwner, generatedSectors, homeSystemId, isRealShape,
-  linksOf, mapExtent, neighbourSectors, regionCount, regionName, regionOfSector, sectorBounds, sectorCount, sectorName, sectorOf, sectorRoute, sectorSummary, sectorSystems, SLICE_NODES, plotRoute, extendRoute, routeScaled, routeEstimate, planFor, isFarRoute, HIERARCHICAL_GAP,
+  linksOf, mapExtent, neighbourSectors, regionCount, regionName, regionOfSector, sectorBounds, sectorCount, sectorName, sectorOf, sectorRoute, sectorSummary, sectorSystems, SLICE_NODES, plotRoute, extendRoute, routeScaled, sampleRoute, routeEstimate, planFor, isFarRoute, HIERARCHICAL_GAP,
   sectorsOfRegion, setGalaxySize, probeRealGrid, idLimit, isSector, sectorsInRect, sectorGrid, cellAt, cellX, cellY, storyPool, systemAt, systemName, regionSummary, regionCentreX, regionCentreY, sectorAtPoint, LY_PER_UNIT, unitsToLy, discRadiusUnits, storyCentre,
 } from '../../src/sim/game/galaxyScale';
 import { BASE_NAMES, NAME_SPACE, uniqueBaseName, uniqueSystemName } from '../../src/sim/game/galaxyNames';
@@ -207,6 +208,11 @@ describe('routes at 100,000 and 1,000,000 systems: bounded work per call (ISL-11
       console.log(`ROUTE ${size}: ${rt.length} jumps (estimate ${routeEstimate(plotRoute(home, far))}) in ${calls} calls, ${plan.expanded} nodes in all, largest call ${worstCall} nodes, plotting call ${first.lastExpanded} nodes`);
     }, 300_000);
   }
+  it('a far crossing keeps a bounded, non-empty set of systems to take danger from (fleet hauling), all of them real systems', () => {
+    setGalaxySize(1_000_000); const home = homeSystemId(), far = farthestSector() * SECTOR_SYSTEMS + 5;
+    const s = sampleRoute(home, far); expect(s.length).toBeGreaterThan(3); expect(s.length).toBeLessThanOrEqual(10); expect(s).toContain(home); expect(s).toContain(far);
+    expect(s.some(id => securityOf(id) < 1), 'some sampled system carries risk').toBe(true);
+  }, 60_000);
   it('near routes (within 4 sectors) plot in the same bounded calls and are exact; the estimate before plotting ends is within a factor of two', () => {
     setGalaxySize(1_000_000); const home = homeSystemId(), r = new RNG('near1m');
     for (let i = 0; i < 6; i++) { const to = Math.min(idLimit() - 1, home + r.int(5, 900)); if (!isFarRoute(home, to) && to !== home) { const { plan, worstCall } = plotInSlices(home, to); expect(worstCall).toBeLessThanOrEqual(SLICE_NODES); expect(plan.path.length).toBeGreaterThan(0); } }
