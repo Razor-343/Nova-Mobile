@@ -715,7 +715,7 @@ function galaxyRender(): string {
   const known = seen || s.links.some(l => P.visited.includes(l));
   const cost = app.world.jumpCost(), plan = planRoute(P.sys, s.id, cost, P.fuel), here = s.id === P.sys;
   const chain = plan.legs.length ? `<div class="gchain"><b>${t('map.chain')}</b>${plan.legs.map(l => `<div class="leg${l.left < -1e-9 ? ' out' : ''}">${t('map.leg', { from: esc(g[l.from].name), to: esc(g[l.to].name), fuel: fx(l.fuel), left: fx(Math.max(0, l.left)) })}</div>`).join('')}</div>` : '';
-  const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.jumps} jump${plan.jumps === 1 ? '' : 's'} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
+  const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.plotting ? '~' : ''}${plan.jumps} jump${plan.jumps === 1 ? '' : 's'}${plan.plotting ? ` · ${t('route.plotting')}` : ''} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
   const targets = campaignTargets().filter(x => x.sys === s.id).map(x => `<div class="dim pay">${esc(x.title)}: ${esc(x.text)}</div>`).join('');
   const secWarn = routeSecWarn(plan.legs);
   const short = plan.short > 0 ? `<div class="warn">${t('map.short', { n: fx(plan.short) })}</div>` : '';
@@ -752,7 +752,10 @@ function galaxyDraw() {
   const sx = (wx: number) => (wx - gv.x) * gv.k + W / 2, sy = (wy: number) => (wy - gv.y) * gv.k + H / 2;
   const cost = app.world.jumpCost(), reach = reachable(P.sys, cost, P.fuel);
   const bm = gopt.trade ? bestMargin(P.sys, gameDay(), 3, new Set(reach.keys())) : null;
-  const plan = P.routeTo !== null && P.routeTo !== P.sys ? planRoute(P.sys, P.routeTo, cost, P.fuel) : null;
+  const planOf = (to: number | null) => to !== null && to !== P.sys ? planRoute(P.sys, to, cost, P.fuel) : null;
+  let plan = planOf(P.routeTo);
+  // a far crossing is plotted a slice per frame (ISL-117): keep drawing until it is known, then redraw the panel with the real jump count
+  let selPlan = gsel !== P.routeTo && gsel >= 0 ? planOf(gsel) : null;
   const visited = new Set(P.visited), targets = campaignTargets();
   const dests = new Set([...P.missions.map(m => m.destSys), ...targets.map(t => t.sys)]);
   // Labels that always show, at every zoom: the player, the selection, the route target, mission targets and the best trade run.
@@ -760,9 +763,10 @@ function galaxyDraw() {
   const named = (id: number | null | undefined, name?: string) => { if (id != null && id >= 0 && !pri.has(id)) pri.set(id, name ?? g[id].name); };
   named(P.sys); named(gsel); named(P.routeTo); named(bm?.toSys); for (const m of P.missions) named(m.destSys, m.destName); for (const ct of targets) named(ct.sys);
   const vis: Sys[] = [], secs: number[] = [], built = new Set<number>();
-  let raf = 0;
+  let raf = 0, wasPlotting = false;
   const kick = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!c.isConnected) return; buildNext(12); draw(); }); };
   const draw = () => {
+    if (plan?.plotting) plan = planOf(P.routeTo); if (selPlan?.plotting) selPlan = planOf(gsel); // one more slice each frame
     const t0 = performance.now(), k = gv.k, mix = systemMix(k), grow = smooth(DOT_K, ICON_K, k);
     x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H); x.textAlign = 'center';
     mapLabels.reset(W, H);
@@ -826,6 +830,7 @@ function galaxyDraw() {
     }
     x.globalAlpha = 1;
     for (const [id, name] of pri) { x.fillStyle = id === gsel ? '#fff' : id === P.sys ? '#e8eefc' : 'rgba(200,215,240,0.85)'; haloText(x, name, sx(posX(id)), sy(posY(id)) - off); }
+    if (plan?.plotting || selPlan?.plotting) { wasPlotting = true; kick(); } else if (wasPlotting) { wasPlotting = false; refresh(); }
     if (more) kick();
   };
   draw();

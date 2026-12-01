@@ -8,7 +8,7 @@ import { GALAXY_SEED } from '../../content/expand';
 import { RNG, clamp, hashStr } from '../../core/util';
 import { bus } from '../../core/events';
 import { securityOf } from './security';
-import { Site, allSites, findSite, galaxy, route, systemDetail } from './galaxy';
+import { Site, allSites, findSite, galaxy, route, routeJumps, systemDetail } from './galaxy';
 import { P, addCargo, addCredits, cargoUsed, computeStats, installBlock, logLine, paxUsed, removeCargo, localPriceMul, unfitBlock } from './state';
 import { tradeQuote } from './economy';
 import { storageBonus } from './bases';
@@ -379,8 +379,8 @@ const oreIn = (sys: number): { id: string; rich: number } | null => {
 /** Days one cycle of a job takes. */
 export function cycleDays(s: OwnedShip, j: { role: JobRole; sys: number; from?: string; to?: string }): number {
   const base = FLEET_ROLE_DEFS.find(d => d.id === j.role)!.cycle;
-  if (j.role === 'hauler' && j.from && j.to) return Math.max(1, 2 * route(sysOfSite(j.from), sysOfSite(j.to)).length + 1);
-  if (j.role === 'miner') return base + 2 * route(s.sys, j.sys).length;
+  if (j.role === 'hauler' && j.from && j.to) return Math.max(1, 2 * routeJumps(sysOfSite(j.from), sysOfSite(j.to)) + 1);
+  if (j.role === 'miner') return base + 2 * routeJumps(s.sys, j.sys);
   return base;
 }
 

@@ -605,7 +605,7 @@ export const sectorBuilt = (si: number) => sectors.has(si);
 
 function resetScale(): void {
   grid = null; regionMembers.clear(); layouts.clear(); sectors.clear(); summaryCache.clear(); ownerCache.clear(); borderCache.clear(); seatsBySector.clear(); seatsDone.clear(); copies.clear(); adjCache.clear();
-  allNames = null; hierarchyNames.clear(); proxy = null;
+  allNames = null; hierarchyNames.clear(); proxy = null; planned.clear();
 }
 
 // ---------------------------------------------------------------- the lazy systems array
@@ -662,71 +662,169 @@ function sectorGap(a: number, b: number): number { return Math.max(Math.abs(cell
 export const HIERARCHICAL_GAP = 4;
 
 /**
- * Shortest route in jumps across sectors. Up to the 10,000-system galaxy, and for nearby pairs at any size, this is A* over the lazy lane
- * graph with an admissible straight-line heuristic, so the result is exactly a shortest route. Between far sectors of a real-shaped
- * galaxy the search is hierarchical (`routeHierarchical`): an A* over the sector grid picks a chain of sectors, then the same exact A*
- * runs inside that chain and its neighbours, so a 800-jump crossing of the Milky Way touches a few hundred sectors, not thousands.
+ * Route contract (Technical Director ruling, ISL-117, which is the authority for this; docs/galaxy-scale.md):
+ *  - every hop is a lane, and a route is always found when one exists (the galaxy is connected);
+ *  - routes whose ends are within HIERARCHICAL_GAP (4) sectors of each other, and every route up to the 10,000-system galaxy, are exactly
+ *    shortest (A* over the lazy lane graph with an admissible straight-line heuristic);
+ *  - between far sectors of a real-shaped galaxy the route is near-shortest: on sampled far pairs at least 90% are exactly shortest and
+ *    the worst is at most 1.05 times the breadth-first length. The corridor is a ring of 3 sectors around the coarse chain.
+ *
+ * Planning is time-sliced so that no single call does work that depends on the length of the route. `plotRoute` finds the coarse sector
+ * chain (a few hundred sector pops at most) and starts the exact search; `extendRoute` runs the next slice of it, at most SLICE_NODES
+ * system expansions, the same at every galaxy size. The plan says `plotting` until the search ends. Until then anything that shows a jump
+ * count uses `routeEstimate`, which needs only the coarse level.
  */
-export function routeScaled(from: number, to: number): number[] {
-  if (from === to || !validId(from) || !validId(to)) return [];
-  if (isRealShape(size) && sectorGap(sectorOf(from), sectorOf(to)) > HIERARCHICAL_GAP) return routeHierarchical(from, to);
-  return aStar(from, to) ?? [];
+export interface RoutePlan {
+  from: number; to: number;
+  /** Coarse level: the chain of 4-adjacent sectors from the start's sector to the target's (empty for near routes). */
+  chain: number[];
+  /** Exact level: the route, excluding `from`, every hop a lane. Empty while `plotting` and when no route exists. */
+  path: number[];
+  /** True until the exact search has ended. */
+  plotting: boolean;
+  /** Nodes expanded by the most recent call, and by all calls; `chainExpanded` is the sectors popped finding the coarse chain (once, in `plotRoute`). */
+  lastExpanded: number; expanded: number; chainExpanded: number;
+  /** The search in progress (the coarse chain first, then the exact A*); gone when done. */
+  search: Search | null; coarse: Coarse | null;
+}
+interface Search { g: Map<number, number>; prev: Map<number, number>; heap: MinHeap; done: Set<number>; corridor: ReadonlySet<number> | undefined; best: number }
+/** Every planning call expands at most this many systems (the coarse chain: sectors, as many as the chain is long), at every galaxy size. */
+export const SLICE_NODES = 800;
+
+const isFar = (from: number, to: number) => isRealShape(size) && sectorGap(sectorOf(from), sectorOf(to)) > HIERARCHICAL_GAP;
+
+/** Starts a plan: the coarse chain for far routes, then the first slice of the exact search. */
+export function plotRoute(from: number, to: number): RoutePlan {
+  const plan: RoutePlan = { from, to, chain: [], path: [], plotting: false, lastExpanded: 0, expanded: 0, chainExpanded: 0, search: null, coarse: null };
+  if (from === to || !validId(from) || !validId(to)) return plan;
+  plan.plotting = true;
+  if (isFar(from, to)) plan.coarse = coarseSearch(sectorOf(from), sectorOf(to)); else beginExact(plan, undefined);
+  extendRoute(plan); return plan;
+}
+function beginExact(plan: RoutePlan, corridor: ReadonlySet<number> | undefined): void {
+  plan.search = { g: new Map([[plan.from, 0]]), prev: new Map([[plan.from, -1]]), heap: new MinHeap(), done: new Set(), corridor, best: plan.from };
+  plan.search.heap.push([hOf(plan.from, plan.to), plan.from]);
 }
 
+/** Runs the next slice of plotting (the coarse chain, then the exact search; a no-op once plotting has ended). Returns the nodes expanded by the call, at most SLICE_NODES. */
+export function extendRoute(plan: RoutePlan): number {
+  plan.lastExpanded = 0;
+  let n = 0;
+  if (plan.coarse) { // level one: the chain of sectors (each call, either this or the exact search runs, never more than SLICE_NODES together)
+    const c = plan.coarse, before = c.done.size, chain = coarseStep(c, SLICE_NODES); n = c.done.size - before; plan.chainExpanded += n;
+    if (chain) {
+      plan.coarse = null; plan.chain = chain; let corridor: Set<number> | undefined;
+      if (chain.length) { corridor = new Set<number>(chain); for (const si of chain) for (const m of sectorsInRing(si, CORRIDOR_RING)) corridor.add(m); }
+      beginExact(plan, corridor);
+    }
+    plan.lastExpanded = n; plan.expanded += n; return n;
+  }
+  const s = plan.search;
+  if (!s) return 0;
+  const to = plan.to;
+  while (s.heap.size && n < SLICE_NODES) {
+    const [, c] = s.heap.pop(); if (s.done.has(c)) continue; s.done.add(c); n++;
+    if (c === to) { const path: number[] = []; for (let x = to; x !== plan.from; x = s.prev.get(x)!) path.unshift(x); plan.path = path; plan.plotting = false; plan.search = null; break; }
+    if (hOf(c, to) < hOf(s.best, to)) s.best = c;
+    const gc = s.g.get(c)!;
+    for (const m of linksOf(c)) {
+      if (s.corridor && !s.corridor.has(sectorOf(m))) continue;
+      const gn = gc + 1; if (gn >= (s.g.get(m) ?? Infinity)) continue;
+      s.g.set(m, gn); s.prev.set(m, c); s.heap.push([gn + hOf(m, to), m]);
+    }
+  }
+  if (plan.search && !s.heap.size) { // the corridor held no route (never expected: the chain is made of gate lanes): search the whole graph, still in slices
+    if (s.corridor) { s.corridor = undefined; s.g = new Map([[plan.from, 0]]); s.prev = new Map([[plan.from, -1]]); s.heap = new MinHeap(); s.done = new Set(); s.heap.push([hOf(plan.from, to), plan.from]); }
+    else { plan.plotting = false; plan.search = null; }
+  }
+  plan.lastExpanded = n; plan.expanded += n; return n;
+}
+/** Search weight on the straight-line heuristic: lanes run at about 190 units, MAX_LANE is 450, so a weight of 2 is still below the real cost per unit. */
+const HEUR_WEIGHT = 2;
+const hOf = (id: number, to: number) => Math.hypot(px(id) - px(to), py(id) - py(to)) / maxLane() * HEUR_WEIGHT;
+
+/** Progress of plotting, 0..1: how far the best system reached is along the way to the target (for a "plotting" display). */
+export function plotProgress(plan: RoutePlan): number {
+  if (!plan.plotting) return 1;
+  if (!plan.search) return 0;
+  const d0 = hOf(plan.from, plan.to) || 1; return Math.max(0, Math.min(0.99, 1 - hOf(plan.search.best, plan.to) / d0));
+}
+
+/** The whole exact route, resolved slice by slice (tests and non-interactive callers; interactive code uses `plotRoute` and `extendRoute`). */
+export function resolveRoute(plan: RoutePlan): number[] { while (plan.plotting) extendRoute(plan); return plan.path; }
+
+/** The complete route, resolved synchronously: bounded work for near routes, but a far crossing takes as long as it takes. Not for interactive code. */
+export function routeScaled(from: number, to: number): number[] { return resolveRoute(plotRoute(from, to)); }
+/** Whether a route between these two systems is planned hierarchically (far apart in a real-shaped galaxy) and so is a plot, not a lookup. */
+export const isFarRoute = (from: number, to: number): boolean => validId(from) && validId(to) && isFar(from, to);
+
 /**
- * Coarse level: a chain of existing sectors between two sectors, A* over the sector grid with 4-neighbour steps only (the generator
- * guarantees gate lanes between 4-adjacent sectors, so every chain is a real route; a diagonal step may have no lane). A small cost for
- * straying from the straight line keeps the chain straight instead of an arbitrary staircase.
+ * Jump count of a plan: exact when plotting has ended, otherwise a coarse estimate from the straight-line distance (the coarse chain
+ * is a staircase of sectors, so it is not used for length). Near routes finish in their first call, so this is only ever an estimate for far routes.
  */
-export function sectorRoute(a: number, b: number): number[] {
-  const ax = cellX(a), ay = cellY(a), bx = cellX(b), by = cellY(b); const len = Math.hypot(bx - ax, by - ay) || 1;
+export function routeEstimate(plan: RoutePlan): number {
+  if (!plan.plotting) return plan.path.length;
+  return Math.ceil(Math.hypot(px(plan.from) - px(plan.to), py(plan.from) - py(plan.to)) * JUMPS_PER_UNIT);
+}
+/** Jumps per map unit of straight-line distance along a typical far route (median of sampled far pairs at 100k: 0.0097). */
+const JUMPS_PER_UNIT = 1 / 105;
+
+/** `routeEstimate` for a pair of systems, without a search. Exact for 0 and 1 jumps only. */
+export function estimateJumps(from: number, to: number): number {
+  if (from === to || !validId(from) || !validId(to)) return 0;
+  return Math.max(1, Math.ceil(Math.hypot(px(from) - px(to), py(from) - py(to)) * JUMPS_PER_UNIT));
+}
+
+const planned = new Map<number, RoutePlan>();
+const PLANNED_CAP = 6;
+/**
+ * The plan for getting from `from` to `to`, for callers that ask again every frame (autopilot, HUD, map). Reuses the plan in progress and
+ * runs one more slice of it each time it is asked while it is still plotting; once done, `from` moving along the path drops what was flown.
+ * A few plans are kept (by target), so the map and the autopilot do not restart each other's.
+ */
+export function planFor(from: number, to: number): RoutePlan {
+  const p = planned.get(to);
+  if (p) {
+    if (p.plotting && p.from === from) { extendRoute(p); return p; }
+    if (!p.plotting) {
+      if (from === p.from) return p;
+      const at = p.path.indexOf(from); if (at >= 0) { p.path = p.path.slice(at + 1); p.from = from; return p; }
+    }
+    planned.delete(to);
+  }
+  const q = plotRoute(from, to); planned.set(to, q);
+  if (planned.size > PLANNED_CAP) planned.delete(planned.keys().next().value!);
+  return q;
+}
+/** Whether the plan for this trip is still being plotted (false when there is none or it is done). */
+export const isPlotting = (from: number, to: number): boolean => { const p = planned.get(to); return !!p && p.plotting && p.from === from; };
+
+function coarseSearch(a: number, b: number): Coarse {
+  const ax = cellX(a), ay = cellY(a), bx = cellX(b), by = cellY(b), len = Math.hypot(bx - ax, by - ay) || 1;
   const stray = (si: number) => Math.abs((bx - ax) * (cellY(si) - ay) - (by - ay) * (cellX(si) - ax)) / len;
-  const h = (si: number) => Math.abs(cellX(si) - bx) + Math.abs(cellY(si) - by);
-  const cost = new Map<number, number>([[a, 0]]); const prev = new Map<number, number>([[a, -1]]); const heap = new MinHeap(); heap.push([h(a), a]); const done = new Set<number>();
-  while (heap.size) {
-    const [, c] = heap.pop(); if (done.has(c)) continue; done.add(c);
-    if (c === b) { const path: number[] = []; for (let x = b; x !== -1; x = prev.get(x)!) path.unshift(x); return path; }
-    for (const n of neighbourSectors(c, false)) { const gn = cost.get(c)! + 1 + 0.02 * stray(n); if (gn >= (cost.get(n) ?? Infinity)) continue; cost.set(n, gn); prev.set(n, c); heap.push([gn + h(n), n]); }
+  const h = (si: number) => COARSE_WEIGHT * (Math.abs(cellX(si) - bx) + Math.abs(cellY(si) - by));
+  const c: Coarse = { cost: new Map([[a, 0]]), prev: new Map([[a, -1]]), heap: new MinHeap(), done: new Set(), goal: b, stray, h };
+  c.heap.push([h(a), a]); return c;
+}
+/** Runs up to `budget` sector pops; returns the chain when the goal is reached, [] when the sectors run out, null when it needs another slice. */
+function coarseStep(c: Coarse, budget: number): number[] | null {
+  for (let n = 0; c.heap.size; ) {
+    const [, s] = c.heap.pop(); if (c.done.has(s)) continue; c.done.add(s);
+    if (s === c.goal) { const path: number[] = []; for (let x = s; x !== -1; x = c.prev.get(x)!) path.unshift(x); return path; }
+    for (const m of neighbourSectors(s, false)) { const gn = c.cost.get(s)! + 1 + 0.02 * c.stray(m); if (gn >= (c.cost.get(m) ?? Infinity)) continue; c.cost.set(m, gn); c.prev.set(m, s); c.heap.push([gn + c.h(m), m]); }
+    if (++n >= budget) return null;
   }
   return [];
 }
-
-/**
- * Fine level: the exact A* inside the corridor of the coarse chain (the chain and the sectors around it). The route found may bend into
- * sectors the chain only touched, so the corridor is widened to everything the route passes and the search repeated until the route
- * stops improving (at most a few rounds). Falls back to the unrestricted search if the corridor holds no route at all.
- */
-function routeHierarchical(from: number, to: number): number[] {
-  const chain = sectorRoute(sectorOf(from), sectorOf(to)); const corridor = new Set<number>(chain);
-  for (const si of chain) for (const n of sectorsInRing(si, CORRIDOR_RING)) corridor.add(n);
-  let best = aStar(from, to, corridor);
-  for (let round = 0; best && round < CORRIDOR_ROUNDS; round++) {
-    let grew = false;
-    for (const id of best) for (const n of sectorsInRing(sectorOf(id), 1)) if (!corridor.has(n)) { corridor.add(n); grew = true; }
-    if (!grew) break;
-    const next = aStar(from, to, corridor); if (next && next.length < best.length) best = next;
-  }
-  return best ?? aStar(from, to) ?? [];
+interface Coarse { cost: Map<number, number>; prev: Map<number, number>; heap: MinHeap; done: Set<number>; goal: number; stray: (si: number) => number; h: (si: number) => number }
+/** A slight weight on the sector heuristic keeps the coarse search to the line between the ends instead of the whole rectangle of equal staircases. */
+const COARSE_WEIGHT = 1.02;
+function sectorChain(a: number, b: number): { chain: number[]; expanded: number } {
+  const c = coarseSearch(a, b); const chain = coarseStep(c, Infinity) ?? []; return { chain, expanded: c.done.size };
 }
-const CORRIDOR_RING = 3, CORRIDOR_ROUNDS = 6;
+export const sectorRoute = (a: number, b: number): number[] => sectorChain(a, b).chain;
 
-function aStar(from: number, to: number, corridor?: ReadonlySet<number>): number[] | null {
-  const gx = px(to), gy = py(to), lane = maxLane(); const h = (id: number) => Math.hypot(px(id) - gx, py(id) - gy) / lane;
-  const g = new Map<number, number>([[from, 0]]); const prev = new Map<number, number>([[from, -1]]);
-  const heap = new MinHeap(); heap.push([h(from), from]);
-  const done = new Set<number>();
-  while (heap.size) {
-    const [, c] = heap.pop(); if (done.has(c)) continue; done.add(c);
-    if (c === to) { const path: number[] = []; for (let x = to; x !== from; x = prev.get(x)!) path.unshift(x); return path; }
-    const gc = g.get(c)!;
-    for (const n of linksOf(c)) {
-      if (corridor && !corridor.has(sectorOf(n))) continue;
-      const gn = gc + 1; if (gn >= (g.get(n) ?? Infinity)) continue;
-      g.set(n, gn); prev.set(n, c); heap.push([gn + h(n), n]);
-    }
-  }
-  return null;
-}
+const CORRIDOR_RING = 3;
 
 // ---------------------------------------------------------------- summary-level simulation (far regions)
 

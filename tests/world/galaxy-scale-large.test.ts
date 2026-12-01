@@ -2,10 +2,10 @@
 // what the player has visited or changed, never with the size of the galaxy, so each check here touches a bounded part of a 1M galaxy.
 import { describe, it, expect, afterEach } from 'vitest';
 import { hashStr, RNG } from '../../src/core/util';
-import { galaxy, route, systemDetail } from '../../src/sim/game/galaxy';
+import { galaxy, route, routeJumps, systemDetail } from '../../src/sim/game/galaxy';
 import {
   GALAXY_SIZES, LEGACY_SIZE, MAX_LANE_REAL, SECTOR_SYSTEMS, armCount, armName, armOfRegion, armOfSector, armSectorCount, coarseOwner, generatedSectors, homeSystemId, isRealShape,
-  linksOf, mapExtent, neighbourSectors, regionCount, regionName, regionOfSector, sectorBounds, sectorCount, sectorName, sectorOf, sectorRoute, sectorSummary, sectorSystems,
+  linksOf, mapExtent, neighbourSectors, regionCount, regionName, regionOfSector, sectorBounds, sectorCount, sectorName, sectorOf, sectorRoute, sectorSummary, sectorSystems, SLICE_NODES, plotRoute, extendRoute, routeScaled, routeEstimate, planFor, isFarRoute, HIERARCHICAL_GAP,
   sectorsOfRegion, setGalaxySize, probeRealGrid, idLimit, isSector, sectorsInRect, sectorGrid, cellAt, cellX, cellY, storyPool, systemAt, systemName, regionSummary, regionCentreX, regionCentreY, sectorAtPoint, LY_PER_UNIT, unitsToLy, discRadiusUnits, storyCentre,
 } from '../../src/sim/game/galaxyScale';
 import { BASE_NAMES, NAME_SPACE, uniqueBaseName, uniqueSystemName } from '../../src/sim/game/galaxyNames';
@@ -172,28 +172,55 @@ describe('routes at 100,000 systems match breadth-first search', () => {
       const a = randomId(r), d = bfsFrom(size, a);
       for (let m = 0; m < 14; m++) {
         const b = m < 4 ? Math.min(idLimit() - 1, a + r.int(1, 900)) : randomId(r); if (a === b || d[b] < 0) continue;     // the first few are close, the rest anywhere
-        const rt = route(a, b); let prev = a; for (const x of rt) { expect(linksOf(prev).includes(x), `hop ${prev}->${x}`).toBe(true); prev = x; } expect(prev).toBe(b);
-        const far = sectorGap(a, b) > 4;
+        const rt = routeScaled(a, b); let prev = a; for (const x of rt) { expect(linksOf(prev).includes(x), `hop ${prev}->${x}`).toBe(true); prev = x; } expect(prev).toBe(b);
+        const far = sectorGap(a, b) > HIERARCHICAL_GAP;
         if (!far) { near++; expect(rt.length, `${a}->${b}`).toBe(d[b]); } else { hier++; if (rt.length === d[b]) hierExact++; worst = Math.max(worst, rt.length / d[b]); expect(rt.length).toBeGreaterThanOrEqual(d[b]); }
       }
     }
     console.log(`ROUTES 100k: near exact ${near}, hierarchical ${hierExact}/${hier} exact, worst ratio ${worst.toFixed(3)}`);
-    expect(hier).toBeGreaterThan(30); expect(hierExact / hier).toBeGreaterThan(0.9); expect(worst).toBeLessThan(1.05);
+    expect(hier).toBeGreaterThan(30); expect(hierExact / hier, 'far pairs exactly shortest').toBeGreaterThanOrEqual(0.9); expect(worst, 'worst ratio to BFS').toBeLessThanOrEqual(1.05);
   }, 300_000);
 });
 function sectorGap(a: number, b: number): number {
   const ba = sectorBounds(sectorOf(a)), bb = sectorBounds(sectorOf(b)); return Math.max(Math.abs(ba.x0 - bb.x0), Math.abs(ba.y0 - bb.y0)) / 1600;
 }
 
-describe('routes at 1,000,000 systems', () => {
-  it('a crossing of the whole galaxy plans in a second or two from a few hundred sectors, and every hop is a lane', () => {
-    setGalaxySize(1_000_000); const home = homeSystemId(); const far = farthestSector() * SECTOR_SYSTEMS + 5;
-    const t0 = performance.now(); const rt = route(home, far); const ms = performance.now() - t0;
-    let prev = home; for (const x of rt) { expect(linksOf(prev).includes(x)).toBe(true); prev = x; } expect(prev).toBe(far);
-    expect(rt.length).toBeGreaterThan(800); expect(ms, 'planning ms').toBeLessThan(6000);
-    expect(generatedSectors(), 'route planning builds no systems').toBeLessThanOrEqual(2);
-    console.log(`ROUTE 1M: ${rt.length} jumps in ${ms.toFixed(0)} ms`);
+/** Plots `from` -> `to` the way the game does, call by call, checking the work of every call. Returns the finished plan and the largest call. */
+function plotInSlices(from: number, to: number) {
+  const plan = plotRoute(from, to); let calls = 1, worstCall = Math.max(plan.lastExpanded, 0), plotCall = plan.lastExpanded;
+  while (plan.plotting) { extendRoute(plan); calls++; worstCall = Math.max(worstCall, plan.lastExpanded); }
+  return { plan, calls, worstCall, plotCall };
+}
+describe('routes at 100,000 and 1,000,000 systems: bounded work per call (ISL-117)', () => {
+  // The work of one planning call is a fixed constant, the same at every size and for every route length: a deterministic bound, not a clock.
+  for (const size of [100_000, 1_000_000]) {
+    it(`${size}: a crossing of the whole galaxy is plotted in calls of at most ${SLICE_NODES} nodes, every hop is a lane, and it reaches the far end`, () => {
+      setGalaxySize(size); const home = homeSystemId(); const far = farthestSector() * SECTOR_SYSTEMS + 5;
+      const first = plotRoute(home, far);
+      expect(first.plotting, 'the first call has not resolved a crossing').toBe(true); expect(first.lastExpanded, 'nodes expanded by the plotting call').toBeLessThanOrEqual(SLICE_NODES);
+      expect(routeJumps(home, far), 'the estimate needs no search').toBeGreaterThan(300); expect(route(home, far), 'route() never does a far plot in one call').toEqual([]);
+      const { plan, calls, worstCall } = plotInSlices(home, far); const rt = plan.path;
+      let prev = home; for (const x of rt) { expect(linksOf(prev).includes(x), `hop ${prev}->${x}`).toBe(true); prev = x; } expect(prev).toBe(far);
+      expect(worstCall, 'nodes expanded by the largest call').toBeLessThanOrEqual(SLICE_NODES); expect(rt.length).toBeGreaterThan(size === 1_000_000 ? 800 : 250);
+      expect(calls).toBeGreaterThan(Math.floor(plan.expanded / SLICE_NODES));
+      expect(generatedSectors(), 'route planning builds no systems').toBeLessThanOrEqual(2);
+      console.log(`ROUTE ${size}: ${rt.length} jumps (estimate ${routeEstimate(plotRoute(home, far))}) in ${calls} calls, ${plan.expanded} nodes in all, largest call ${worstCall} nodes, plotting call ${first.lastExpanded} nodes`);
+    }, 300_000);
+  }
+  it('near routes (within 4 sectors) plot in the same bounded calls and are exact; the estimate before plotting ends is within a factor of two', () => {
+    setGalaxySize(1_000_000); const home = homeSystemId(), r = new RNG('near1m');
+    for (let i = 0; i < 6; i++) { const to = Math.min(idLimit() - 1, home + r.int(5, 900)); if (!isFarRoute(home, to) && to !== home) { const { plan, worstCall } = plotInSlices(home, to); expect(worstCall).toBeLessThanOrEqual(SLICE_NODES); expect(plan.path.length).toBeGreaterThan(0); } }
+    const far = farthestSector() * SECTOR_SYSTEMS + 5, p = plotInSlices(home, far).plan; const est = routeEstimate(plotRoute(home, far));
+    expect(est / p.path.length, 'coarse estimate against the real jump count').toBeGreaterThan(0.5); expect(est / p.path.length).toBeLessThan(2);
   }, 120_000);
+  it('planFor keeps one plan per target, advances it a slice per ask, and drops hops as the ship flies them', () => {
+    setGalaxySize(1_000_000); const home = homeSystemId(), far = farthestSector() * SECTOR_SYSTEMS + 5;
+    let p = planFor(home, far); const same = planFor(home, far); expect(same).toBe(p); let asks = 2; while (p.plotting && asks < 5000) { planFor(home, far); asks++; }
+    expect(p.plotting).toBe(false); expect(asks, 'one slice per ask').toBeGreaterThan(20); const second = p.path[1], n = p.path.length;
+    const q = planFor(second, far); expect(q).toBe(p); expect(q.path.length).toBe(n - 2); expect(q.from).toBe(second);
+  }, 120_000);
+});
+describe('routes at 1,000,000 systems', () => {
   it('the coarse level is a chain of 4-adjacent sectors between the two ends', () => {
     setGalaxySize(1_000_000); const e = farthestSector(), s0 = sectorOf(homeSystemId()); const chain = sectorRoute(s0, e); expect(chain[0]).toBe(s0); expect(chain[chain.length - 1]).toBe(e);
     for (let i = 1; i < chain.length; i++) expect(neighbourSectors(chain[i - 1], false)).toContain(chain[i]);
@@ -205,7 +232,7 @@ describe('routes at 1,000,000 systems', () => {
 describe('a long game at 1,000,000 systems stays small (cost follows what the player did)', () => {
   it('a 400-jump soak with war work: bounded caches, and a save of well under 100 KB holding only deltas', () => {
     setGalaxySize(1_000_000); const home = homeSystemId(); newPlayer('Long', home); P.lastTick = gameDay();
-    let at = home; const path = route(at, farthestSector() * SECTOR_SYSTEMS + 5).slice(0, 400); let jumps = 0; const t0 = performance.now(); let worst = 0;
+    let at = home; const path = routeScaled(at, farthestSector() * SECTOR_SYSTEMS + 5).slice(0, 400); let jumps = 0; const t0 = performance.now(); let worst = 0;
     for (const hop of path) {
       const t = performance.now(); at = hop; P.sys = at; if (!P.visited.includes(at)) P.visited.push(at); systemDetail(at); jumps++;
       if (jumps % 4 === 0) { advanceGameDays(1); syncWorld(); }

@@ -1,18 +1,24 @@
 // Galaxy-map route planning (design 6.3), pure: the jump chain to a destination with its fuel cost, the region the
 // player's fuel can reach, and the best trade margin on offer from the current system.
 import { galaxy, route, allSites, price, stock, Site } from '../sim/game/galaxy';
+import { galaxySize, isScaled, planFor, routeEstimate } from '../sim/game/galaxyScale';
 import { COMMODITY } from '../content/tables';
 
 export interface Leg { from: number; to: number; fuel: number; /** fuel left after this jump (may go negative: out of range) */ left: number }
-export interface Plan { chain: number[]; legs: Leg[]; jumps: number; fuel: number; /** fuel short of the whole route, 0 when it is affordable */ short: number; reachable: boolean }
+export interface Plan {
+  chain: number[]; legs: Leg[]; jumps: number; fuel: number; /** fuel short of the whole route, 0 when it is affordable */ short: number; reachable: boolean;
+  /** The route of a far crossing in a huge galaxy is still being plotted: `jumps` and `fuel` are estimates and there are no legs yet. */
+  plotting: boolean;
+}
 
 /** The jump chain from `from` to `to`, with fuel per jump (`cost`) against the `have` in the tanks. Empty chain when there is no route or nothing to do. */
 export function planRoute(from: number, to: number, cost: number, have: number): Plan {
-  const chain = from === to ? [] : route(from, to);
+  const sliced = from !== to && isScaled(galaxySize()) ? planFor(from, to) : null;
+  const chain = from === to ? [] : sliced ? sliced.path : route(from, to), plotting = !!sliced?.plotting;
   const legs: Leg[] = []; let at = from, left = have;
   for (const id of chain) { left -= cost; legs.push({ from: at, to: id, fuel: cost, left }); at = id; }
-  const fuel = chain.length * cost, short = Math.max(0, fuel - have);
-  return { chain, legs, jumps: chain.length, fuel, short, reachable: chain.length > 0 && short <= 1e-9 };
+  const jumps = plotting ? routeEstimate(sliced!) : chain.length, fuel = jumps * cost, short = Math.max(0, fuel - have);
+  return { chain, legs, jumps, fuel, short, reachable: !plotting && chain.length > 0 && short <= 1e-9, plotting };
 }
 
 /** Systems reachable with `have` fuel at `cost` per jump, with the jump count to each (the player's own system is 0). */

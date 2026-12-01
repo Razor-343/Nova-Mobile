@@ -166,7 +166,7 @@ addLocale('en', {
   'rep.missions': 'Faction contracts', 'rep.elite': 'Elite contracts', 'rep.title': 'Title: {title}', 'rep.next': 'At {tier} ({at})',
   'menu.tab.skills': 'Skills', 'menu.tab.assets': 'Assets', 'menu.tab.jobs': 'Jobs', 'jobs.ready': '{n} ready', 'jobs.done': '{n} job(s) finished: collect them in the Jobs tab',
   // galaxy map and route autopilot (design 6.3)
-  'route.none': 'No route plotted.', 'route.noFuel': 'Not enough fuel for the next jump.', 'route.done': 'Route complete.', 'route.off': 'Autopilot off.',
+  'route.none': 'No route plotted.', 'route.plotting': 'Plotting course…', 'route.noFuel': 'Not enough fuel for the next jump.', 'route.done': 'Route complete.', 'route.off': 'Autopilot off.',
   'route.hostile': 'Hostile contact: the jump drive cannot spool.', 'route.jumpPoint': 'Jump point: {system}', 'route.engaged': 'Autopilot engaged.',
   'map.title': 'Galaxy map', 'map.hint': 'Drag to pan, pinch or scroll to zoom, tap a system to plan a route.', 'map.here': 'You are here', 'map.unexplored': 'Unexplored',
   'map.plot': 'Plot route', 'map.routeSet': 'Route set', 'map.autopilot': 'Autopilot', 'map.fuel': 'Fuel {need} needed, you have {have}', 'map.short': 'Short by {n} fuel: refuel before you go.',

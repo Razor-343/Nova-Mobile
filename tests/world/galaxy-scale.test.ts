@@ -111,7 +111,9 @@ describe('B4: route planning across sectors', () => {
   });
   it('plans, hops and fuels a cross-sector route like any other', () => {
     setGalaxySize(10000); const home = homeSystemId(); const far = galaxy().length - 1;
-    const plan = planRoute(home, far, 0.5, 6); expect(plan.jumps).toBeGreaterThan(40); expect(plan.short).toBeGreaterThan(0);
+    let plan = planRoute(home, far, 0.5, 6); expect(plan.plotting, 'the first call does a slice, not the whole route').toBe(true);
+    for (let i = 0; plan.plotting && i < 1000; i++) plan = planRoute(home, far, 0.5, 6); // the map asks again every frame
+    expect(plan.plotting).toBe(false); expect(plan.jumps).toBeGreaterThan(40); expect(plan.short).toBeGreaterThan(0);
     expect(nextHop(home, far)).toBe(plan.chain[0]); expect(nextHop(home, home)).toBe(-1);
   });
   it('180 routes are untouched', () => { expect(route(0, 100)).toEqual(route(0, 100)); expect(route(0, 100).length).toBeGreaterThan(0); });
