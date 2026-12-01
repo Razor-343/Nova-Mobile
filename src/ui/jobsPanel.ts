@@ -7,7 +7,7 @@ import { P } from '../sim/game/state';
 import { wallNow } from '../sim/clock';
 import { formatReal } from '../sim/clock';
 import { msLeft, progressOf } from '../sim/jobs';
-import { FLAG_HOST, HostView, cancelJob, collectJob, hostOf, hosts, inputsOf, isKnown, jobsReady, patchHull, queueBlock, queueJob, recipeBlock, recipesFor, relayAt, settleJobs } from '../sim/game/jobs';
+import { FLAG_HOST, HostView, cancelJob, cargoOf, collectJob, hostOf, hosts, inputsOf, isKnown, jobsReady, patchHull, queueBlock, queueJob, recipeBlock, recipesFor, relayAt, settleJobs } from '../sim/game/jobs';
 import { cr, esc } from '../core/util';
 import { bar, btn } from './widgets';
 
@@ -70,7 +70,7 @@ function recipeCard(h: HostView, r: JobRecipe): string {
   let chooser = '';
   if (r.pick === 'crew') chooser = `<div class="btns">${h.crew.map(c => btn(`${esc(c.name)} · ${c.role} ${c.skill}`, 'jpick', `${r.id}|${c.id}`, 'sm' + (pick === c.id ? ' pri' : ''))).join('') || '<span class="dim">No crew here.</span>'}</div>`;
   if (r.pick === 'commodity') {
-    const hold = h.key === FLAG_HOST ? P.cargo : {};
+    const hold = cargoOf(h.key);
     chooser = `<div class="btns">${Object.keys(hold).filter(k => !COMMODITY[k].illegal).map(k => btn(`${esc(COMMODITY[k].name)} ${hold[k]} t`, 'jpick', `${r.id}|${k}`, 'sm' + (pick === k ? ' pri' : ''))).join('') || '<span class="dim">Load a legal commodity into the hold first.</span>'}</div>`;
   }
   const why = queueBlock(h, r, pick);

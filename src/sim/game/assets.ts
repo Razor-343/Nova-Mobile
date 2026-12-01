@@ -207,6 +207,8 @@ export function switchShip(site: Site, shipId: string): Result {
   P.paid = Object.fromEntries(Object.keys(P.cargo).map(k => [k, COMMODITY[k].base]));
   const cap = s.captain && crewById(s.captain); if (cap) cap.ship = FLAGSHIP;
   P.assets.ships.splice(P.assets.ships.indexOf(s), 1, old);
+  // Jobs belong to the physical hull (ISL-66): the stepped-into ship's queue becomes the flagship's, and the old flagship's follows it to its new parking id.
+  for (const e of P.jobs?.list ?? []) { if (e.host === 'ship:flag') e.host = `ship:${old.id}`; else if (e.host === `ship:${s.id}`) e.host = 'ship:flag'; }
   bus.emit('cargoChanged', {});
   logLine(`Switched to the ${SHIP[P.ship].name}`);
   return ok(`You step aboard the ${SHIP[P.ship].name}.`);

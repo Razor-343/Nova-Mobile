@@ -23,7 +23,7 @@ Save v11: `P.jobs = { list, stock, known, nextId, collected }`. `migrate.ts` add
 ## Known limits
 - A job's duration (with its crew bonus) is fixed when queued.
 - Limits (bays, power, crew) are evaluated when jobs start: losing power or crew later does not stop a running job.
-- Switching to another owned ship moves the flagship's pending jobs to the ship now flown (host `ship:flag`); a parked ship that is sold or sent on a fleet job has its jobs cancelled and refunded.
+- Jobs stay with the physical hull: switching ships swaps the `ship:flag` and `ship:<id>` hosts of queued, running and finished jobs together, so nothing is cancelled and finished output stays collectable. A parked ship that is sold or sent on a fleet job has its unfinished jobs cancelled and refunded.
 - Items have no combat or arsenal use yet (ammunition, missile and drone packs are for sale only); a gate kit has no consumer until gate building exists.
 
 ## Multiplayer-readiness (D5)

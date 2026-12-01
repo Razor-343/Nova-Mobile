@@ -117,6 +117,8 @@ const giveCargo = (key: string, id: string, qty: number): void => {
   const hold = holdOf(key)!;
   if (key === FLAG_HOST) { P.cargo[id] = (P.cargo[id] || 0) + qty; bus.emit('cargoChanged', {}); } else hold.cargo[id] = (hold.cargo[id] || 0) + qty;
 };
+/** A copy of what a host's hold (or station store) contains, for the commodity chooser. */
+export const cargoOf = (key: string): Record<string, number> => ({ ...(holdOf(key)?.cargo ?? {}) });
 export const heldOf = (key: string, id: string): number => holdOf(key)?.cargo[id] ?? 0;
 
 // ------------------------------------------------------------------ recipes
