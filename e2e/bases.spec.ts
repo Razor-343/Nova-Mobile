@@ -132,7 +132,9 @@ for (const size of [180, 600, 2000, 10000]) {
       await page.waitForFunction(id => (window as any).__game.world.context.body?.id === id, id);
       for (let i = 0; i < 6; i++) { const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click(); try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; } }
     };
-    const land = (siteId: string) => page.locator(`#overlay button[data-a="land"][data-v="${siteId}"]`);
+    // Landing-list button only: after a claim the "Your station" card has a second land button for the same site.
+    const land = (siteId: string) => page.locator(`#overlay .card.site:not(.yours) button[data-a="land"][data-v="${siteId}"]`);
+    const goTo = (siteId: string) => page.locator(`#overlay .card.yours button[data-a="land"][data-v="${siteId}"]`);
     // Ground claims are made from the wild site's own screen, which a hot or heavy host would block: stake the outpost first, then heat the hosts.
     await open(found!.ground);
     await land(found!.wild).click();
@@ -145,15 +147,15 @@ for (const size of [180, 600, 2000, 10000]) {
     await expect(page.locator('#overlay button[data-a="land"][disabled]').first()).toContainText('Needs');
     await card(page, 'bclaim', 'orbit').click();
     const st = await P(page, 'P.bases.list.find(h => h.mode === "orbit").body + "/" + P.bases.list.find(h => h.mode === "orbit").id') as string;
-    await expect(land(st)).toBeEnabled();
+    await expect(land(st)).toBeEnabled(); await expect(goTo(st)).toBeEnabled();
     await page.locator('#overlay button[data-a="close"]').first().click();
     // Ground outpost: heat is checked first, then gravity.
     await open(found!.ground);
     const og = await P(page, 'P.bases.list.find(h => h.mode === "ground").body + "/" + P.bases.list.find(h => h.mode === "ground").id') as string;
-    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Thermal Plating');
+    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Thermal Plating'); await expect(goTo(og)).toBeDisabled();
     await page.evaluate(id => { (window as any).__game.world.det.bodies.find((x: any) => x.id === id).hot = false; }, found!.ground);
     await page.locator('#overlay button[data-a="close"]').first().click(); await open(found!.ground);
-    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Lift Compensator');
+    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Lift Compensator'); await expect(goTo(og)).toBeDisabled();
     expect(errors).toEqual([]);
   });
 }

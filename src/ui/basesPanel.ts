@@ -28,7 +28,7 @@ export function claimCard(b: Body, mode: 'ground' | 'orbit', landBlk = ''): stri
   const mine = holdingAtBody(b.id);
   if (mine) {
     const what = mine.kind === 'station' ? 'station' : 'outpost';
-    return `<div class="card site yours"><div><b>Your ${what}: ${esc(mine.name)}</b><div class="dim">Land to see what to build next on the Holding tab.</div></div>${btn(`Go to your ${what}`, 'land', holdingSiteId(mine), 'pri', landBlk)}</div>`;
+    return `<div class="card site yours"><div><b>Your ${what}: ${esc(mine.name)}</b><div class="dim">Open the Holding tab to see what to build next.</div></div>${btn(`Go to your ${what}`, 'land', holdingSiteId(mine), 'pri', landBlk)}</div>`;
   }
   const blk = claimBlock(b, mode);
   const what = mode === 'ground'
