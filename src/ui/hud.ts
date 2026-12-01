@@ -21,6 +21,7 @@ import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
 import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, requestLayout, runLayout } from './layout/manager';
 import { clamp as clampN } from './layout/geometry';
+import { gameDay } from '../sim/clock';
 
 const KEY_SEEN = 'driftline.hudkey.seen';
 let w: World;
@@ -169,7 +170,6 @@ function contextAction() {
 /** The context button next to an anomaly, drifting derelict or scan site: investigate it (the Frontier tab's action, from the cockpit). */
 function investigateContact(id: string) {
   const r = frontierAct('finvest', id);
-  if (r.days) { P.day += r.days; syncWorld(); }
   w.player.hull = P.hull;
   app.toast(r.msgs.join(' ')); save();
 }
@@ -266,7 +266,7 @@ function slowUpdate() {
   const p = w.player;
   const sys = w.det.sys;
   const sp = Math.hypot(p.vx, p.vz);
-  txt($('i-sys'), sys.name); txt($('i-day'), String(P.day)); txt($('i-cr'), fmt(P.credits)); txt($('i-sp'), fmt(sp));
+  txt($('i-sys'), sys.name); txt($('i-day'), String(gameDay())); txt($('i-cr'), fmt(P.credits)); txt($('i-sp'), fmt(sp));
   txt($('i-cz'), w.jumping > 0 ? 'JUMP' : p.cruiseF > 0.1 ? 'CRUISE' : '');
   $('k-assist').classList.toggle('on', w.assist); $('b-dv').parentElement!.parentElement!.title = `Delta-v ${fmt(w.deltaV())} u/s`; $('k-auto').classList.toggle('on', w.autopilot); $('k-cruise').classList.toggle('on', w.cruise);
   // Combat declutter: AUTO, CRUISE and zoom hide while hostiles are near and return when the area is clear.

@@ -10,6 +10,7 @@ import { WAR } from '../../content/data/world';
 import { applyWarEffort, atWar, claimants, systemOwner } from './war';
 import { syncWorld } from './worldTick';
 import { campaignArrive } from './campaign';
+import { gameDay } from '../clock';
 
 function nearbySystems(from: number, maxJumps: number): { id: number; jumps: number }[] {
   const g = galaxy(); const seen = new Map<number, number>([[from, 0]]); const q = [from];
@@ -18,7 +19,7 @@ function nearbySystems(from: number, maxJumps: number): { id: number; jumps: num
 }
 
 export function offers(site: Site): Mission[] {
-  const epoch = Math.floor(P.day / 4);
+  const epoch = Math.floor(gameDay() / 4);
   const r = new RNG(`${site.id}|${epoch}`);
   const out: Mission[] = [];
   const g = galaxy();
@@ -27,36 +28,36 @@ export function offers(site: Site): Mission[] {
   const lawful = !pirate && FACTION[site.faction];
   const ports = near.map(n => ({ ...n, sites: allSites(n.id).filter(s => s.services.includes('market') && !s.services.includes('black')) })).filter(n => n.sites.length);
   const n = site.kind === 'city' || site.econ === 'trade' ? r.int(5, 8) : r.int(2, 5);
-  const mk = (i: number, m: Partial<Mission>): Mission => ({ id: `${site.id}|${epoch}|${i}`, type: 'delivery', title: '', desc: '', faction: site.faction, reward: 0, deadline: P.day + 30, destSys: site.sysId, destName: '', ...m });
+  const mk = (i: number, m: Partial<Mission>): Mission => ({ id: `${site.id}|${epoch}|${i}`, type: 'delivery', title: '', desc: '', faction: site.faction, reward: 0, deadline: gameDay() + 30, destSys: site.sysId, destName: '', ...m });
   for (let i = 0; i < n; i++) {
     const roll = r.next();
     if (pirate && roll < 0.45 && ports.length) {
       const d = r.pick(ports), s = r.pick(d.sites), id = r.pick(['glint', 'blackice']), qty = r.int(3, 14);
       out.push(mk(i, { type: 'smuggle', title: `Quiet delivery to ${g[d.id].name}`, desc: `Carry ${qty} t of ${COMMODITY[id].name} to ${s.name}. Customs must not find it.`, destSys: d.id, destSite: s.id, destName: `${s.name}, ${g[d.id].name}`,
-        cargo: { id, qty }, reward: Math.round((1800 + d.jumps * 1400) * (1 + qty / 10)), deadline: P.day + 12 + d.jumps * 5, faction: site.faction }));
+        cargo: { id, qty }, reward: Math.round((1800 + d.jumps * 1400) * (1 + qty / 10)), deadline: gameDay() + 12 + d.jumps * 5, faction: site.faction }));
     } else if (roll < 0.38 && ports.length) {
       const d = r.pick(ports), s = r.pick(d.sites), id = r.pick(['food', 'medicine', 'machinery', 'electronics', 'alloys', 'polymers', 'textiles', 'water']), qty = r.pick([4, 8, 12, 20, 35, 60, 120]);
       const rush = r.chance(0.25);
       out.push(mk(i, { type: 'delivery', title: `${rush ? 'Rush: ' : ''}${COMMODITY[id].name} to ${g[d.id].name}`, desc: `Deliver ${qty} t of ${COMMODITY[id].name} to ${s.name}.`, destSys: d.id, destSite: s.id, destName: `${s.name}, ${g[d.id].name}`,
-        cargo: { id, qty }, reward: Math.round((350 + d.jumps * 420) * (1 + qty / 14) * (rush ? 1.8 : 1)), deadline: P.day + (rush ? 4 : 10) + d.jumps * (rush ? 3 : 6) }));
+        cargo: { id, qty }, reward: Math.round((350 + d.jumps * 420) * (1 + qty / 14) * (rush ? 1.8 : 1)), deadline: gameDay() + (rush ? 4 : 10) + d.jumps * (rush ? 3 : 6) }));
     } else if (roll < 0.55 && ports.length) {
       const d = r.pick(ports), s = r.pick(d.sites), pax = r.pick([1, 2, 3, 4, 6, 10, 18]);
       out.push(mk(i, { type: 'passenger', title: `${pax} passenger${pax > 1 ? 's' : ''} to ${g[d.id].name}`, desc: `Carry ${pax} passenger${pax > 1 ? 's' : ''} to ${s.name}. Requires cabins.`, destSys: d.id, destSite: s.id, destName: `${s.name}, ${g[d.id].name}`,
-        pax, reward: Math.round((500 + d.jumps * 520) * Math.pow(pax, 0.75)), deadline: P.day + 10 + d.jumps * 6 }));
+        pax, reward: Math.round((500 + d.jumps * 520) * Math.pow(pax, 0.75)), deadline: gameDay() + 10 + d.jumps * 6 }));
     } else if (roll < 0.72 && lawful && near.length) {
       const d = r.pick(near.filter(x => x.jumps <= 3));
       const hull = r.pick(SHIPS.filter(s => (s.faction === 'redwake' || (!s.faction && s.role === 'war')) && s.size <= (site.tech >= 4 ? 3 : site.tech >= 2 ? 2 : 1)));
       const name = `${r.pick(['Captain', 'Red', 'Mad', 'Old', 'Black', 'Lucky', 'Silent'])} ${makeName(r)}`;
       out.push(mk(i, { type: 'bounty', title: `Bounty: ${name}`, desc: `Wanted pirate ${name}, flying a ${hull.name} (${hull.cls}), last seen in ${g[d.id].name}. Destroy the ship.`, destSys: d.id, destName: g[d.id].name,
-        targetName: name, targetShip: hull.id, reward: Math.round(hull.cost * 0.06 + 2500 + d.jumps * 600), deadline: P.day + 40 }));
+        targetName: name, targetShip: hull.id, reward: Math.round(hull.cost * 0.06 + 2500 + d.jumps * 600), deadline: gameDay() + 40 }));
     } else if (roll < 0.86 && (site.econ === 'refinery' || site.econ === 'industrial' || site.econ === 'mining' || site.econ === 'hightech')) {
       const id = r.pick(['ferrous', 'rareearth', 'ice', 'crystal']), qty = r.pick([6, 10, 16, 25, 40]);
       out.push(mk(i, { type: 'mining', title: `Wanted: ${qty} t ${COMMODITY[id].name}`, desc: `Bring ${qty} t of ${COMMODITY[id].name} to ${site.name}. Mine it or buy it; we pay well above market.`, destSite: site.id, destName: `${site.name}, ${g[site.sysId].name}`,
-        cargo: { id, qty }, reward: Math.round(COMMODITY[id].base * qty * 2.4 + 400), deadline: P.day + 30 }));
+        cargo: { id, qty }, reward: Math.round(COMMODITY[id].base * qty * 2.4 + 400), deadline: gameDay() + 30 }));
     } else if (near.length) {
       const d = r.pick(near), det = systemDetail(d.id), b = r.pick(det.bodies.filter(x => x.kind === 'planet' || x.kind === 'moon'));
       out.push(mk(i, { type: 'survey', title: `Survey ${b.name}`, desc: `Enter orbit around ${b.name} in ${g[d.id].name} and run a full scan. Requires a survey scanner.`, destSys: d.id, destName: `${b.name}, ${g[d.id].name}`, bodyId: b.id,
-        reward: Math.round(900 + d.jumps * 800 + (det.sys.faction === 'none' ? 1500 : 0)), deadline: P.day + 45 }));
+        reward: Math.round(900 + d.jumps * 800 + (det.sys.faction === 'none' ? 1500 : 0)), deadline: gameDay() + 45 }));
     }
   }
   if (lawful) out.push(...factionContracts(site, epoch, ports, near));
@@ -78,13 +79,13 @@ function factionContracts(site: Site, epoch: number, ports: { id: number; jumps:
     const d = r.pick(close), hull = r.pick(targets), name = `${r.pick(['Warlord', 'Iron', 'Grim', 'Hollow'])} ${makeName(r)}`;
     out.push({ ...base, id: `${site.id}|${epoch}|ft`, type: 'bounty', exclusive: 'trusted', minRank: 4, title: `${f.short} contract: ${name}`,
       desc: `${f.name} asks you, by name, to end the raider ${name} (${hull.name}, ${hull.cls}), last seen in ${g[d.id].name}.`, destSys: d.id, destName: g[d.id].name,
-      targetName: name, targetShip: hull.id, reward: Math.round((hull.cost * 0.06 + 2500 + d.jumps * 600) * 1.6), deadline: P.day + 40 });
+      targetName: name, targetShip: hull.id, reward: Math.round((hull.cost * 0.06 + 2500 + d.jumps * 600) * 1.6), deadline: gameDay() + 40 });
   }
   if (tier >= tierIndex('honoured') && ports.length) {
     const d = r.pick(ports), s = r.pick(d.sites), id = r.pick(['medicine', 'electronics', 'machinery']), qty = r.pick([6, 10, 16]);
     out.push({ ...base, id: `${site.id}|${epoch}|fh`, type: 'delivery', exclusive: 'honoured', minRank: 6, title: `${f.short} consignment to ${g[d.id].name}`,
       desc: `Sealed ${COMMODITY[id].name} for ${s.name}: ${f.short} trusts this cargo only to you.`, destSys: d.id, destSite: s.id, destName: `${s.name}, ${g[d.id].name}`,
-      cargo: { id, qty }, reward: Math.round((350 + d.jumps * 420) * (1 + qty / 14) * 2.5), deadline: P.day + 12 + d.jumps * 6 });
+      cargo: { id, qty }, reward: Math.round((350 + d.jumps * 420) * (1 + qty / 14) * 2.5), deadline: gameDay() + 12 + d.jumps * 6 });
   }
   return out;
 }
@@ -110,7 +111,7 @@ function warOffers(site: Site, epoch: number, near: { id: number; jumps: number 
     const d = r.pick(fronts); const owner = systemOwner(d.id); const name = g[d.id].name;
     const enemy = owner === f ? claimants(d.id)!.find(c => c !== f && atWar(c, f)) : atWar(owner, f) ? owner : undefined;
     const amount = Math.round(r.range(lo, hi));
-    const base = { id: `${site.id}|${epoch}|w${i}`, faction: f, title: '', desc: '', destSys: d.id, destName: name, deadline: P.day + 12 + d.jumps * 5 };
+    const base = { id: `${site.id}|${epoch}|w${i}`, faction: f, title: '', desc: '', destSys: d.id, destName: name, deadline: gameDay() + 12 + d.jumps * 5 };
     if (owner === f) {
       const ports = allSites(d.id).filter(s => s.faction === f && s.services.includes('market'));
       if (ports.length && r.chance(0.6)) {
@@ -127,7 +128,7 @@ function warOffers(site: Site, epoch: number, near: { id: number; jumps: number 
       const siege = r.chance(0.3); const hull = warHull(r, enemy, siege ? 5 : site.tech);
       out.push({ ...base, type: 'bounty', title: `${siege ? 'Siege' : 'Convoy strike'}: ${name}`, desc: siege ? `Break the ${FACTION[enemy].short} hold on ${name}: destroy the flagship, a ${hull.name}.` : `Hit a ${FACTION[enemy].short} supply convoy in ${name}. Its escort flies a ${hull.name}.`,
         targetName: `${FACTION[enemy].short} ${siege ? 'flagship' : 'convoy escort'}`, targetShip: hull.id, reward: Math.round(hull.cost * (siege ? 0.08 : 0.06) + 3000 + d.jumps * 700),
-        deadline: P.day + 20 + d.jumps * 5, war: { sys: d.id, faction: enemy, amount: -(siege ? hi : amount) } });
+        deadline: gameDay() + 20 + d.jumps * 5, war: { sys: d.id, faction: enemy, amount: -(siege ? hi : amount) } });
     }
   }
   return out;
@@ -153,7 +154,7 @@ export function accept(m: Mission) { P.missions.push({ ...m }); P.taken[m.id] = 
 export function abandon(m: Mission) { P.missions = P.missions.filter(x => x !== m); adjustRep(m.faction, -3); bus.emit('missionUpdated', { id: m.id, state: 'failed' }); }
 
 export function finish(m: Mission): string {
-  if (m.deadline < P.day) { // late completion pays nothing
+  if (m.deadline < gameDay()) { // late completion pays nothing
     P.missions = P.missions.filter(x => x.id !== m.id); adjustRep(m.faction, -4);
     bus.emit('missionUpdated', { id: m.id, state: 'failed' });
     logLine(`Missed the deadline for "${m.title}"`);
@@ -174,7 +175,7 @@ export function arriveAt(site: Site): string[] {
   syncWorld();
   const msgs: string[] = [];
   for (const m of P.missions.slice()) {
-    if (m.deadline < P.day) {
+    if (m.deadline < gameDay()) {
       P.missions = P.missions.filter(x => x.id !== m.id); adjustRep(m.faction, -4);
       bus.emit('missionUpdated', { id: m.id, state: 'failed' });
       msgs.push(`Mission failed (deadline passed): ${m.title}`); continue;

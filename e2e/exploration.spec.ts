@@ -36,7 +36,7 @@ test('scan to discovery: a contact appears on the Frontier tab, investigating pa
   await page.screenshot({ path: info.outputPath('frontier-found.png') });
   const after = await page.evaluate(async (id) => {
     const X = await import('/src/sim/game/exploration.ts'); const P = (window as any).__game.P();
-    return { data: P.data, done: X.isInvestigated(id), day: P.day };
+    return { data: P.data, done: X.isInvestigated(id) };
   }, target!.id);
   expect(after.done).toBe(true); expect(after.data).toBeGreaterThan(target!.data);
   expect(errors).toEqual([]);

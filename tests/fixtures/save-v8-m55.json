@@ -1,0 +1,319 @@
+{
+ "v": 8,
+ "name": "Veteran",
+ "credits": 248900,
+ "ship": "skiff",
+ "mods": [
+  "reactor1",
+  "pulse1",
+  "shield1",
+  "thruster1",
+  "cargo1",
+  "scanner1"
+ ],
+ "cargo": {},
+ "hull": 90,
+ "fuel": 4,
+ "sys": 0,
+ "rep": {
+  "concord": 10,
+  "hegemony": 0,
+  "combine": 5,
+  "freehold": 5,
+  "covenant": 0,
+  "drift": 0,
+  "redwake": -60,
+  "ashen": -80,
+  "independent": 5,
+  "korvane": 0,
+  "helix": 8,
+  "ironvein": 5,
+  "aurelian": 5,
+  "thalassa": 5,
+  "orison": 5,
+  "vesper": 10,
+  "kestrel": 0,
+  "brandt": 5,
+  "quorum": 5,
+  "stellan": -5,
+  "tessera": 5,
+  "longhaul": 5,
+  "rimward": 10,
+  "sable": -50,
+  "cinder": -40,
+  "gravewind": -55
+ },
+ "missions": [
+  {
+   "id": "0:2/0|0|0",
+   "type": "delivery",
+   "title": "Polymers to Marmorm",
+   "desc": "Deliver 4 t of Polymers to Samidisel Mining Station.",
+   "faction": "freehold",
+   "reward": 1530,
+   "deadline": 23,
+   "destSys": 34,
+   "destName": "Samidisel Mining Station, Marmorm",
+   "destSite": "34:11/0",
+   "cargo": {
+    "id": "polymers",
+    "qty": 4
+   }
+  }
+ ],
+ "visited": [
+  0
+ ],
+ "scanned": {},
+ "data": 0,
+ "day": 15,
+ "clock": 0,
+ "kills": 40,
+ "pos": null,
+ "routeTo": null,
+ "depleted": {},
+ "looted": {},
+ "taken": {
+  "0:2/0|0|0": 1
+ },
+ "log": [
+  "Day 1: Hired Odalys Tanaka (Gunner)"
+ ],
+ "rescues": 0,
+ "diff": {
+  "owner": {
+   "121": "covenant"
+  },
+  "strength": {
+   "11|redwake": 39.46,
+   "11|kestrel": 37.47,
+   "17|redwake": 42,
+   "17|independent": 19.79,
+   "47|gravewind": 42,
+   "47|hegemony": 16.65,
+   "47|independent": 19.11,
+   "50|freehold": 53.33,
+   "50|hegemony": 52.64,
+   "56|hegemony": 66.07,
+   "56|freehold": 26.31,
+   "63|combine": 68.14,
+   "63|redwake": 27.01,
+   "64|combine": 70,
+   "64|sable": 15.9,
+   "68|sable": 42,
+   "68|combine": 23.84,
+   "74|combine": 70,
+   "74|sable": 16.23,
+   "83|combine": 70,
+   "83|sable": 18.88,
+   "100|hegemony": 70,
+   "100|gravewind": 16.96,
+   "109|redwake": 40.76,
+   "109|brandt": 36.51,
+   "118|redwake": 38.16,
+   "118|kestrel": 23.14,
+   "121|cinder": 39.32,
+   "121|covenant": 39.92,
+   "122|ashen": 42,
+   "122|tessera": 19.33,
+   "124|redwake": 42,
+   "124|combine": 16.47,
+   "141|covenant": 70,
+   "141|cinder": 18.5,
+   "150|covenant": 70,
+   "150|cinder": 17.45,
+   "153|sable": 42,
+   "153|combine": 15.69,
+   "170|tessera": 70,
+   "170|ashen": 15.85,
+   "173|independent": 70,
+   "173|gravewind": 18.23,
+   "173|redwake": 16.82,
+   "175|freehold": 70,
+   "175|hegemony": 18.54
+  },
+  "destroyed": [],
+  "outposts": []
+ },
+ "tut": {
+  "step": "done",
+  "skipped": true,
+  "tips": true,
+  "seen": [],
+  "mentor": null,
+  "first": null,
+  "intro": [],
+  "picked": null,
+  "loan": null
+ },
+ "xp": {
+  "combat": 0,
+  "trade": 0,
+  "mining": 0,
+  "exploration": 0,
+  "command": 0
+ },
+ "paid": {},
+ "fleet": [],
+ "bounty": {},
+ "news": [
+  {
+   "day": 14,
+   "kind": "war",
+   "sys": 50,
+   "text": "Front line, Cedis: Free Holds control at 53%, Hegemony at 54%."
+  },
+  {
+   "day": 12,
+   "kind": "event",
+   "sys": 1,
+   "text": "Crop failures on Loshaus: food prices soar as rationing begins."
+  },
+  {
+   "day": 12,
+   "kind": "war",
+   "sys": 109,
+   "text": "Red Wake forces retake Oszas; Brandt units fall back."
+  },
+  {
+   "day": 11,
+   "kind": "war",
+   "sys": 11,
+   "text": "Red Wake forces retake Tresenkosar; Kestrel units fall back."
+  },
+  {
+   "day": 9,
+   "kind": "event",
+   "sys": 106,
+   "text": "Mining boom in Qeshaia: refineries pay top credit for ore and machinery."
+  },
+  {
+   "day": 9,
+   "kind": "event",
+   "sys": 121,
+   "text": "Fighting near Marrali drives up demand for arms, alloys and medicine."
+  },
+  {
+   "day": 9,
+   "kind": "war",
+   "sys": 121,
+   "text": "Covenant forces take Marrali after weeks of border fighting."
+  },
+  {
+   "day": 8,
+   "kind": "event",
+   "sys": 105,
+   "text": "Mining boom in Vinlenn: refineries pay top credit for ore and machinery."
+  },
+  {
+   "day": 7,
+   "kind": "war",
+   "sys": 121,
+   "text": "Front line, Marrali: Cinder control at 34%, Covenant at 37%."
+  },
+  {
+   "day": 7,
+   "kind": "event",
+   "sys": 109,
+   "text": "Fighting near Oszas drives up demand for arms, alloys and medicine."
+  },
+  {
+   "day": 7,
+   "kind": "war",
+   "sys": 109,
+   "text": "Oszas falls to the Brandt; Red Wake garrisons surrender."
+  },
+  {
+   "day": 7,
+   "kind": "event",
+   "sys": 11,
+   "text": "Fighting near Tresenkosar drives up demand for arms, alloys and medicine."
+  },
+  {
+   "day": 7,
+   "kind": "war",
+   "sys": 11,
+   "text": "Kestrel forces take Tresenkosar after weeks of border fighting."
+  },
+  {
+   "day": 2,
+   "kind": "event",
+   "sys": 39,
+   "text": "Quarantine declared in Imlenvarel after an outbreak. Medicine is in short supply."
+  }
+ ],
+ "worldEvents": [
+  {
+   "id": "famine|1|12",
+   "kind": "famine",
+   "sys": 1,
+   "start": 12,
+   "until": 18
+  }
+ ],
+ "depth": {},
+ "lastTick": 15,
+ "insured": false,
+ "fakeUntil": 0,
+ "story": {
+  "flags": [],
+  "act": 0,
+  "patron": null,
+  "ending": null,
+  "missions": {},
+  "codex": [
+   "f_concord",
+   "f_independent",
+   "c_food",
+   "c_water",
+   "c_textiles",
+   "c_ferrous",
+   "c_ice"
+  ],
+  "rivals": {},
+  "chains": {},
+  "seen": [],
+  "obj": {},
+  "talk": null
+ },
+ "assets": {
+  "storage": {
+   "0:2/0": {
+    "mods": [],
+    "cargo": {
+     "food": 12
+    },
+    "owed": 0,
+    "unpaid": 0,
+    "impound": null
+   }
+  },
+  "ships": [],
+  "crew": [
+   {
+    "id": "c0-dijjo8-1",
+    "name": "Odalys Tanaka",
+    "portrait": 11,
+    "role": "gunner",
+    "skill": 7,
+    "xp": 0,
+    "wage": 50,
+    "morale": 70,
+    "traits": [
+     "frugal"
+    ],
+    "ship": null,
+    "at": "0:2/0",
+    "hiredDay": 1,
+    "unpaid": 0
+   }
+  ],
+  "nextId": 1,
+  "jobsDay": 15,
+  "digest": {
+   "cycles": 0,
+   "credits": 0,
+   "goods": 0
+  }
+ }
+}

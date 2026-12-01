@@ -23,6 +23,8 @@ import { depthScale, depthFactor, depthValue } from '../src/sim/game/market';
 import { SIZE_CLASS_NAME } from '../src/content/schema';
 import { addXp } from '../src/sim/progression';
 import { XP } from '../src/content/data/progression';
+import { gameDay, setGameDay, setWallClock } from '../src/sim/clock';
+setWallClock(() => 1_700_000_000_000); // a frozen wall clock: the sim moves the galaxy day itself
 
 export type Strategy = 'trader' | 'miner' | 'fighter';
 export const STRATEGIES: Strategy[] = ['trader', 'miner', 'fighter'];
@@ -78,14 +80,14 @@ class Agent {
   sample() {
     while (this.hours >= this.nextSample) {
       const d = SHIP[P.ship];
-      this.run.samples.push({ h: this.nextSample, day: P.day, credits: Math.round(P.credits), wealth: Math.round(this.wealth()), ship: d.name, tier: SIZE_CLASS_NAME[d.sizeClass] });
+      this.run.samples.push({ h: this.nextSample, day: gameDay(), credits: Math.round(P.credits), wealth: Math.round(this.wealth()), ship: d.name, tier: SIZE_CLASS_NAME[d.sizeClass] });
       this.nextSample += SAMPLE_H;
     }
   }
   book(label: string, fn: () => unknown) { const c = P.credits; fn(); this.run.ledger[label] = (this.run.ledger[label] ?? 0) + (P.credits - c); }
   advance(days: number) {
     this.clock += days; const day = 1 + Math.floor(this.clock);
-    if (day !== P.day) { P.day = day; syncWorld(); }
+    if (day !== gameDay()) { setGameDay(day); syncWorld(); }
     this.sample();
   }
   jump(to: number) {
@@ -142,21 +144,21 @@ class Agent {
     for (const m of board) { if (P.missions.length >= 3 || acceptBlock(m) || held() + m.cargo!.qty > stats().cargo * 0.25) continue; accept(m); }
   }
   /** Reward of carried contracts that complete on docking at `d`. */
-  contractsAt(d: Site) { return P.missions.reduce((n, m) => n + (m.destSite === d.id && m.deadline >= P.day ? m.reward : 0), 0); }
+  contractsAt(d: Site) { return P.missions.reduce((n, m) => n + (m.destSite === d.id && m.deadline >= gameDay() ? m.reward : 0), 0); }
 
   trade() {
     // A contract about to run out sets the destination (trading on the way): a missed deadline costs standing (-4), and
     // with M3's reputation tiers (9.2) a Wary or Hostile faction marks up every price at its markets.
-    const due = P.missions.map(m => (m.destSite ? findSite(m.destSite)?.site : null) && m.deadline >= P.day ? { m, d: findSite(m.destSite!)!.site } : null)
-      .find(x => x && x.m.deadline - P.day <= travelDays(P.sys, x.d.sysId) + 2 * BALANCE.dockDays + 1)?.d;
+    const due = P.missions.map(m => (m.destSite ? findSite(m.destSite)?.site : null) && m.deadline >= gameDay() ? { m, d: findSite(m.destSite!)!.site } : null)
+      .find(x => x && x.m.deadline - gameDay() <= travelDays(P.sys, x.d.sysId) + 2 * BALANCE.dockDays + 1)?.d;
     if (!due) this.takeContracts();
     const cap = cargoFree(); const origins = due ? [this.site] : markets(P.sys);
     const dests = due ? [due] : within(P.sys, 2).flatMap(markets);
     const cands: { o: Site; d: Site; c: string; m: number }[] = [];
     const sells = dests.map(d => { const st = new Set(stock(d)); const m = new Map<string, number>(); return { d, st, m, days: 1 + travelDays(P.sys, d.sysId) }; });
-    const sellAt = (x: typeof sells[number], c: string) => { let v = x.m.get(c); if (v === undefined) x.m.set(c, v = sellUnit(x.d, c, depthValue(x.d, c, P.day))); return v; };
+    const sellAt = (x: typeof sells[number], c: string) => { let v = x.m.get(c); if (v === undefined) x.m.set(c, v = sellUnit(x.d, c, depthValue(x.d, c, gameDay()))); return v; };
     for (const o of origins) for (const c of legalStock(o)) {
-      const pb = buyUnit(o, c, depthValue(o, c, P.day)); const w = Math.min(cap, depthScale(o, c));
+      const pb = buyUnit(o, c, depthValue(o, c, gameDay())); const w = Math.min(cap, depthScale(o, c));
       for (const x of sells) {
         if (x.d === o) continue;
         const ps = sellAt(x, c);
@@ -181,7 +183,7 @@ class Agent {
     }
     // A carried contract can be worth the trip on its own.
     for (const m of P.missions) {
-      const d = m.destSite ? findSite(m.destSite)?.site : null; if (!d || m.deadline < P.day) continue;
+      const d = m.destSite ? findSite(m.destSite)?.site : null; if (!d || m.deadline < gameDay()) continue;
       const days = BALANCE.dockDays + travelDays(P.sys, d.sysId);
       const rate = this.contractsAt(d) / days;
       if (!best || rate > best.rate) best = { o: this.site, d, plan: [], profit: this.contractsAt(d), rate };
@@ -199,7 +201,7 @@ class Agent {
    * player's reputation tier and perks).
    */
   bestQty(o: Site, d: Site, c: string, cap: number, cash: number): { q: number; buy: number; profit: number } | null {
-    let vb = depthValue(o, c, P.day), vs = depthValue(d, c, P.day), q = 0, buy = 0, profit = 0;
+    let vb = depthValue(o, c, gameDay()), vs = depthValue(d, c, gameDay()), q = 0, buy = 0, profit = 0;
     while (q < cap) {
       const pb = buyUnit(o, c, vb), ps = sellUnit(d, c, vs + 1);
       if (ps <= pb || buy + pb > cash) break;
@@ -243,7 +245,7 @@ class Agent {
         const q: Record<string, number> = {}; let total = 0;
         for (const o of ORES) {
           const have = P.cargo[o] ?? 0; if (!have) continue;
-          let v = depthValue(s, o, P.day), n = 0;
+          let v = depthValue(s, o, gameDay()), n = 0;
           while (n < have) { const pr = sellUnit(s, o, v + 1); if (pr < priceHint(o) * 0.5) break; total += pr; n++; v++; }
           if (n) q[o] = n;
         }
@@ -282,7 +284,7 @@ class Agent {
   huntRate(): number {
     const g = galaxy(); const sv = shipValue();
     const danger = Math.max(...within(P.sys, BALANCE.fighter.huntRange).map(s => g[s].danger * BALANCE.fighter.huntDays / (BALANCE.fighter.huntDays + travelDays(P.sys, s) / BALANCE.fighter.huntStay)));
-    const typical = pickHull('redwake', 'pirate', pirateMaxSize(sv), sv, new RNG(`hint|${P.day}`));
+    const typical = pickHull('redwake', 'pirate', pirateMaxSize(sv), sv, new RNG(`hint|${gameDay()}`));
     return BALANCE.fighter.huntKillsPerDanger * danger / 3 * pirateBounty(typical);
   }
   hunt() {

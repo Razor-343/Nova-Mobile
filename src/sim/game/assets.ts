@@ -17,6 +17,7 @@ import { Wingman } from './living';
 import { NAMES, SURNAMES, PORTRAITS, maxFleetNow } from './fleet';
 import { applyWarEffort, claimants, systemOwner } from './war';
 import { hullAccess, moduleAccess, rankOf } from '../progression';
+import { awayCharges, gameDay, isAwayDay } from '../clock';
 import {
   CrewMember, CrewRole, FLAGSHIP, FleetRole, JobRole, JOB_ROLES, OwnedShip, StationStore, crewFx, emptyStore, storageCap,
 } from './holdings';
@@ -121,6 +122,7 @@ export function buyCommodityToStorage(site: Site, id: string, qty: number): Resu
 
 /** Daily rent: paid from credits when possible, otherwise it accrues and the goods are impounded after STORAGE.impoundAfter days. Nothing is ever deleted. */
 export function storageDay(day: number): void {
+  const away = isAwayDay(day); if (away && !awayCharges(day)) return; // goods sit in storage while the pilot is away: rent is capped
   // Every location that holds anything: stored goods, or hulls parked in the hangar (which may have no store record at all).
   const sites = new Set(Object.keys(P.assets.storage)); for (const s of P.assets.ships) if (!s.job && !s.impounded) sites.add(s.site);
   for (const siteId of sites) {
@@ -129,6 +131,7 @@ export function storageDay(day: number): void {
     st.owed += rentPerDay(siteId);
     if (st.owed <= 0) { st.unpaid = 0; continue; }
     if (P.credits >= st.owed) { addCredits(-st.owed); st.owed = 0; st.unpaid = 0; continue; }
+    if (away) continue; // no unpaid days (and no impound) pile up while the pilot is away
     st.unpaid++;
     if (st.unpaid >= STORAGE.impoundAfter) impound(siteId, day);
   }
@@ -241,7 +244,7 @@ export function crewWage(role: CrewRole, skill: number, traits: string[]): numbe
 }
 export interface CrewCandidate { id: string; name: string; portrait: number; role: CrewRole; skill: number; traits: string[]; wage: number; fee: number }
 /** Cantina crew for the 3-day epoch: the same site and epoch always offer the same people. */
-export function crewCandidates(site: { id: string; tech: number }, day: number = P.day, count = 4): CrewCandidate[] {
+export function crewCandidates(site: { id: string; tech: number }, day: number = gameDay(), count = 4): CrewCandidate[] {
   const epoch = Math.floor(day / 3), r = new RNG(`${site.id}|crew|${epoch}`);
   const out: CrewCandidate[] = [];
   for (let i = 0; i < count; i++) {
@@ -262,7 +265,7 @@ export function hireCrewBlock(c: CrewCandidate): string {
 export function hireCrew(site: Site, c: CrewCandidate): Result {
   const why = hireCrewBlock(c); if (why) return fail(why);
   addCredits(-c.fee);
-  P.assets.crew.push({ id: c.id, name: c.name, portrait: c.portrait, role: c.role, skill: c.skill, xp: 0, wage: c.wage, morale: 70, traits: c.traits.slice(), ship: null, at: site.id, hiredDay: P.day, unpaid: 0 });
+  P.assets.crew.push({ id: c.id, name: c.name, portrait: c.portrait, role: c.role, skill: c.skill, xp: 0, wage: c.wage, morale: 70, traits: c.traits.slice(), ship: null, at: site.id, hiredDay: gameDay(), unpaid: 0 });
   logLine(`Hired ${c.name} (${crewRoleName(c.role)})`);
   return ok(`${c.name} signs on as ${crewRoleName(c.role).toLowerCase()}. Wage ${c.wage} cr/day.`);
 }
@@ -302,7 +305,7 @@ export function crewCasualties(who: string, severity: number, rng: RNG): CrewMem
   const dead = aboard.filter(() => rng.next() < clamp(severity, 0, 1) * 0.5 * fx.casualty);
   for (const c of dead) {
     clearCaptainOf(c.id); P.assets.crew.splice(P.assets.crew.indexOf(c), 1);
-    pushNews({ day: P.day, kind: 'player', text: `${c.name}, ${crewRoleName(c.role).toLowerCase()} aboard ${P.name}'s ${SHIP[who === FLAGSHIP ? P.ship : ownedShip(who)?.ship ?? P.ship].name}, was killed.` });
+    pushNews({ day: gameDay(), kind: 'player', text: `${c.name}, ${crewRoleName(c.role).toLowerCase()} aboard ${P.name}'s ${SHIP[who === FLAGSHIP ? P.ship : ownedShip(who)?.ship ?? P.ship].name}, was killed.` });
     logLine(`${c.name} was killed`);
   }
   for (const c of aboard) if (!dead.includes(c)) c.morale = clamp(c.morale - 10 * severity, 0, 100);
@@ -311,10 +314,11 @@ export function crewCasualties(who: string, severity: number, rng: RNG): CrewMem
 
 /** Wages through the day tick (also the wingmen's path in worldTick.payWages): pay in roster order, three unpaid days and the person quits. */
 export function crewDay(day: number): void {
+  const away = isAwayDay(day); if (away && !awayCharges(day)) return; // docked crew are on leave beyond the wage cap
   for (const c of P.assets.crew.slice()) {
     const aboardAnything = c.ship !== null;
     if (c.wage > 0 && P.credits >= c.wage) { addCredits(-c.wage); c.unpaid = 0; }
-    else if (c.wage > 0) {
+    else if (c.wage > 0 && !away) {
       c.unpaid++; c.morale = clamp(c.morale - 5, 0, 100);
       if (c.unpaid >= 3) {
         clearCaptainOf(c.id); P.assets.crew.splice(P.assets.crew.indexOf(c), 1);
@@ -401,7 +405,7 @@ export function setFleetRole(site: Site, shipId: string, role: FleetRole, opts: 
   const sys = opts.sys ?? s.sys;
   const job = { role: role as JobRole, sys, ...(role === 'hauler' ? { from: opts.from, to: opts.to, commodity: opts.commodity } : {}), next: 0, done: 0, earned: 0, last: 'Setting out.' };
   if (role === 'miner') job.commodity = oreIn(sys)!.id;
-  s.role = role as JobRole; s.job = job; job.next = P.day + cycleDays(s, job);
+  s.role = role as JobRole; s.job = job; job.next = gameDay() + cycleDays(s, job);
   logLine(`${SHIP[s.ship].name} assigned as ${role}`);
   return ok(`${SHIP[s.ship].name} sets out as ${role}.`);
 }
@@ -417,7 +421,7 @@ function makeEscort(site: Site, s: OwnedShip): Result {
   const cap = crewById(s.captain!)!;
   const w: Wingman = {
     id: `ow:${s.id}`, name: cap.name, portrait: cap.portrait, skill: clamp(cap.skill, 1, 10), wage: 0, line: '"Captain of my own ship now."',
-    faction: wingFaction(site.id), ship: s.ship, mods: s.mods.slice(), hull: s.hull, xp: cap.xp, kills: 0, level: 1, order: 'defend', hiredDay: P.day,
+    faction: wingFaction(site.id), ship: s.ship, mods: s.mods.slice(), hull: s.hull, xp: cap.xp, kills: 0, level: 1, order: 'defend', hiredDay: gameDay(),
   };
   w.wage = cap.wage;
   const store = storeAt(site.id); for (const k in s.cargo) store.cargo[k] = (store.cargo[k] || 0) + s.cargo[k];
@@ -451,7 +455,9 @@ export function jobsDay(day: number): void {
   for (const s of a.ships.slice()) {
     const j = s.job; if (!j || s.impounded) continue;
     let guard = 0;
-    while (s.job && s.job.next <= day && guard++ < 20) {
+    // Cycles that fell inside an absence are always finished now (they are safe, so they are cheap): the away window is not saved, so a
+    // cycle left over for a later tick would no longer be recognised as unattended and could be raided (D1).
+    while (s.job && s.job.next <= day && (isAwayDay(s.job.next) || guard++ < 20)) {
       runCycle(s, s.job, s.job.next, new RNG(`${GALAXY_SEED}|job|${s.id}|${s.job.next}`));
       if (s.job) s.job.next += cycleDays(s, s.job);
     }
@@ -478,7 +484,7 @@ function runCycle(s: OwnedShip, j: NonNullable<OwnedShip['job']>, day: number, r
     const taken = Math.min(st.cargo, from.cargo[id]); let n = taken;
     const lane = route(sysOfSite(j.from!), sysOfSite(j.to!));
     let note = '';
-    if (r.chance(clamp(laneDanger(lane) * 0.35, 0, 0.5) / fx.aim)) {
+    if (r.chance(clamp(laneDanger(lane) * 0.35, 0, 0.5) / fx.aim) && !isAwayDay(day)) { // nothing hostile reaches an unattended ship (D1)
       const lost = Math.floor(n * r.range(0.15, 0.5)); n -= lost; dmg(r.range(0.05, 0.2));
       note = ` Raiders took ${lost} t on the way.`;
       pushNews({ day, kind: 'player', text: `A ${name} hauling for ${P.name} was attacked by raiders and lost ${lost} t of ${COMMODITY[id].name}.`, sys: sysOfSite(j.to!) });
@@ -494,7 +500,7 @@ function runCycle(s: OwnedShip, j: NonNullable<OwnedShip['job']>, day: number, r
   } else if (j.role === 'patrol') {
     const pay = Math.round(r.range(40, 90) * (1 + 0.1 * skill) * SHIP[s.ship].size);
     let note = '';
-    if (r.chance(0.25)) { dmg(r.range(0.03, 0.12)); note = ' Took fire.'; }
+    if (r.chance(0.25) && !isAwayDay(day)) { dmg(r.range(0.03, 0.12)); note = ' Took fire.'; }
     const owner = systemOwner(j.sys);
     if (FACTION[owner] && !FACTION[owner].pirate && claimants(j.sys)?.includes(owner)) applyWarEffort(j.sys, owner, 0.5);
     addCredits(pay); done(0, pay, `patrolled ${galaxy()[j.sys].name} for ${pay} cr.${note}`);

@@ -11,8 +11,9 @@ import {
 } from '../../src/sim/game/assets';
 import { STORAGE } from '../../src/content/data/crew';
 import { FLAGSHIP } from '../../src/sim/game/holdings';
+import { advanceGameDays } from '../../src/sim/clock';
 
-const advance = (days: number) => { P.day += days; syncWorld(); };
+const advance = (days: number) => { advanceGameDays(days); syncWorld(); };
 
 describe('B1 unfit sends the module to storage and does not sell it', () => {
   it('credits are untouched, the module is stored, and it can be refitted', () => {

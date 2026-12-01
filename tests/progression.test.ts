@@ -20,6 +20,7 @@ import { SHIP, SHIPS, MODULES, FACTION, FACTIONS, COMMODITY } from '../src/conte
 import { RNG } from '../src/core/util';
 import { migrateSave, migrateRaw, MIGRATIONS, progressionDefaults } from '../src/save/migrate';
 import { readFileSync } from 'node:fs';
+import { gameDay, setGameDay } from '../src/sim/clock';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 
@@ -112,15 +113,15 @@ describe('every perk applies at its sim hook', () => {
     const s = market(); const notStocked = Object.keys(COMMODITY).find(c => !stock(s).includes(c) && !COMMODITY[c].illegal)!;
     const stocked = stock(s).find(c => !COMMODITY[c].illegal)!;
     const sell0 = sellPrice(s, notStocked), buy0 = buyPrice(s, stocked);
-    expect(sell0).toBe(price(s, notStocked, P.day)); expect(buy0).toBe(price(s, stocked, P.day));
-    tier('trade', 1); expect(sellPrice(s, notStocked)).toBe(Math.round(price(s, notStocked, P.day) * 1.02));
-    tier('trade', 2); expect(buyPrice(s, stocked)).toBe(Math.round(price(s, stocked, P.day) * 0.97));
+    expect(sell0).toBe(price(s, notStocked, gameDay())); expect(buy0).toBe(price(s, stocked, gameDay()));
+    tier('trade', 1); expect(sellPrice(s, notStocked)).toBe(Math.round(price(s, notStocked, gameDay()) * 1.02));
+    tier('trade', 2); expect(buyPrice(s, stocked)).toBe(Math.round(price(s, stocked, gameDay()) * 0.97));
   });
   it('trade3: the galaxy average price is hidden until Market Sense', () => {
     expect(knownAveragePrice('food')).toBeNull(); tier('trade', 3);
-    const avg = knownAveragePrice('food')!; expect(avg).toBe(averagePrice('food', P.day));
+    const avg = knownAveragePrice('food')!; expect(avg).toBe(averagePrice('food', gameDay()));
     expect(avg).toBeGreaterThan(COMMODITY.food.base * 0.5); expect(avg).toBeLessThan(COMMODITY.food.base * 1.6);
-    expect(averagePrice('food', P.day)).toBe(avg); // cached
+    expect(averagePrice('food', gameDay())).toBe(avg); // cached
   });
   it('trade4: delivery and smuggling pay +15%', () => {
     tier('trade', 4); expect(missionPay(mission({ type: 'delivery' }))).toBe(1150); expect(missionPay(mission({ type: 'smuggle' }))).toBe(1150);
@@ -268,7 +269,7 @@ describe('XP sources', () => {
     while (!hasPerk(P, 'command2')) wingmanKill(P);
     expect(log.some(l => l[0] === 'perkUnlocked' && l[1].perkId === 'command2')).toBe(true); expect(wingmanCap(P)).toBe(2);
   });
-  it('a late mission earns nothing', () => { P.day = 100; accept(mission({})); finish(P.missions[0]); expect(totalXp(P)).toBe(0); });
+  it('a late mission earns nothing', () => { setGameDay(100); accept(mission({})); finish(P.missions[0]); expect(totalXp(P)).toBe(0); });
 });
 
 describe('rank gates', () => {
@@ -309,7 +310,7 @@ describe('reputation tiers', () => {
     log = []; noteRepChange('x', 80, 80); expect(log).toEqual([]);
   });
   it('discount on goods at a faction site, and markup when Wary', () => {
-    const s = market(); const c = stock(s).find(x => !COMMODITY[x].illegal)!; const base = price(s, c, P.day);
+    const s = market(); const c = stock(s).find(x => !COMMODITY[x].illegal)!; const base = price(s, c, gameDay());
     P.rep[s.faction] = 80; expect(buyPrice(s, c)).toBe(Math.round(base * 0.9));
     P.rep[s.faction] = -10; expect(buyPrice(s, c)).toBe(Math.round(base * 1.1));
   });

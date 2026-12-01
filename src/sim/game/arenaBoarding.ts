@@ -12,6 +12,7 @@ import { trafficFaction } from './war';
 import { maxFleetNow } from './fleet';
 import { storyEvent } from './campaign';
 import type { BoardRole } from '../../content/boarding';
+import { gameDay } from '../clock';
 import {
   BoardChoice, BoardContext, BoardTarget, BoardingDelta, BoardingEncounter, applyBoardingDelta, boardBlock, boardingContent, boardingStrength,
   clampBlock, resolveBoarding, startBoarding, valueOf,
@@ -161,7 +162,7 @@ export function takeEncounter(a: Arena): BoardingEncounter | null {
 export const currentEncounter = (a: Arena): BoardingEncounter | null => pending.get(a)?.encounter ?? null;
 
 /** Player-side context for the rules. */
-export const boardCtx = (): BoardContext => ({ cargoFree: cargoFree(), fleetRoom: P.fleet.length < maxFleetNow(), day: P.day });
+export const boardCtx = (): BoardContext => ({ cargoFree: cargoFree(), fleetRoom: P.fleet.length < maxFleetNow(), day: gameDay() });
 
 /**
  * Resolves `choice` in the arena's encounter, applies it to the player and, when the encounter ends, to the ship.

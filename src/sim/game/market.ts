@@ -9,6 +9,7 @@ import { galaxy } from './galaxy';
 import { P } from './state';
 import { systemOwner } from './war';
 import { eventPriceFactor } from './worldEvents';
+import { gameDay } from '../clock';
 
 export type TradeSide = 'buy' | 'sell';
 const key = (site: Site, cid: string) => `${site.id}|${cid}`;
@@ -27,8 +28,8 @@ export const depthFactor = (site: Site, cid: string, v: number) => clamp(Math.ex
 /** Records `qty` t of `cid` bought or sold at `site`, so later prices there reflect it. */
 export function recordTrade(site: Site, cid: string, qty: number, side: TradeSide): void {
   if (!P || !(qty > 0)) return;
-  const v = depthValue(site, cid, P.day) + (side === 'sell' ? qty : -qty);
-  P.depth[key(site, cid)] = { v: Math.round(v * 100) / 100, day: P.day };
+  const v = depthValue(site, cid, gameDay()) + (side === 'sell' ? qty : -qty);
+  P.depth[key(site, cid)] = { v: Math.round(v * 100) / 100, day: gameDay() };
   const keys = Object.keys(P.depth);
   if (keys.length > DEPTH.maxEntries) {
     keys.sort((a, b) => P.depth[a].day - P.depth[b].day);

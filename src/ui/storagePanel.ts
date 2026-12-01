@@ -8,6 +8,7 @@ import { crewOn, impoundFee, ownedShipValue, rentPerDay, shipRepairCost, storage
 import { cr, esc, fmt } from '../core/util';
 import { bar, btn } from './widgets';
 import { modInfo } from './outfitter';
+import { gameDay } from '../sim/clock';
 
 export function storageView(site: Site): string {
   const st = P.assets.storage[site.id], used = storageUsed(site.id), cap = storageCapOf(site.id), rent = rentPerDay(site.id);
@@ -36,7 +37,7 @@ export function storageView(site: Site): string {
   }).join('') : '<p class="dim">No ships parked here. Buy one at the shipyard with “Buy &amp; park”, or switch ships to leave the current one here.</p>';
   if (site.services.includes('market')) {
     h += '<h3>Buy to storage</h3><p class="dim">The same prices as the market, delivered to storage instead of the hold.</p>';
-    h += stock(site).slice(0, 12).map(id => `<div class="card site"><div><b>${esc(COMMODITY[id].name)}</b><div class="dim">${cr(price(site, id, P.day))} / t</div></div><div class="col r">${btn('Buy 10', 'sbuy', `${id}|10`, 'sm', P.credits < price(site, id, P.day) ? 'Broke' : '')}</div></div>`).join('');
+    h += stock(site).slice(0, 12).map(id => `<div class="card site"><div><b>${esc(COMMODITY[id].name)}</b><div class="dim">${cr(price(site, id, gameDay()))} / t</div></div><div class="col r">${btn('Buy 10', 'sbuy', `${id}|10`, 'sm', P.credits < price(site, id, gameDay()) ? 'Broke' : '')}</div></div>`).join('');
   }
   return h;
 }
