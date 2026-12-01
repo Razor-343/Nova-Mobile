@@ -35,7 +35,7 @@ describe('A1: 180 is the default and reproduces existing seeds exactly', () => {
     expect(fingerprint()).toBe('1862229720');
     expect(detailDigest([0, 7, 99, 179])).toBe('3522636664');
   });
-  it('lists the four sizes', () => { expect([...GALAXY_SIZES]).toEqual([180, 600, 2000, 10000]); });
+  it('lists the six sizes', () => { expect([...GALAXY_SIZES]).toEqual([180, 600, 2000, 10000, 100000, 1000000]); });
   it('an unknown size falls back to 180', () => { setGalaxySize(777); expect(galaxySize()).toBe(180); expect(galaxy().length).toBe(180); });
   it('switching size and back gives back the identical 180 galaxy', () => { setGalaxySize(600); void galaxy()[5]; setGalaxySize(180); expect(fingerprint()).toBe('1862229720'); });
 });

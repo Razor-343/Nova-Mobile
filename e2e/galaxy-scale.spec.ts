@@ -4,8 +4,8 @@
 import { test, expect, type Page, type CDPSession } from '@playwright/test';
 
 const UA = 'Mozilla/5.0 (Linux; Android 13; Pixel 6a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
-const SIZES = [180, 10000] as const;
-const LABEL: Record<number, string> = { 180: 'Cluster 180', 10000: 'Galaxy 10,000' };
+const SIZES = [180, 10000, 100000, 1000000] as const;
+const LABEL: Record<number, string> = { 180: 'Cluster 180', 10000: 'Galaxy 10,000', 100000: 'Expanse 100,000', 1000000: 'Milky Way 1,000,000' };
 
 async function heapMB(cdp: CDPSession): Promise<number> {
   await cdp.send('HeapProfiler.collectGarbage');
@@ -70,7 +70,7 @@ for (const size of SIZES) {
     const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true, userAgent: UA });
     const page = await ctx.newPage(); const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
     const cdp = await ctx.newCDPSession(page); await cdp.send('Performance.enable'); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
-    await page.goto('http://localhost:5191/');
+    await page.goto(process.env.PW_BASE ?? 'http://localhost:5191/');
     await page.getByRole('button', { name: LABEL[size] }).click();
     const heap0 = await heapMB(cdp);
     // New game: from the tap to the first frame of the world (generation, home system, scene build).
@@ -150,10 +150,10 @@ for (const size of SIZES) {
     // Plateau: the first 200 jumps fill the sector cache (bounded at 100); across the second 200, representative scene transitions
     // must not grow JS heap or GPU bytes beyond noise. (Growth during warm-up is expected and only reported.)
     const warm = samples[3], end = samples[samples.length - 1];
-    expect(end.heapMB - warm.heapMB, 'JS heap growth across the second 200 jumps (after warm-up)').toBeLessThan(size === 10000 ? 6 : 4);
+    expect(end.heapMB - warm.heapMB, 'JS heap growth across the second 200 jumps (after warm-up)').toBeLessThan(size >= 10000 ? 6 : 4);
     expect(end.gpuMB - warm.gpuMB, 'estimated GPU growth across the second 200 jumps').toBeLessThan(2);
     expect(Math.max(...samples.map(x => x.gpuMB)), `estimated GPU memory vs the ${GPU_BUDGET_MB} MB budget (design 11.1)`).toBeLessThan(GPU_BUDGET_MB);
-    expect(heapAfter - heapBefore, 'JS heap growth over the whole soak').toBeLessThan(size === 10000 ? 25 : 10);
+    expect(heapAfter - heapBefore, 'JS heap growth over the whole soak').toBeLessThan(size >= 10000 ? 25 : 10);
     expect(heapPlay, 'JS heap while playing').toBeLessThan(64);
     expect(row.mapOpenMs, 'map open').toBeLessThan(500);
     expect(zoom.wheelP95Ms, 'map redraw p95 while zooming').toBeLessThan(100);
@@ -172,7 +172,7 @@ for (const size of SIZES) {
     // class as the 180 path; software GL on shared CI runners swings it 2x, so the gate is relative to the 180 baseline of this session:
     // the 10k galaxy may not cost much more than the 180 baseline measured in the same session. Absolute numbers are in PERF.
     if (size === 180) base180 = newGameMs; else expect(newGameMs).toBeLessThan(base180 * 1.5 + 1500);
-    if (size === 10000) { expect(soak.sectors).toBeLessThanOrEqual(100); expect(soak.saveBytes).toBeLessThan(100_000); }
+    if (size >= 10000) { expect(soak.sectors).toBeLessThanOrEqual(100); expect(soak.saveBytes).toBeLessThan(100_000); }
     await ctx.close();
   });
 }

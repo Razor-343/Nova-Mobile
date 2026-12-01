@@ -10,18 +10,30 @@ import { FACTION } from '../content/tables';
 import { hex } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
 import {
-  CELL, SECTOR_SYSTEMS, galaxySize, isScaled, layoutOf, onGalaxyReset, regionCentreX, regionCentreY, regionCount, regionName, regionOfSector, regionSummary,
+  CELL, SECTOR_SYSTEMS, armCentreX, armCentreY, armCount, armName, armSectorCount, coarseOwner, densityAtPoint, galaxySize, isRealShape, isScaled, mapExtent, layoutOf, onGalaxyReset, regionCentreX, regionCentreY, regionCount, regionName, regionOfSector, regionSummary,
   sectorAtPoint, sectorBounds, sectorBuilt, sectorCount, sectorGrid, sectorName, sectorOf, sectorSummary, sectorSystems, sectorX0, sectorY0, sectorsInRect,
 } from '../sim/game/galaxyScale';
 
-export type Lod = 'galaxy' | 'region' | 'sector';
+export type Lod = 'arm' | 'galaxy' | 'region' | 'sector';
 export interface MapView { x: number; y: number; k: number }
 export const LOD_REGION_K = 0.045, LOD_SECTOR_K = 0.2;
+/** Real-shaped galaxies (100,000 and up) have a band above the galaxy one: the arms and the core, named, with regions too small to read. */
+export const LOD_ARM_K = 0.005;
+/** Narrowest map the zoom-out must fit, in CSS px (a small phone). */
+const FIT_PX = 340;
 
-/** Zoom limits: 180 keeps its original 0.25-3; scaled galaxies zoom out far enough to see the whole thing. */
-export const zoomRange = (): [number, number] => isScaled(galaxySize()) ? [0.012, 3] : [0.25, 3];
+/** Zoom limits: 180 keeps its original 0.25-3; scaled galaxies zoom out far enough to see the whole thing (at 1,000,000 systems that is about 0.0014). */
+export const zoomRange = (): [number, number] => !isScaled(galaxySize()) ? [0.25, 3] : isRealShape(galaxySize()) ? [Math.min(0.012, FIT_PX / (2 * mapExtent())), 3] : [0.012, 3];
 /** The band a tap acts in: below SECTOR a tap zooms into the sector under it, from SECTOR on it selects a system. */
-export const lodOf = (k: number): Lod => !isScaled(galaxySize()) || k >= LOD_SECTOR_K ? 'sector' : k >= LOD_REGION_K ? 'region' : 'galaxy';
+export const lodOf = (k: number): Lod => !isScaled(galaxySize()) || k >= LOD_SECTOR_K ? 'sector' : k >= LOD_REGION_K ? 'region' : isRealShape(galaxySize()) && k < LOD_ARM_K ? 'arm' : 'galaxy';
+/** Cells narrower than this (CSS px) draw no per-sector content in real-shaped galaxies: a screen full of sectors costs the same as a few. */
+export const OVERVIEW_CELL_PX = 18;
+/** Arm names: shown zoomed far out, fading as the regions become readable. */
+export const armLabelAlpha = (k: number): number => 1 - smooth(LOD_ARM_K * 1.2, LOD_ARM_K * 2.4, k);
+/** Region names in a real-shaped galaxy wait until a region (5 sectors wide) is wide enough to hold its name. */
+export const regionFitAlpha = (k: number): number => smooth(40, 70, 5 * CELL * k);
+/** The most sectors whose star dots one frame will draw (a phone-sized screen at OVERVIEW_CELL_PX shows about 950). */
+export const MAX_DOT_SECTORS = 1100;
 
 // ---------------------------------------------------------------- zoom ramps (pure; tests/ui/galaxyLod.test.ts)
 
@@ -54,6 +66,8 @@ export const labelAlpha = (k: number, kind: LabelKind): number =>
   kind === 'priority' ? 1 : kind === 'capital' ? smooth(CAPITAL_LABEL_K0, CAPITAL_LABEL_K1, k) : smooth(LABEL_K0, LABEL_K1, k);
 /** How many of a sector's stars the overview draws when the cell is `cellPx` wide: about one per 36 px², so the density, not the count, holds as you zoom out. */
 export const starDotCount = (cellPx: number): number => cellPx < 4 ? 0 : Math.min(SECTOR_SYSTEMS, Math.ceil(cellPx * cellPx / 36));
+/** Real-shaped galaxies draw dots only once a sector is OVERVIEW_CELL_PX wide: below that the density glow and territory tint carry the picture. */
+const dotsFor = (cellPx: number): number => isRealShape(galaxySize()) && cellPx < OVERVIEW_CELL_PX ? 0 : starDotCount(cellPx);
 /** Side in CSS px of an overview star dot: 1 px fully zoomed out, the system dot's size where the overview hands over. */
 export const starDotSize = (k: number): number => lerp(1, 2 * DOT_R, smooth(0.012, DOT_K, k));
 /** Sector name and stats line opacity by the cell's on-screen width. */
@@ -150,7 +164,7 @@ export function visibleSectors(v: MapView, W: number, H: number, marginPx: numbe
 
 // Per-galaxy stamp of the regions already labelled this frame (sized by region count, never by a sector scan).
 let rstamp = new Int32Array(0), stamp = 0;
-onGalaxyReset(() => { rstamp = new Int32Array(0); tint.clear(); regionOwner.clear(); pending.length = 0; });
+onGalaxyReset(() => { rstamp = new Int32Array(0); tint.clear(); glow.clear(); regionOwner.clear(); pending.length = 0; });
 
 /** Key of the day-dependent overview data: it changes with the galaxy, the day and the player's conquests. */
 const dataKey = (day: number, diff: Record<string, string>) => `${galaxySize()}|${day}|${Object.keys(diff).length}`;
@@ -164,8 +178,8 @@ class TintMap {
   private key = ''; private dirty = false;
   clear(): void { this.key = ''; }
   /** Fills visible sectors' pixels until `deadline`; returns whether a visible sector is still missing. */
-  update(sectors: number[], day: number, diff: Record<string, string>, deadline: number): boolean {
-    const { gw, gh } = sectorGrid(); const key = dataKey(day, diff);
+  update(sectors: number[], day: number, diff: Record<string, string>, deadline: number, coarse = false): boolean {
+    const { gw, gh } = sectorGrid(); const key = dataKey(day, diff) + (coarse ? '|c' : '');
     if (key !== this.key || !this.cv) {
       if (!this.cv) this.cv = document.createElement('canvas');
       if (this.cv.width !== gw + 2 || this.cv.height !== gh + 2) { this.cv.width = gw + 2; this.cv.height = gh + 2; this.img = null; }
@@ -177,9 +191,10 @@ class TintMap {
     for (const si of sectors) {
       if (this.filled[si]) continue;
       if (performance.now() > deadline) { more = true; break; }
-      const s = sectorSummary(si, day, diff), f = FACTION[s.dominant];
+      // zoomed far out (real-shaped galaxies) the tint is each sector's strongest claim from the seats alone: microseconds, no systems built
+      const dom = coarse ? coarseOwner(si) : '', s = coarse ? null : sectorSummary(si, day, diff), f = FACTION[coarse ? dom : s!.dominant];
       const gx = Math.round(sectorX0(si) / CELL + gw / 2) + 1, gy = Math.round(sectorY0(si) / CELL + gh / 2) + 1, i = (gy * (gw + 2) + gx) * 4;
-      if (f) { d[i] = (f.color >> 16) & 255; d[i + 1] = (f.color >> 8) & 255; d[i + 2] = f.color & 255; d[i + 3] = Math.round(255 * tintAlpha((s.byFaction[s.dominant] ?? 0) / s.systems, s.dominant === 'independent')); }
+      if (f) { d[i] = (f.color >> 16) & 255; d[i + 1] = (f.color >> 8) & 255; d[i + 2] = f.color & 255; d[i + 3] = Math.round(255 * tintAlpha(s ? (s.byFaction[s.dominant] ?? 0) / s.systems : 0.7, (coarse ? dom : s!.dominant) === 'independent')); }
       this.filled[si] = 1; this.dirty = true;
     }
     if (this.dirty) { this.cv!.getContext('2d')!.putImageData(this.img!, 0, 0); this.dirty = false; }
@@ -193,6 +208,33 @@ class TintMap {
   }
 }
 const tint = new TintMap();
+
+/**
+ * The galaxy's own light for real-shaped galaxies: the density model painted into a fixed 192 x 192 image (bulge warm, arms blue-white,
+ * only where sectors exist), drawn scaled and smoothed under the territory tint. Its cost is the image, whatever the galaxy's size, and
+ * it fades out as the sectors' own star dots fade in.
+ */
+class GlowMap {
+  private cv: HTMLCanvasElement | null = null; private n = 192; private ext = 0;
+  clear(): void { this.cv = null; }
+  private build(): void {
+    const n = this.n; this.ext = mapExtent(); const cv = document.createElement('canvas'); cv.width = cv.height = n; const img = new ImageData(n, n);
+    const ref = densityAtPoint(0, 0); const lo = Math.log(ref * 0.003), span = Math.log(ref) - lo;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const wx = ((i + 0.5) / n * 2 - 1) * this.ext, wy = ((j + 0.5) / n * 2 - 1) * this.ext; if (sectorAtPoint(wx, wy) < 0) continue;
+      const t = Math.max(0, Math.min(1, (Math.log(densityAtPoint(wx, wy)) - lo) / span)), o = (j * n + i) * 4;
+      const core = Math.max(0, Math.min(1, (t - 0.55) / 0.4));          // warm in the bulge and bar, cool in the arms
+      img.data[o] = 150 + 105 * core; img.data[o + 1] = 175 + 45 * core; img.data[o + 2] = 255 - 85 * core; img.data[o + 3] = Math.round(255 * (0.05 + 0.5 * t * t));
+    }
+    cv.getContext('2d')!.putImageData(img, 0, 0); this.cv = cv;
+  }
+  draw(x: CanvasRenderingContext2D, v: MapView, W: number, H: number, alpha: number): void {
+    if (alpha <= 0.004) return; if (!this.cv) this.build();
+    const e = this.ext, px = (-e - v.x) * v.k + W / 2, py = (-e - v.y) * v.k + H / 2;
+    x.globalAlpha = alpha; x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.drawImage(this.cv!, px, py, 2 * e * v.k, 2 * e * v.k); x.globalAlpha = 1;
+  }
+}
+const glow = new GlowMap();
 const regionOwner = new Map<number, string>(); let regionKey = '';
 
 // ---------------------------------------------------------------- building sectors off the input path
@@ -214,8 +256,8 @@ export function buildNext(budgetMs: number): boolean {
 const dots = new Batch();
 /** Star dots of the given sectors (a density sample of each sector's real stars, in star colours), as squares of `size` px. */
 export function drawStarDots(x: CanvasRenderingContext2D, W: number, H: number, v: MapView, sectors: readonly number[], alpha: number, size = starDotSize(v.k)): void {
-  if (alpha <= 0.004) return;
-  const n = starDotCount(CELL * v.k), h = size / 2;
+  if (alpha <= 0.004 || sectors.length > MAX_DOT_SECTORS) return;
+  const n = dotsFor(CELL * v.k), h = size / 2;
   for (const si of sectors) {
     const l = layoutOf(si);
     for (let i = 0; i < n; i++) {
@@ -237,20 +279,34 @@ export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, 
   if (o.alpha <= 0.004) return false;
   if (rstamp.length !== regionCount()) rstamp = new Int32Array(regionCount());
   const k = v.k, w = CELL * k, tx = (wx: number) => (wx - v.x) * k + W / 2, ty = (wy: number) => (wy - v.y) * k + H / 2;
+  const real = isRealShape(galaxySize()), far = real && w < OVERVIEW_CELL_PX;    // far: no per-sector work at all, the glow and tint carry the picture
+  if (real) glow.draw(x, v, W, H, o.alpha * (1 - smooth(OVERVIEW_CELL_PX, 2 * OVERVIEW_CELL_PX, w)));
   visibleSectors(v, W, H, w, near);                          // one cell of margin so the smoothed tint has its neighbours
-  let more = tint.update(near, o.day, o.diff, o.deadline);
+  let more = tint.update(near, o.day, o.diff, o.deadline, far);
   tint.draw(x, v, W, H, o.alpha);
   visibleSectors(v, W, H, 2, secs);
   // sector borders: faint hairlines in one stroke (a shared edge is not drawn twice), the player's sector a little brighter
   const mySector = sectorOf(o.me);
-  x.beginPath(); for (const si of secs) x.rect(tx(sectorX0(si)), ty(sectorY0(si)), w, w);
-  x.globalAlpha = o.alpha * lerp(0.06, 0.14, smooth(0.02, 0.2, k)); x.strokeStyle = 'rgb(130,160,215)'; x.lineWidth = 0.5; x.stroke();
-  x.globalAlpha = o.alpha * 0.45; x.strokeStyle = '#fff'; x.lineWidth = 1; x.strokeRect(tx(sectorX0(mySector)), ty(sectorY0(mySector)), w, w); x.globalAlpha = 1;
+  if (!far) {
+    x.beginPath(); for (const si of secs) x.rect(tx(sectorX0(si)), ty(sectorY0(si)), w, w);
+    x.globalAlpha = o.alpha * lerp(0.06, 0.14, smooth(0.02, 0.2, k)); x.strokeStyle = 'rgb(130,160,215)'; x.lineWidth = 0.5; x.stroke();
+  }
+  x.globalAlpha = o.alpha * 0.45; x.strokeStyle = '#fff'; x.lineWidth = 1; x.strokeRect(tx(sectorX0(mySector)), ty(sectorY0(mySector)), Math.max(w, 3), Math.max(w, 3)); x.globalAlpha = 1;
   drawStarDots(x, W, H, v, secs, o.alpha);
   // names: regions first (they win at galaxy zoom), then sectors where there is room
   const key = dataKey(o.day, o.diff); if (key !== regionKey) { regionOwner.clear(); regionKey = key; }
-  const ra = regionLabelAlpha(k) * o.alpha, rf = regionOwnerAlpha(k) * o.alpha; stamp++;
+  const ra = regionLabelAlpha(k) * o.alpha * (real ? regionFitAlpha(k) : 1), rf = regionOwnerAlpha(k) * o.alpha * (real ? regionFitAlpha(k) : 1); stamp++;
   x.textAlign = 'center';
+  if (real) {   // the arms and the core: the level above regions, named while the regions are still too small to read
+    const aa = armLabelAlpha(k) * o.alpha;
+    if (aa > 0.02) for (let ai = 0; ai < armCount(); ai++) {
+      if (!armSectorCount(ai)) continue;
+      const px = tx(armCentreX(ai)), py = ty(armCentreY(ai)), name = armName(ai), sub = `${(armSectorCount(ai) * SECTOR_SYSTEMS).toLocaleString('en-US')} systems`;
+      if (!o.labels.place(px, py + 16, Math.max(textWidth(name, 14), textWidth(sub, 10)), 32)) continue;
+      x.font = '14px system-ui'; x.globalAlpha = aa; x.fillStyle = '#e6eeff'; haloText(x, name, px, py);
+      x.font = '10px system-ui'; x.globalAlpha = aa * 0.8; x.fillStyle = '#aabedc'; haloText(x, sub, px, py + 13);
+    }
+  }
   if (ra > 0.02) for (const si of secs) {
     const ri = regionOfSector(si); if (rstamp[ri] === stamp) continue; rstamp[ri] = stamp;
     const px = tx(regionCentreX(ri)), py = ty(regionCentreY(ri)), name = regionName(ri), big = rf > 0.05;
@@ -285,5 +341,5 @@ export function sectorAtScreen(v: MapView, W: number, H: number, mx: number, my:
 /** Zooms the view one band in, onto a sector. */
 export function zoomIntoSector(v: MapView, si: number): void {
   const b = sectorBounds(si); v.x = (b.x0 + b.x1) / 2; v.y = (b.y0 + b.y1) / 2;
-  v.k = lodOf(v.k) === 'galaxy' ? LOD_REGION_K * 2.2 : LOD_SECTOR_K * 1.5;
+  const band = lodOf(v.k); v.k = band === 'arm' ? LOD_ARM_K * 4 : band === 'galaxy' ? LOD_REGION_K * 2.2 : LOD_SECTOR_K * 1.5;
 }

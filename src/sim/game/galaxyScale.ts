@@ -16,6 +16,7 @@ import { uniqueBaseName, uniqueSystemName } from './galaxyNames';
 export { LY_PER_UNIT, unitsToLy } from './galaxyShape';
 import { FACTION, GALAXY_SEED, registerMinors } from '../../content/tables';
 import type { Sys } from './galaxy';
+import { realSystem } from './systemGen';
 import { STARS, weighted } from './galaxy';
 
 export const LEGACY_SIZE = 180;
@@ -59,7 +60,7 @@ export function setGalaxySize(n: unknown): boolean {
 // ---------------------------------------------------------------- hierarchy
 
 interface Grid {
-  sectors: number; gw: number; gh: number; cells: [number, number][]; at: Map<number, number>; region: number[]; regions: number; members: number[][];
+  sectors: number; gw: number; gh: number; cells: [number, number][]; at: Int32Array; region: number[]; extent: number; regions: number; members: number[][];
   rcx: Float64Array; rcy: Float64Array; rmax: number;
   /** Real-shaped galaxies only: the density model, the arm each region belongs to, and the arms' centres and sector counts. */
   shape: GalaxyShape | null; regionArm: Uint8Array; armX: Float64Array; armY: Float64Array; armSectors: Int32Array; home: { x: number; y: number };
@@ -110,7 +111,8 @@ function theGrid(): Grid {
   const gw = real ? 2 * (Math.ceil(Math.sqrt(sectors / Math.PI) * 1.9) + 2) + 1 : Math.max(2, Math.ceil(Math.sqrt(sectors * 4 / Math.PI)) + 1), gh = gw;
   const shape = real ? shapeFor(discRadius(sectors)) : null;
   const cells = shape ? grownCells(sectors, gw, gh, shape) : discCells(sectors, gw, gh);
-  const at = new Map<number, number>(); cells.forEach(([gx, gy], i) => at.set(gy * gw + gx, i));
+  const at = new Int32Array(gw * gh).fill(-1); cells.forEach(([gx, gy], i) => { at[gy * gw + gx] = i; });
+  let extent = 0; for (const [gx, gy] of cells) extent = Math.max(extent, Math.abs((gx - gw / 2) * CELL), Math.abs((gx + 1 - gw / 2) * CELL), Math.abs((gy - gh / 2) * CELL), Math.abs((gy + 1 - gh / 2) * CELL));
   // regions, their member sectors and centres, all in this one pass: nothing after construction needs to scan every sector
   const rids = new Map<number, number>(); const region: number[] = []; const members: number[][] = [];
   cells.forEach(([gx, gy], si) => {
@@ -126,11 +128,13 @@ function theGrid(): Grid {
     const a = armIndexAt(shape, rcx[ri], rcy[ri]); regionArm[ri] = a; armX[a] += rcx[ri] * m.length; armY[a] += rcy[ri] * m.length; armSectors[a] += m.length;
   });
   for (let a = 0; a < armSectors.length; a++) if (armSectors[a]) { armX[a] /= armSectors[a]; armY[a] /= armSectors[a]; }
-  return grid = { sectors, gw, gh, cells, at, region, regions: rids.size, members, rcx, rcy, rmax: shape ? shape.rDisc : Math.max(gw, gh) * CELL / 2,
+  return grid = { sectors, gw, gh, cells, at, region, extent, regions: rids.size, members, rcx, rcy, rmax: shape ? shape.rDisc : Math.max(gw, gh) * CELL / 2,
     shape, regionArm, armX, armY, armSectors, home: shape ? homePoint(shape) : { x: 0, y: 0 } };
 }
 
 export const sectorCount = () => size / SECTOR_SYSTEMS;
+/** Half-width of the smallest square around the galaxy centre that holds every sector, in map units (the zoomed-out map fits this). */
+export const mapExtent = () => theGrid().extent;
 export const regionCount = () => theGrid().regions;
 export const sectorOf = (sysId: number) => Math.floor(sysId / SECTOR_SYSTEMS);
 export const regionOfSector = (si: number) => theGrid().region[si] ?? 0;
@@ -151,7 +155,7 @@ export function sectorBounds(si: number): { x0: number; y0: number; x1: number; 
 export function sectorAtPoint(x: number, y: number): number {
   const g = theGrid(); const gx = Math.floor(x / CELL + g.gw / 2), gy = Math.floor(y / CELL + g.gh / 2);
   if (gx < 0 || gy < 0 || gx >= g.gw || gy >= g.gh) return -1;
-  return g.at.get(gy * g.gw + gx) ?? -1;
+  return g.at[gy * g.gw + gx];
 }
 /** Size of the sector grid in cells; cell (0, 0) starts at map (-gw/2, -gh/2) * CELL. */
 export function sectorGrid(): { gw: number; gh: number } { const g = theGrid(); return { gw: g.gw, gh: g.gh }; }
@@ -160,7 +164,7 @@ export function sectorsInRect(x0: number, y0: number, x1: number, y1: number, ou
   const g = theGrid(); out.length = 0;
   const gx0 = Math.max(0, Math.floor(x0 / CELL + g.gw / 2)), gx1 = Math.min(g.gw - 1, Math.floor(x1 / CELL + g.gw / 2));
   const gy0 = Math.max(0, Math.floor(y0 / CELL + g.gh / 2)), gy1 = Math.min(g.gh - 1, Math.floor(y1 / CELL + g.gh / 2));
-  for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) { const si = g.at.get(gy * g.gw + gx); if (si !== undefined) out.push(si); }
+  for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) { const si = g.at[gy * g.gw + gx]; if (si >= 0) out.push(si); }
   return out;
 }
 /** Existing sectors adjacent to `si` (8-neighbourhood), ascending. */
@@ -169,7 +173,7 @@ export function neighbourSectors(si: number, diagonal = true): number[] {
   for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
     if ((!dx && !dy) || (!diagonal && dx && dy)) continue;
     const x = gx + dx, y = gy + dy; if (x < 0 || y < 0 || x >= g.gw || y >= g.gh) continue;
-    const n = g.at.get(y * g.gw + x); if (n !== undefined) out.push(n);
+    const n = g.at[y * g.gw + x]; if (n >= 0) out.push(n);
   }
   return out.sort((a, b) => a - b);
 }
@@ -319,6 +323,7 @@ function rawSeatsOf(si: number): Seat[] {
   if (seatsBySector.size > 4000) { seatsBySector.clear(); seatsDone.clear(); }
   seatsBySector.set(si, out); return out;
 }
+const hasPlanet = (id: number, seed: number) => realSystem({ id, seed, name: systemName(id) }).bodies.some(b => b.kind === 'planet');
 /** Seats of a sector with their capital systems chosen (the nearest free system to the seat's point). */
 const seatsDone = new Set<number>();
 function seatsIn(si: number): Seat[] {
@@ -327,7 +332,12 @@ function seatsIn(si: number): Seat[] {
   const l = layoutOf(si); const taken = new Set<number>();
   for (const s of list) {
     let best = -1, bd = Infinity;
-    for (let i = 0; i < SECTOR_SYSTEMS; i++) { if (taken.has(i)) continue; const d = (l.x[i] - s.px) ** 2 + (l.y[i] - s.py) ** 2; if (d < bd) { bd = d; best = i; } }
+    // The home capital needs a world to land on and a hub to dock at, and a real star may have no planets: take the nearest that has one.
+    const needsWorld = !!s.home && isRealShape(size);
+    for (let i = 0; i < SECTOR_SYSTEMS; i++) {
+      if (taken.has(i)) continue; const d = (l.x[i] - s.px) ** 2 + (l.y[i] - s.py) ** 2;
+      if (d < bd && (!needsWorld || hasPlanet(si * SECTOR_SYSTEMS + i, l.seed[i]))) { bd = d; best = i; }
+    }
     taken.add(best); s.sys = si * SECTOR_SYSTEMS + best; s.x = l.x[best]; s.y = l.y[best];
   }
   seatsDone.add(si); return list;
@@ -337,7 +347,7 @@ function sectorsInRing(si: number, ring: number): number[] {
   const g = theGrid(); const [gx, gy] = g.cells[si]; const out: number[] = [];
   for (let dy = -ring; dy <= ring; dy++) for (let dx = -ring; dx <= ring; dx++) {
     if (!dx && !dy) continue; const x = gx + dx, y = gy + dy; if (x < 0 || y < 0 || x >= g.gw || y >= g.gh) continue;
-    const n = g.at.get(y * g.gw + x); if (n !== undefined) out.push(n);
+    const n = g.at[y * g.gw + x]; if (n >= 0) out.push(n);
   }
   return out.sort((a, b) => a - b);
 }

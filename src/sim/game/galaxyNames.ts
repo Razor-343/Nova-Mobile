@@ -6,7 +6,7 @@
 import { hashStr } from '../../core/util';
 
 const A = ['Ka', 'Ve', 'Or', 'Ti', 'Sa', 'Mu', 'Be', 'Lo', 'Ny', 'Ar', 'El', 'Ho', 'Zu', 'Ce', 'Ta', 'Ix', 'Ru', 'Fa', 'Qe', 'Da', 'Im', 'Os', 'Ul', 'Pra', 'Sho', 'Tre', 'Gal', 'Vin', 'Hes', 'Mar',
-  'Ba', 'Ke', 'Ni', 'Pe', 'Ro', 'Su', 'Va', 'Wo', 'Yl', 'Za', 'Dro', 'Fen', 'Gra', 'Jor', 'Kel', 'Lun', 'Nar', 'Pol', 'Syr', 'Thu'];
+  'Ba', 'Ke', 'Ni', 'Pe', 'Ro', 'Su', 'Va', 'Wo', 'Yl', 'Za', 'Dro', 'Fen', 'Gra', 'Jor', 'Kyl', 'Lun', 'Nar', 'Pol', 'Syr', 'Thu'];
 const B = ['ra', 'len', 'dis', 'mor', 'tha', 'vi', 'no', 'rak', 'sen', 'lo', 'mi', 'dra', 'kos', 'bel', 'tu', 'ri', 'ne', 'sha', 'go', 'phi', 'za', 'li', 'var', 'on',
   'ka', 'dar', 'me', 'sul', 'ven', 'tor', 'xi', 'bra', 'cal', 'hyr', 'pa', 'zen'];
 const C = ['n', 's', 'r', 'th', 'x', 'l', 'm', 'ia', 'os', 'us', 'is', 'ar', 'el', 'um', 'a', '', 'on', 'en', 'an', 'ix', 'or', 'ek', 'ul', 'yn'];
