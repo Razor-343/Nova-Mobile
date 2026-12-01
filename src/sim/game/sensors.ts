@@ -42,6 +42,8 @@ export interface SpaceObject {
 }
 
 export const FILTER_OF: Record<ObjKind, FilterId> = { station: 'stations', ship: 'ships', derelict: 'derelicts', wreck: 'derelicts', anomaly: 'anomalies', scansite: 'anomalies', field: 'resources', mission: 'mission' };
+/** Live position lookup for moving objects (ships by shipId). Returns anything with x/z, or undefined to keep the snapshot. */
+export type LivePos = (o: SpaceObject) => { x: number; z: number } | undefined;
 export const filterOf = (o: SpaceObject): FilterId => (o.mission ? 'mission' : FILTER_OF[o.kind]);
 
 const SIG_KEY: Record<Channel, 'heat' | 'emission' | 'radar' | 'metal' | 'rad'> = { ir: 'heat', emission: 'emission', radar: 'radar', mag: 'metal', gamma: 'rad' };
@@ -276,11 +278,15 @@ export class SensorSuite {
   // ---- what the UI shows
 
   /** All tracks as views, nearest first, with the filters applied (unidentified contacts are always listed). */
-  view(px: number, pz: number, applyFilters = true): ContactView[] {
+  view(px: number, pz: number, applyFilters = true, live?: LivePos): ContactView[] {
     const out: ContactView[] = [];
     for (const t of this.tracks.values()) {
       const o = t.obj;
-      const x = t.resolved ? o.x : o.x + t.offX, z = t.resolved ? o.z : o.z + t.offZ;
+      // Positions come from live state when the caller has it (per-frame HUD); detection state stays on the sense cadence.
+      // An unresolved track keeps its estimate offset on top of the live position, so nothing extra is revealed.
+      const l = o.moving && live ? live(o) : undefined;
+      const bx = l ? l.x : o.x, bz = l ? l.z : o.z;
+      const x = t.resolved ? bx : bx + t.offX, z = t.resolved ? bz : bz + t.offZ;
       const dist = Math.hypot(x - px, z - pz);
       const f = filterOf(o);
       if (applyFilters && t.resolved && !this.filters[f]) continue;

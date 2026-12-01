@@ -110,7 +110,7 @@ void main(){
   vec3 col; float landMask = 1.0, h = 0.0, relief = 0.0;
   if (uGiant > 0.5) {
     // Differential rotation: each latitude drifts at its own speed, so the bands visibly flow.
-    float lat = p.y, ang = atan(p.z, p.x) + uTime * (0.03 + 0.05 * sin(lat * 6.0 + uSeed));
+    float lat = p.y, ang = atan(p.z, p.x + 1e-5) + uTime * (0.03 + 0.05 * sin(lat * 6.0 + uSeed)); // never atan(0, 0) at the poles: undefined, NaN on some GPUs
     vec3 q = vec3(cos(ang) * 1.6, lat * 5.0, sin(ang) * 1.6) + uOff;
     float turb = fbm(q * 1.3 + vec3(0.0, uTime * 0.01, 0.0), 5);
     float t = 0.5 + 0.5 * sin(lat * 9.0 + turb * 3.2 + uSeed);
@@ -148,8 +148,10 @@ void main(){
     float crack = smoothstep(0.045, 0.0, abs(h - 0.55)) + smoothstep(0.03, 0.0, abs(h - 0.4));
     lit += uLava * crack * uLavaK * (0.5 + 0.5 * night);
   }
-  // Fresnel haze on the limb, lit side only
-  float fres = pow(1.0 - max(dot(N, V), 0.0), 3.0);
+  // Fresnel haze on the limb, lit side only. The base is clamped at both ends: where N and V are (nearly) parallel, the dot of two
+  // normalized vectors rounds above 1.0 and pow() of a negative base is undefined in GLSL (NaN on real GPUs). One NaN texel spreads
+  // through the bloom's mip chain and blacks out the frame, which flickered whenever a planet filled the screen (ISL-76).
+  float fres = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.0);
   lit += uAtmo * fres * uAtmoK * 0.35 * smoothstep(-0.2, 0.4, ndl);
   gl_FragColor = vec4(lit, 1.0);
   #include <colorspace_fragment>
@@ -178,7 +180,7 @@ uniform vec3 uSun, uAtmo; uniform float uK;
 void main(){
   ${LOGDEPTH_FS_MAIN}
   vec3 N = normalize(vNW), V = normalize(cameraPosition - vPosW);
-  float f = pow(1.0 - max(dot(N, V), 0.0), 2.6);
+  float f = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 2.6); // clamped at both ends: see the surface shader (ISL-76)
   float lit = smoothstep(-0.35, 0.45, dot(N, normalize(uSun)));
   gl_FragColor = vec4(uAtmo * f * lit * uK * 1.4, f * lit * uK);
   #include <colorspace_fragment>

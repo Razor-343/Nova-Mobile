@@ -96,9 +96,9 @@ test('fly, dock, save, reload and continue restores the same game', async ({ pag
   const state = () => page.evaluate(() => { const g = (window as any).__game; const p = g.world.player; return { speed: Math.hypot(p.vx, p.vz), x: p.x, z: p.z, dv: g.world.deltaV(), tick: g.world.arena.sim.tick, assist: g.world.assist }; });
   // Fly: hold forward thrust; the fixed-step sim advances, the ship accelerates and spends reaction mass.
   const s0 = await state();
-  // Hold until the sim has run 30+ steps, not for a fixed wall time: the CI software renderer's step rate varies 2x between runners.
   await page.keyboard.down('ArrowUp');
-  try { await page.waitForFunction((t0) => (window as any).__game.world.arena.sim.tick > t0 + 30, s0.tick, { timeout: 20000 }); } finally { await page.keyboard.up('ArrowUp'); }
+  // Wait on sim progress, not wall-clock: a loaded CI runner steps fewer ticks per second (ISL-70).
+  try { await page.waitForFunction((t0) => (window as any).__game.world.arena.sim.tick > t0 + 60, s0.tick, { timeout: 30000 }); } finally { await page.keyboard.up('ArrowUp'); }
   const s1 = await state();
   expect(s1.tick).toBeGreaterThan(s0.tick + 30); expect(s1.speed).toBeGreaterThan(s0.speed); expect(s1.dv).toBeLessThan(s0.dv);
   // Flight assist toggle.

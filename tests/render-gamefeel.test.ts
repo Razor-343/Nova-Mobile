@@ -1,7 +1,7 @@
 // ISL-32: game feel (design 6.1) and HUD maths are pure logic; these tests pin their behaviour.
 import { describe, it, expect } from 'vitest';
 import { hitStopMs, HitStop, Shake, PushIn, Popups, leadOffset, speedZoom, loadFeel, saveFeel, FEEL_KEY } from '../src/render/gamefeel';
-import { edgePoint, offscreen, arcAlpha, popupMotion, combatState, avoidRects } from '../src/render/hudmath';
+import { edgePoint, offscreen, arcAlpha, popupMotion, combatState, avoidRects, EdgeSmoother } from '../src/render/hudmath';
 import { newPlayer, P } from '../src/sim/game/state';
 import { Arena, DEFAULT_BUDGETS } from '../src/sim/game/arena';
 
@@ -95,5 +95,21 @@ describe('HUD geometry', () => {
     expect(arcAlpha(0)).toBe(1); expect(arcAlpha(1.2)).toBe(0); expect(arcAlpha(0.3)).toBeGreaterThan(arcAlpha(0.9));
     expect(popupMotion(0, 1).alpha).toBe(0); expect(popupMotion(0.4, 1).alpha).toBe(1); expect(popupMotion(1, 1).alpha).toBe(0); expect(popupMotion(1, 1).dy).toBeLessThan(popupMotion(0.1, 1).dy);
     expect(combatState(false, 1000)).toBe(true); expect(combatState(false, 2200)).toBe(false); expect(combatState(true, 2200)).toBe(true); expect(combatState(true, 3000)).toBe(false);
+  });
+});
+
+describe('EdgeSmoother', () => {
+  it('keeps easing a contact by id when two contacts swap display order', () => {
+    const s = new EdgeSmoother(14);
+    s.begin(); s.apply('a', 0, 0, true, 0.3); s.apply('b', 500, 0, true, 0.3); s.end();
+    // frame 2: order swapped, 'a' jumps 100px (discontinuity)
+    s.begin(); const b = s.apply('b', 500, 0, true, 0.3); const a = s.apply('a', 100, 0, true, 0.3); s.end();
+    expect(b.x).toBe(500); expect(a.x).toBeCloseTo(30); // eased, not snapped
+  });
+  it('forgets contacts that disappear', () => {
+    const s = new EdgeSmoother(14);
+    s.begin(); s.apply('a', 0, 0, true, 0.3); s.end();
+    s.begin(); s.end();
+    s.begin(); expect(s.apply('a', 100, 0, true, 0.3).x).toBe(100); s.end();
   });
 });

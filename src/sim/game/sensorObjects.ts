@@ -108,3 +108,10 @@ export function wreckObject(sysId: number, n: number, s: { name: string; x: numb
   const scale = 1 + s.size * 0.6;
   return { id: `w:${sysId}:${n}`, kind: 'wreck', name: `Wreck of ${s.name}`, x: s.x, z: s.z, radius: 30 * scale, sig: sig('wreck', { radar: SIGS.wreck.radar * scale, metal: SIGS.wreck.metal * scale }) };
 }
+
+/** Live position of a moving object (a ship, by shipId) for the per-frame HUD. No allocation; undefined when it is gone. */
+export const livePos = (a: Arena) => (o: SpaceObject): { x: number; z: number } | undefined => {
+  if (o.shipId === undefined) return undefined;
+  for (const s of a.ships) if (s.id === o.shipId) return s.dead ? undefined : s;
+  return undefined;
+};
