@@ -20,7 +20,7 @@ function atMission2(startSys = 0) {
   newPlayer('Owner', startSys);
   P.story.act = 1; P.story.missions['a1_01_dead_letter'] = 'done'; P.story.flags.push('a1_01_dead_letter_done');
   expect(C.startDialogue(WRECK)).not.toBeNull();
-  for (let i = 0; i < 10 && C.currentDialogue(); i++) C.choose(0);
+  for (let i = 0; i < 10 && C.currentDialogue(); i++) C.choose(C.currentDialogue()!.choices[0].index);
   expect(C.missionStatus(WRECK)).toBe('active');
 }
 /** Plays an expedition's chain to its end, always taking the first available choice. */
@@ -75,13 +75,13 @@ describe('expeditions that do not fit the objective count for nothing', () => {
     const pr = P.story.obj[WRECK]; P.sys = pr.sys;
     startChain('q_wreck'); chooseChain('q_wreck', 1); // cut in through the airlock
     // whichever way the roll fell, the chain is either on at the crate or finished with relics aboard
-    for (let g = 0; g < 20 && chainView('q_wreck'); g++) chooseChain('q_wreck', chainView('q_wreck')!.choices.findIndex(c => c.available));
+    for (let g = 0; g < 20 && chainView('q_wreck'); g++) chooseChain('q_wreck', chainView('q_wreck')!.choices.find(c => c.available)!.index);
     expect(P.cargo.relics ?? 0).toBeGreaterThan(0); expect(P.story.obj[WRECK].met).toBe(true);
   });
   it('a full hold keeps the crate recoverable: the chain waits, then completes once space is freed', () => {
     const pr = P.story.obj[WRECK]; P.sys = pr.sys;
     startChain('q_wreck');
-    for (let g = 0; g < 20 && chainView('q_wreck')!.step !== 'hold'; g++) chooseChain('q_wreck', chainView('q_wreck')!.choices.findIndex(c => c.available));
+    for (let g = 0; g < 20 && chainView('q_wreck')!.step !== 'hold'; g++) chooseChain('q_wreck', chainView('q_wreck')!.choices.find(c => c.available)!.index);
     expect(chainView('q_wreck')!.step).toBe('hold');
     P.cargo.ore = cargoFree(); // fill the hold
     const full = chainView('q_wreck')!.choices.filter(c => c.index < 2);
@@ -103,7 +103,7 @@ describe('every expedition mission is placed at a fitting site and completes thr
     if (m.requires.rank) addXp(P, 'combat', xpForRank(m.requires.rank) + 1);
     // accept through the same path as the UI: open the brief and run it to its end
     const o = m.objective as Extract<typeof m.objective, { kind: 'expedition' }>;
-    expect(C.startDialogue(m.id)).not.toBeNull(); for (let i = 0; i < 12 && C.currentDialogue(); i++) C.choose(C.currentDialogue()!.choices.findIndex(c => c.available));
+    expect(C.startDialogue(m.id)).not.toBeNull(); for (let i = 0; i < 12 && C.currentDialogue(); i++) C.choose(C.currentDialogue()!.choices.find(c => c.available)!.index);
     expect(C.missionStatus(m.id)).toBe('active');
     const pr = P.story.obj[m.id]; const where = chainWhere(o.chain!);
     expect(C.expeditionPlaces(pr.sys, where).length, 'fitting place in the objective system').toBeGreaterThan(0);

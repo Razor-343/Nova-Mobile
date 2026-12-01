@@ -13,7 +13,7 @@ import { P, addCargo, addCredits, adjustRep, cargoFree, logLine, removeCargo } f
 import { allSites, findBody, findSite, galaxy, Site, systemDetail } from './galaxy';
 import { character, missionDef, rivalDef, story } from './storyContent';
 import type { MissionStatus, ObjectiveProgress } from './storyState';
-import { applyEffects, unmet, EffectReport } from './story';
+import { applyEffects, playerReason, storyGated, unmet, EffectReport } from './story';
 import { byJumps, resolveSite, resolveSys } from './storyPlaces';
 import { chainFits, chainWhere, onChainGate, onChainStep } from './chains';
 import type { ChainWhere } from './chains';
@@ -41,7 +41,7 @@ export function offerBlock(m: CampaignMission): string {
   if (m.act > Math.max(1, P.story.act)) return `Act ${m.act}`;
   for (const o of new Set(campaign().filter(x => x.act === m.act && x.order < m.order).map(x => x.order))) if (!orderDone(m.act, o)) return 'An earlier mission comes first';
   if (campaign().some(x => x !== m && x.act === m.act && x.order === m.order && (isDone(x.id) || missionStatus(x.id) === 'active'))) return 'Another route was taken';
-  const u = unmet(m.requires, P); if (u.length) return `Needs ${u.join(', ')}`;
+  const u = playerReason(m.requires, P); if (u) return u;
   if (m.objective.kind === 'deliver' && cargoFree() < m.objective.qty) return 'Not enough cargo space';
   return '';
 }
@@ -173,7 +173,10 @@ export function currentDialogue(): DialogueView | null {
   const x = nodeOf(); if (!x) return null; const t = P.story.talk!;
   return {
     mission: t.mission, phase: t.phase, node: x.node.id, speaker: speakerView(x.node.speaker), text: x.node.text,
-    choices: x.node.choices.map((c, index) => { const u = unmet(c.requires, P); return { index, label: c.label, available: !u.length, reason: u.length ? `Needs ${u.join(', ')}` : '' }; }),
+    choices: x.node.choices.flatMap((c, index) => {
+      if (storyGated(c.requires, P)) return []; // branch selection: the player never sees the road not taken
+      const reason = playerReason(c.requires, P); return [{ index, label: c.label, available: !reason, reason }];
+    }),
   };
 }
 
@@ -209,7 +212,7 @@ export function choose(index: number): DialogueStep {
   const none: DialogueStep = { view: currentDialogue(), effects: null, accepted: false, completed: null, error: '' };
   const x = nodeOf(); if (!x) return { ...none, error: 'No conversation is open.' };
   const c = x.node.choices[index]; if (!c) return { ...none, error: 'No such choice.' };
-  const u = unmet(c.requires, P); if (u.length) return { ...none, error: `Needs ${u.join(', ')}` };
+  if (unmet(c.requires, P).length) return { ...none, error: storyGated(c.requires, P) ? 'No such choice.' : playerReason(c.requires, P) };
   const t = P.story.talk!; const m = x.m;
   const effects = applyNodeEffects(c.effects);
   if (c.next) { t.node = c.next; return { view: currentDialogue(), effects, accepted: false, completed: null, error: '' }; }

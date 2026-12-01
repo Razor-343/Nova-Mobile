@@ -9,7 +9,7 @@ import { RNG, hashStr } from '../../core/util';
 import { P, addCargo, cargoFree, addCredits, adjustRep, localFaction, stats } from './state';
 import { syncWorld } from './worldTick';
 import { allChains } from './storyContent';
-import { applyEffects, meets, unmet, EffectReport } from './story';
+import { applyEffects, meets, playerReason, storyGated, EffectReport } from './story';
 
 export type ChainWhere = EventChain['where'];
 
@@ -32,7 +32,7 @@ export function chainChoiceBlock(c: ChainChoice): string {
   const b = choiceBlock(c, P.credits, stats() as unknown as Record<string, number>); if (b) return b;
   // ISL-61: a choice whose every outcome hands over cargo (the campaign crate) waits for room, so the chain cannot end empty-handed.
   if (c.outcomes.length && c.outcomes.every(o => o.cargo && COMMODITY[o.cargo[0]] && o.cargo[1] >= 1) && cargoFree() < 1) return 'Needs cargo space';
-  const u = unmet(c.requires, P); return u.length ? `Needs ${u.join(', ')}` : '';
+  return playerReason(c.requires, P);
 }
 
 /** Chain ids that may be offered at a `where` site now, in offer order (authored before generated). */
@@ -60,7 +60,7 @@ export function chainView(id: string): ChainView | null {
   const st = c.steps.find(x => x.id === pr.step); if (!st) return null;
   return {
     chain: id, title: c.title, step: st.id, stepTitle: st.title, text: st.text,
-    choices: st.choices.map((ch, index) => { const reason = chainChoiceBlock(ch); return { index, label: ch.label, available: !reason, reason }; }),
+    choices: st.choices.flatMap((ch, index) => { if (storyGated(ch.requires, P)) return []; const reason = chainChoiceBlock(ch); return [{ index, label: ch.label, available: !reason, reason }]; }),
   };
 }
 

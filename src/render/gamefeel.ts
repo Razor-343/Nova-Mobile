@@ -74,11 +74,11 @@ export class Popups {
 
 // ---- player toggles (persisted by the caller's storage; defaults: shake on, damage numbers off)
 
-export interface FeelSettings { shake: boolean; damageNumbers: boolean; }
+export interface FeelSettings { shake: boolean; damageNumbers: boolean; /** Combat framing camera (ISL-71). */ combatFraming: boolean; }
 export const FEEL_KEY = 'driftline.settings.feel';
 export function loadFeel(store: { getItem(k: string): string | null } | null): FeelSettings {
-  const d: FeelSettings = { shake: true, damageNumbers: false };
-  try { const v = JSON.parse(store?.getItem(FEEL_KEY) ?? 'null'); if (v && typeof v === 'object') return { shake: typeof v.shake === 'boolean' ? v.shake : d.shake, damageNumbers: typeof v.damageNumbers === 'boolean' ? v.damageNumbers : d.damageNumbers }; } catch { /* corrupt or unavailable */ }
+  const d: FeelSettings = { shake: true, damageNumbers: false, combatFraming: true };
+  try { const v = JSON.parse(store?.getItem(FEEL_KEY) ?? 'null'); if (v && typeof v === 'object') return { shake: typeof v.shake === 'boolean' ? v.shake : d.shake, damageNumbers: typeof v.damageNumbers === 'boolean' ? v.damageNumbers : d.damageNumbers, combatFraming: typeof v.combatFraming === 'boolean' ? v.combatFraming : d.combatFraming }; } catch { /* corrupt or unavailable */ }
   return d;
 }
 export function saveFeel(store: { setItem(k: string, v: string): void } | null, f: FeelSettings): void { try { store?.setItem(FEEL_KEY, JSON.stringify(f)); } catch { /* ignore */ } }
