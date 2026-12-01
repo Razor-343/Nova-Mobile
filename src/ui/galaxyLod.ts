@@ -44,7 +44,7 @@ export const MAX_DOT_SECTORS = 1100;
  * over budget is left for the next animation frame (the redraw reports `more`), so a run of wheel events costs the same per event
  * at 1,000,000 systems as at 10,000, and the picture fills in as frames come.
  */
-export const REDRAW_BUDGET = { layouts: 6, summaries: 3, farRows: 4 };
+export const REDRAW_BUDGET = { layouts: 6, summaries: 3, farRows: 4, glowRows: 8 };
 const used = { layouts: 0, summaries: 0 };
 /** Called at the top of every redraw. */
 export function beginRedraw(): void { used.layouts = used.summaries = 0; }
@@ -289,23 +289,28 @@ const sectorTint = new SectorTint();
  * it fades out as the sectors' own star dots fade in.
  */
 class GlowMap {
-  private cv: HTMLCanvasElement | null = null; private n = 192; private ext = 0;
-  clear(): void { this.cv = null; }
-  private build(): void {
-    const n = this.n; this.ext = mapExtent(); const cv = document.createElement('canvas'); cv.width = cv.height = n; const img = new ImageData(n, n);
-    const ref = densityAtPoint(0, 0); const lo = Math.log(ref * 0.003), span = Math.log(ref) - lo;
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const wx = ((i + 0.5) / n * 2 - 1) * this.ext, wy = ((j + 0.5) / n * 2 - 1) * this.ext; if (sectorAtPoint(wx, wy) < 0) continue;
-      const t = Math.max(0, Math.min(1, (Math.log(densityAtPoint(wx, wy)) - lo) / span)), o = (j * n + i) * 4;
-      const core = Math.max(0, Math.min(1, (t - 0.55) / 0.4));          // warm in the bulge and bar, cool in the arms
-      img.data[o] = 150 + 105 * core; img.data[o + 1] = 175 + 45 * core; img.data[o + 2] = 255 - 85 * core; img.data[o + 3] = Math.round(255 * (0.05 + 0.5 * t * t));
+  private cv: HTMLCanvasElement | null = null; private img: ImageData | null = null; private row = 0; private n = 192; private ext = 0; private ref = 1; private lo = 0; private span = 1;
+  clear(): void { this.cv = null; this.img = null; this.row = 0; }
+  /** Paints the next few rows of the image (REDRAW_BUDGET.glowRows per redraw: a row is 192 density evaluations); returns whether rows remain. */
+  step(): boolean {
+    const n = this.n; if (this.row >= n) return false;
+    if (!this.cv) {
+      this.cv = document.createElement('canvas'); this.cv.width = this.cv.height = n; this.img = new ImageData(n, n); this.ext = mapExtent();
+      this.ref = densityAtPoint(0, 0); this.lo = Math.log(this.ref * 0.003); this.span = Math.log(this.ref) - this.lo;
     }
-    cv.getContext('2d')!.putImageData(img, 0, 0); this.cv = cv;
+    const d = this.img!.data, stop = Math.min(n, this.row + REDRAW_BUDGET.glowRows);
+    for (; this.row < stop; this.row++) for (let i = 0; i < n; i++) {
+      const j = this.row, wx = ((i + 0.5) / n * 2 - 1) * this.ext, wy = ((j + 0.5) / n * 2 - 1) * this.ext; if (sectorAtPoint(wx, wy) < 0) continue;
+      const t = Math.max(0, Math.min(1, (Math.log(densityAtPoint(wx, wy)) - this.lo) / this.span)), o = (j * n + i) * 4;
+      const core = Math.max(0, Math.min(1, (t - 0.55) / 0.4));          // warm in the bulge and bar, cool in the arms
+      d[o] = 150 + 105 * core; d[o + 1] = 175 + 45 * core; d[o + 2] = 255 - 85 * core; d[o + 3] = Math.round(255 * (0.05 + 0.5 * t * t));
+    }
+    this.cv.getContext('2d')!.putImageData(this.img!, 0, 0); return this.row < n;
   }
   draw(x: CanvasRenderingContext2D, v: MapView, W: number, H: number, alpha: number): void {
-    if (alpha <= 0.004) return; if (!this.cv) this.build();
+    if (alpha <= 0.004 || !this.cv) return;
     const e = this.ext, px = (-e - v.x) * v.k + W / 2, py = (-e - v.y) * v.k + H / 2;
-    x.globalAlpha = alpha; x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.drawImage(this.cv!, px, py, 2 * e * v.k, 2 * e * v.k); x.globalAlpha = 1;
+    x.globalAlpha = alpha; x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high'; x.drawImage(this.cv, px, py, 2 * e * v.k, 2 * e * v.k); x.globalAlpha = 1;
   }
 }
 const glow = new GlowMap();
@@ -361,11 +366,13 @@ const secs: number[] = [], near: number[] = [];
  * dots, then region and sector names where they fit. Returns whether cached data is still being filled in (redraw next frame).
  */
 export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, v: MapView, o: OverviewOpts): boolean {
-  if (o.alpha <= 0.004) return false;
+  // the galaxy's glow image is painted a few rows a redraw, so by the time the overview shows (the map opens on systems) it is mostly done
+  const glowMore = isRealShape(galaxySize()) && glow.step();
+  if (o.alpha <= 0.004) return glowMore;
   const k = v.k, w = CELL * k, tx = (wx: number) => (wx - v.x) * k + W / 2, ty = (wy: number) => (wy - v.y) * k + H / 2;
   const real = isRealShape(galaxySize()), far = real && w < OVERVIEW_CELL_PX;    // far: no per-sector work at all, the glow and tint carry the picture
   if (real) glow.draw(x, v, W, H, o.alpha * (1 - smooth(OVERVIEW_CELL_PX, 2 * OVERVIEW_CELL_PX, w)));
-  let more = false;
+  let more = glowMore;
   if (real && far) { more = farTint.update(o.deadline); farTint.draw(x, v, W, H, o.alpha); }
   else if (real) { visibleSectors(v, W, H, 2, near); more = sectorTint.update(near, o.day, o.diff, o.deadline); sectorTint.draw(x, v, near, W, H, o.alpha); }
   else { visibleSectors(v, W, H, w, near); more = tint.update(near, o.day, o.diff, o.deadline, false); tint.draw(x, v, W, H, o.alpha); }   // one cell of margin so the smoothed tint has its neighbours
