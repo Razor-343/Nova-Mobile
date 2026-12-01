@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { skyParams, SKY_SIZE } from '../src/render/skybox';
-import { biomeOf, biomeLut, cityLevel } from '../src/render/planet';
+import { biomeOf, biomeLut, cityLevel, surfaceDetail } from '../src/render/planet';
 import { HULL_SETS, hullSetFor, missingHullSets } from '../src/render/materials';
 import { classifyImpact, particleCap } from '../src/render/vfx/effects';
 import { ParticlePool, DebrisPool } from '../src/render/vfx/particles';
@@ -48,6 +48,15 @@ describe('planet shader inputs', () => {
     expect(cityLevel({ sub: 'terran', sites: [{ kind: 'city' } as any, { kind: 'city' } as any] })).toBe(1);
     expect(cityLevel({ sub: 'gas', sites: [{ kind: 'city' } as any] })).toBe(0);
     expect(cityLevel({ sub: 'barren', sites: [{ kind: 'outpost' } as any] })).toBeGreaterThan(0);
+  });
+  it('far LOD: full surface detail up close, none from half a radius up, a smooth fade between (ISL-77)', () => {
+    const R = 277_000; // the 10k home world, seen from about one radius up at the start
+    expect(surfaceDetail(0, R)).toBe(1); expect(surfaceDetail(0.2 * R, R)).toBe(1);
+    expect(surfaceDetail(0.96 * R, R)).toBe(0); expect(surfaceDetail(10 * R, R)).toBe(0);
+    let last = 1;
+    for (let a = 0; a <= R; a += R / 200) { const d = surfaceDetail(a, R); expect(d).toBeLessThanOrEqual(last + 1e-12); expect(d).toBeGreaterThanOrEqual(0); last = d; }
+    // Small worlds flown past keep everything within a few thousand units, however many radii that is.
+    expect(surfaceDetail(1400, 200)).toBe(1); expect(surfaceDetail(5000, 200)).toBe(0);
   });
 });
 
