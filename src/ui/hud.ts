@@ -411,8 +411,10 @@ function drawMarkers() {
     const dx = s ? s.x - W / 2 : a && c ? a.x - c.x : tx - p.x, dy = s ? s.y - H / 2 : a && c ? a.y - c.y : tz - p.z;
     const e = edgePoint(dx, dy, W, H, insetCache);
     const q = avoidRects(e, blocks, { l: insetCache.l, t: insetCache.t, r: W - insetCache.r, b: H - insetCache.b });
-    css(el, 'display', 'block'); css(el, 'transform', `translate(${q.x.toFixed(0)}px,${q.y.toFixed(0)}px) translate(-50%,-50%)`);
-    css(el.firstElementChild as HTMLElement, 'transform', `rotate(${(e.angle + Math.PI / 2).toFixed(3)}rad)`); txt(el.lastElementChild!, text); if (color) css(el, 'color', color);
+    txt(el.lastElementChild!, text); css(el, 'display', 'block');
+    const hw = el.offsetWidth / 2, qx = Math.min(Math.max(q.x, hw), Math.max(hw, W - hw)); // the label is centred on the point, so keep its whole width on screen
+    css(el, 'transform', `translate(${qx.toFixed(0)}px,${q.y.toFixed(0)}px) translate(-50%,-50%)`);
+    css(el.firstElementChild as HTMLElement, 'transform', `rotate(${(e.angle + Math.PI / 2).toFixed(3)}rad)`); if (color) css(el, 'color', color);
   };
   const n = w.nav; edge(edges.nav, n ? n.x : 0, n ? n.z : 0, !!n, n ? `${n.name} ${w.arena.real ? distanceReadout(Math.hypot(n.x - p.x, n.z - p.z) * KM_PER_GU).main : fmt(Math.hypot(n.x - p.x, n.z - p.z))}` : '');
   const t = w.target as Ship | Roid | null;

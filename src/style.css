@@ -168,7 +168,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 #cmb-tracks { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
 .cb-track { position:absolute; left:0; top:0; display:none; font-size:10px; font-weight:700; color:#ffb060; text-shadow:0 1px 3px #000; white-space:nowrap; } .cb-track.lock { color:#ff6a5a; }
 @media (max-width:720px) { #cmb { width:136px; } }
-@media (max-height:480px) { #i-zone { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } } /* one line in short landscape: the combat panel needs the height */
+@media (max-height:480px) { #i-zone { font-size:9px; line-height:1.2; overflow-wrap:anywhere; } } /* short landscape: wrap tighter, never clip sideways */
 
 /* ---- tutorial (ISL-42): coach line, mentor strip, tab hint */
 #coach { width:min(420px,calc(100vw - 16px)); min-width:150px; display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:10px; background:rgba(8,16,30,.88); border:1px solid rgba(64,224,255,.55); font-size:13px; line-height:1.35; pointer-events:auto; z-index:3; }
@@ -254,7 +254,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 #cmarks { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
 .cm { position:absolute; left:0; top:0; display:none; flex-direction:column; align-items:center; width:max-content; min-width:30px; min-height:30px; padding:0; border:0; background:none; color:#7fe8ff; pointer-events:auto; touch-action:manipulation; text-shadow:0 1px 3px #000; font-size:10px; white-space:nowrap; }
 .cm .ic { width:26px; height:26px; flex:none; filter:drop-shadow(0 0 3px #000); }
-.cm .cl { max-width:112px; overflow:hidden; text-overflow:ellipsis; margin-top:-3px; pointer-events:none; }
+.cm .cl { margin-top:-3px; pointer-events:none; }
 .cm.unk { color:#ffb060; } .cm.mis { color:#ffd24a; } .cm.hos { color:#ff6a5a; } .cm.off { opacity:.85; } .cm.off .ic { width:22px; height:22px; } .cm.sel .ic { filter:drop-shadow(0 0 5px currentColor); }
 #clist { z-index:6; pointer-events:auto; }
 #clist[hidden] { display:none; }
