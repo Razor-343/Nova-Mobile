@@ -40,6 +40,10 @@ import { outfitView, modInfo, fitSummary } from './outfitter';
 import { storageView } from './storagePanel';
 import { crewView } from './crewPanel';
 import { jobsTab, jobsBadge, initJobsActs } from './jobsPanel';
+import { initInterstellarActs, interstellarActive, interstellarRender, selectDestination, tickInterstellar } from './interstellarPanel';
+import { knownDarkSystems, lyBetween, placeOf, type PlaceRef } from '../sim/game/interstellar';
+import { LY } from '../content/data/interstellar';
+import { fmtLy } from './interstellarModel';
 import { settleJobs } from '../sim/game/jobs';
 import { assetsView } from './assetsPanel';
 import { initHoldingsActs } from './holdingsActs';
@@ -80,7 +84,7 @@ function open(fn: () => string, post: (() => void) | null = null) {
 export function close() {
   if (mapOpen) { mapOpen = false; bus.emit('mapToggled', { open: false }); }
   render = null; after = null; disposeTurntable(); ov().classList.remove('open'); ov().innerHTML = '';
-  if (app.world) { app.world.paused = false; app.world.input.fire = app.world.input.fire2 = false; }
+  if (app.world) { app.world.paused = interstellarActive(); app.world.input.fire = app.world.input.fire2 = false; }
 }
 let lastHtml = '';
 function refresh(top = false) {
@@ -699,20 +703,35 @@ function contactRows(w: typeof app.world): string {
 acts.ccourse = id => { const w = app.world; const m = w.arena.selectContact(String(id), true); close(); app.toast(m); };
 acts.course = i => { const w = app.world; w.nav = w.det.bodies[+i]; w.autopilot = true; close(); app.toast(`Autopilot: ${w.nav.name}`); };
 
+// ------------------------------------------------------------------ interstellar (ISL-64)
+
+/** Opens the interstellar planner, with `dest` as the chosen destination when given. While a trip runs, or the ship is adrift in deep space, it stays up. */
+export function interstellarScreen(dest?: PlaceRef) { if (dest) selectDestination(dest); open(interstellarRender); }
+initInterstellarActs(acts, { say: m => { msgs = [m]; }, open: () => interstellarScreen(), close, menu: () => menuScreen('ship'), back: () => close() });
+setInterval(() => { if (render === interstellarRender) { const html = interstellarRender(); if (html !== lastHtml) refresh(); } }, 1000);
+/** Once a second from the game loop: settles any trip, announces contacts and arrivals, and re-opens the panel if something closed it mid-trip. */
+export function pumpInterstellar(say: (m: string) => void) {
+  const ev = tickInterstellar(() => interstellarScreen(), isOpen, say);
+  if (ev.some(e => e.type === 'arrived') && !interstellarActive() && render === interstellarRender) close();
+  else if (ev.length && render === interstellarRender) refresh();
+}
+
 // ------------------------------------------------------------------ galaxy map
 
 let gsel = -1; const gv = { x: 0, y: 0, k: 0.55, init: false };
 /** Map overlays (design 6.3): fuel range, best trade run from here, faction territory. */
 const gopt = { range: true, trade: false, terr: false };
-export function galaxyScreen() { gsel = P.routeTo ?? P.sys; if (!gv.init) { gv.x = galaxy()[P.sys].x; gv.y = galaxy()[P.sys].y; gv.init = true; } openMap(galaxyRender, galaxyDraw); }
+let darkKnown: { id: number; charted: boolean }[] = [];
+export function galaxyScreen() { darkKnown = knownDarkSystems(); gsel = P.routeTo ?? P.sys; if (!gv.init) { gv.x = galaxy()[P.sys].x; gv.y = galaxy()[P.sys].y; gv.init = true; } openMap(galaxyRender, galaxyDraw); }
 const fx = (n: number) => n.toFixed(1);
 /** Where the running campaign missions want the player (objective not yet met): shown on the galaxy map and in the route planner. */
 function campaignTargets(): { sys: number; title: string; text: string }[] {
   return activeMissions().map(m => ({ m, o: objectiveView(m.id) })).filter(x => x.o && !x.o.met).map(x => ({ sys: x.o!.sys, title: x.m.title, text: x.o!.text }));
 }
 function galaxyRender(): string {
-  const g = galaxy(); const s = g[gsel]; const seen = P.visited.includes(s.id);
-  const known = seen || s.links.some(l => P.visited.includes(l));
+  const g = galaxy(); const s = g[gsel]; const seen = P.visited.includes(s.id), dk = !!s.dark;
+  const known = seen || s.links.some(l => P.visited.includes(l)) || (dk && darkKnown.some(k => k.id === s.id && k.charted));
+  const hereP = placeOf(P.deep ? { k: 'deep', id: P.deep.id } : { k: 'sys', id: P.sys }), lyHere = hereP ? lyBetween(hereP, s) : 0;
   const cost = app.world.jumpCost(), plan = planRoute(P.sys, s.id, cost, P.fuel), here = s.id === P.sys;
   const chain = plan.legs.length ? `<div class="gchain"><b>${t('map.chain')}</b>${plan.legs.map(l => `<div class="leg${l.left < -1e-9 ? ' out' : ''}">${t('map.leg', { from: esc(g[l.from].name), to: esc(g[l.to].name), fuel: fx(l.fuel), left: fx(Math.max(0, l.left)) })}</div>`).join('')}</div>` : '';
   const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.jumps} jump${plan.jumps === 1 ? '' : 's'} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
@@ -722,13 +741,16 @@ function galaxyRender(): string {
   const bm = gopt.trade ? bestMargin(P.sys, gameDay(), 3, new Set(reachable(P.sys, cost, P.fuel).keys())) : null;
   const trade = gopt.trade ? `<div class="dim">${bm ? t('map.bestTrade', { good: esc(COMMODITY[bm.commodity].name), dest: esc(g[bm.toSys].name), gain: Math.round(bm.gain) }) : t('map.noTrade')}</div>` : '';
   const tog = (k: keyof typeof gopt, label: string) => `<button class="tg${gopt[k] ? ' on' : ''}" data-a="gopt" data-v="${k}" aria-pressed="${gopt[k]}">${label}</button>`;
-  const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(s.name)}</b> ${facTag(systemOwner(s.id))} ${s.capital ? '<span class="tag">Capital</span>' : ''}${known ? `<span class="tag">Control ${Math.round(controlOf(s.id, systemOwner(s.id)))}%</span>` : ''}</div>
+  const distLine = here ? '' : `<div class="dim">${t('map.dist', { ly: fmtLy(lyHere).replace(' ly', '') })}</div>`;
+  const istl = btn(t('map.interstellar'), 'istl', s.id, 'sm' + (dk ? ' pri' : ''), here ? ' ' : '');
+  const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(known || !dk ? s.name : 'Unlit star')}</b> ${dk ? '<span class="tag">Dark</span>' : facTag(systemOwner(s.id))} ${s.capital ? '<span class="tag">Capital</span>' : ''}${known && !dk ? `<span class="tag">Control ${Math.round(controlOf(s.id, systemOwner(s.id)))}%</span>` : ''}</div>
     <div class="dim">Security ${secTag(s.id)} · ${known ? `${starOf(s).cls} · tech ${s.tech}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
-    <div class="dim">${fuelLine}</div>${targets}${short}${secWarn}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
-    <div class="col r">${btn(P.routeTo === s.id ? t('map.routeSet') : t('map.plot'), 'plot', s.id, 'sm pri', here || P.routeTo === s.id ? ' ' : '')}${btn(t('map.autopilot'), 'autoroute', s.id, 'sm pri', plan.jumps ? (P.fuel < cost ? t('route.noFuel') : '') : ' ')}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>
+    ${distLine}${dk ? `<div class="dim">${t('map.dark')}</div>` : `<div class="dim">${fuelLine}</div>`}${targets}${dk ? '' : short + secWarn + chain}${trade}${gopt.range && !dk ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
+    <div class="col r">${dk ? '' : btn(P.routeTo === s.id ? t('map.routeSet') : t('map.plot'), 'plot', s.id, 'sm pri', here || P.routeTo === s.id ? ' ' : '')}${dk ? '' : btn(t('map.autopilot'), 'autoroute', s.id, 'sm pri', plan.jumps ? (P.fuel < cost ? t('route.noFuel') : '') : ' ')}${istl}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>
     <div class="gopts">${tog('range', t('map.range'))}${tog('trade', t('map.trade'))}${tog('terr', t('map.territory'))}</div>`;
   return `<div class="panel"><header><div><h1>${t('map.title')}</h1><div class="sub">${t('map.hint')}</div></div><div class="cred">Day ${gameDay()}<small>Fuel ${fx(P.fuel)}/${fx(stats().fuelMax)}</small></div></header><div class="mapwrap"><canvas id="gmap"></canvas></div>${info}<footer>${btn('Close', 'close', '', 'big')}</footer></div>`;
 }
+acts.istl = id => interstellarScreen({ k: 'sys', id: +id });
 acts.gz = v => { gv.k = clamp(gv.k * +v, ...zoomRange()); };
 acts.gopt = k => { if (k in gopt) gopt[k as keyof typeof gopt] = !gopt[k as keyof typeof gopt]; };
 acts.plot = v => { cancelRoute(); P.routeTo = +v; msgs = [`Route plotted to ${galaxy()[+v].name}.`]; };
@@ -825,6 +847,18 @@ function galaxyDraw() {
       }
     }
     x.globalAlpha = 1;
+    // dark systems (ISL-64): unlit stars near you and charted ones, as rings with no lanes
+    for (const k of darkKnown) {
+      const d = g[k.id]; if (!d) continue; const px = sx(d.x), py = sy(d.y); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
+      x.strokeStyle = k.charted ? '#c9a0ff' : 'rgba(170,150,200,0.65)'; x.lineWidth = 1.5; x.setLineDash(k.charted ? [] : [2, 3]);
+      x.beginPath(); x.arc(px, py, 3.5 + 3 * grow, 0, 7); x.stroke(); x.setLineDash([]);
+      if (k.charted && !pri.has(k.id) && mapLabels.place(px, py - 10 + 3, textWidth(d.name, 11), 13)) { x.fillStyle = 'rgba(201,160,255,0.9)'; haloText(x, d.name, px, py - 10); }
+    }
+    // the scale: how far a light-year is at this zoom (ISL-64, Addendum C3)
+    { const target = 90 / (gv.k * LY.perUnit), steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]; let ly = steps[0]; for (const v of steps) if (v <= target * 1.2) ly = v;
+      const len = ly / LY.perUnit * gv.k; x.strokeStyle = 'rgba(200,215,240,0.8)'; x.fillStyle = 'rgba(200,215,240,0.85)'; x.lineWidth = 2;
+      x.beginPath(); x.moveTo(12, H - 14); x.lineTo(12 + len, H - 14); x.moveTo(12, H - 18); x.lineTo(12, H - 10); x.moveTo(12 + len, H - 18); x.lineTo(12 + len, H - 10); x.stroke();
+      x.textAlign = 'left'; x.fillText(`${ly} ly`, 14, H - 22); x.textAlign = 'center'; }
     for (const [id, name] of pri) { x.fillStyle = id === gsel ? '#fff' : id === P.sys ? '#e8eefc' : 'rgba(200,215,240,0.85)'; haloText(x, name, sx(posX(id)), sy(posY(id)) - off); }
     if (more) kick();
   };
@@ -847,6 +881,7 @@ function galaxyDraw() {
       const r = c.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; let best = -1, bd = 30 * 30;
       if (lodOf(gv.k) !== 'sector') { const si = sectorAtScreen(gv, W, H, mx, my); down = null; if (si >= 0) { zoomIntoSector(gv, si); draw(); } return; }
       for (const s of vis) { const d = (sx(s.x) - mx) ** 2 + (sy(s.y) - my) ** 2; if (d < bd) { bd = d; best = s.id; } }
+      for (const k of darkKnown) { const q = g[k.id]; if (!q) continue; const d = (sx(q.x) - mx) ** 2 + (sy(q.y) - my) ** 2; if (d < bd) { bd = d; best = k.id; } }
       if (best >= 0) { gsel = best; down = null; refresh(); return; }
     }
     down = null;

@@ -14,7 +14,8 @@ import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from '
 import { bus, type FlightState, type NearKind } from '../../core/events';
 import { FixedStep } from '../../core/fixedstep';
 import { Rng } from '../../core/rng';
-import { sectorOf, sectorTraffic, galaxySize, isScaled } from './galaxyScale';
+import { sectorTraffic, galaxySize, isScaled } from './galaxyScale';
+import { moodSector } from './darkSystems';
 import { P, addCredits, Stats, computeStats, stats, flagCrewFx, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from './state';
 import { RNG, TAU, clamp, angDiff } from '../../core/util';
 import type { AI, AIRole, Combatant } from './types';
@@ -505,7 +506,7 @@ export class Arena {
     const spawn = (role: AIRole, fac: string, x: number, z: number) => { if (room()) this.spawn(role, fac, x, z); };
     const pirateSys = !!FACTION[f]?.pirate;
     if (f !== 'none' && !pirateSys) {
-      const nT = Math.max(1, Math.round((3 + sys.tech + (sys.capital ? 4 : 0)) * (isScaled(galaxySize()) ? 0.4 + 1.2 * sectorTraffic(sectorOf(sys.id), gameDay()) : 1)));
+      const nT = Math.max(1, Math.round((3 + sys.tech + (sys.capital ? 4 : 0)) * (isScaled(galaxySize()) ? 0.4 + 1.2 * sectorTraffic(moodSector(sys.id), gameDay()) : 1)));
       for (let i = 0; i < nT; i++) { const [x, z] = near(r.pick(bodies)); spawn('trader', r.chance(0.7) ? f : r.pick(['independent', 'combine', 'drift']), x, z); }
       const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (securityOf(sys.id) < SECURITY.extraPatrolBelow ? 1 : 0));
       for (let i = 0; i < nP; i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', f, x, z); }
