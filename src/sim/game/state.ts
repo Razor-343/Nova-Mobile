@@ -16,6 +16,7 @@ import { ClockState, bindClock, newClock, gameDay } from '../clock';
 import { AssetsState, assetsDefaults, crewFx, FLAGSHIP } from './holdings';
 import { BasesState, basesDefaults } from './baseTypes';
 import { JobsState, jobsDefaults } from '../jobs';
+import type { SurveyState, Trip } from './interstellar';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -81,6 +82,12 @@ export interface Player extends LivingState {
   jobs: JobsState;
   /** Save v9 (ISL-65): the galaxy clock anchor. Replaces the old day counter; the day is gameDay() (sim/clock.ts). */
   gclock: ClockState;
+  /** ISL-64 (optional, no version bump): the interstellar trip under way, if any (sim/game/interstellar.ts). */
+  trip?: Trip;
+  /** ISL-64: adrift at this deep-space site (not in any system). `sys` is then the last system visited. */
+  deep?: { id: string };
+  /** ISL-64: deep-space sites found, probes and charted dark systems. */
+  survey?: SurveyState;
 }
 
 export interface Stats {

@@ -50,3 +50,18 @@ export function rapidityBudget(plan: HaulPlan): number { return 2 * Math.atanh(M
  * m0/m1 = exp(dPhi / ve). Used to show how far from real drives the game's drives sit (docs), not to price fuel.
  */
 export const rocketMassRatio = (dPhi: number, ve: number): number => Math.exp(dPhi / Math.max(1e-9, ve));
+
+/**
+ * Galaxy time (years) at which a ship flying `planHaul(d, aG, betaCap)` has covered distance `s` (ly). Symmetric about the
+ * midpoint: the first burn follows x = (sqrt(1 + (a t)^2) - 1) / a, a coast adds s/beta, the braking half mirrors the first.
+ */
+export function galaxyTimeAt(d: number, aG: number, betaCap: number, s: number): number {
+  const p = planHaul(d, aG, betaCap); if (!(d > 0) || !(aG > 0)) return 0;
+  const a = aG * G_LY_YR2, x = Math.min(d, Math.max(0, s));
+  const burn = (u: number) => Math.sqrt((a * u + 1) ** 2 - 1) / a;              // galaxy time to cover u from rest at constant proper acceleration
+  if (!p.coasts) return x <= d / 2 ? burn(x) : p.galaxyYears - burn(d - x);
+  const cap = Math.min(0.999999, betaCap), phi = Math.atanh(cap), xB = (Math.cosh(phi) - 1) / a, tB = Math.sinh(phi) / a;
+  if (x <= xB) return burn(x);
+  if (x >= d - xB) return p.galaxyYears - burn(d - x);
+  return tB + (x - xB) / cap;
+}

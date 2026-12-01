@@ -60,3 +60,17 @@ describe('relativistic flip-and-burn (ISL-64, AC3)', () => {
     expect(rocketMassRatio(0.5, 0.5)).toBeCloseTo(Math.E, 9);
   });
 });
+
+import { galaxyTimeAt } from '../../src/sim/relativity';
+describe('galaxyTimeAt', () => {
+  it('starts at 0, ends at the trip time, is monotone, and is symmetric', () => {
+    for (const [d, g, cap] of [[5, 1, 0.999999], [40, 1, 0.5], [3, 0.3, 0.1]] as const) {
+      const p = planHaul(d, g, cap);
+      expect(galaxyTimeAt(d, g, cap, 0)).toBe(0);
+      expect(galaxyTimeAt(d, g, cap, d)).toBeCloseTo(p.galaxyYears, 9);
+      let prev = -1;
+      for (let i = 0; i <= 50; i++) { const t = galaxyTimeAt(d, g, cap, d * i / 50); expect(t).toBeGreaterThanOrEqual(prev); prev = t; }
+      expect(galaxyTimeAt(d, g, cap, d / 2)).toBeCloseTo(p.galaxyYears / 2, 9);
+    }
+  });
+});

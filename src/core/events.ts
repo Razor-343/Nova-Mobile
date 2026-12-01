@@ -11,6 +11,10 @@ export type GameEvents = {
   docked: { stationId: string };
   jumpStart: Record<string, never>;
   jumpArrived: { systemId: number };
+  /** ISL-64: an interstellar trip started, stopped at a contact (safe hold) or went on after one. */
+  tripStarted: { mode: 'sublight' | 'supercruise' };
+  tripContact: { kind: string };
+  tripResumed: { kind: string };
   cargoChanged: Record<string, never>;
   creditsChanged: { delta: number };
   repChanged: { faction: string; delta: number };

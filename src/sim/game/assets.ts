@@ -324,6 +324,7 @@ export function crewCasualties(who: string, severity: number, rng: RNG): CrewMem
 export function crewDay(day: number): void {
   const away = isAwayDay(day); if (away && !awayCharges(day)) return; // docked crew are on leave beyond the wage cap
   for (const c of P.assets.crew.slice()) {
+    if (P.trip && c.ship === FLAGSHIP) continue; // on a long haul (ISL-64): paid in advance, asleep or ageing by ship time (interstellar.ts)
     const aboardAnything = c.ship !== null;
     if (c.wage > 0 && P.credits >= c.wage) { addCredits(-c.wage); c.unpaid = 0; }
     else if (c.wage > 0 && !away) {

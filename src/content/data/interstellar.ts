@@ -1,5 +1,6 @@
 // Interstellar space (ISL-64, Addendum C3 + D2). Data only: no sim, no DOM. Every number is explained in
 // docs/research/interstellar.md and docs/research/astro-galaxy.md; gameplay-scaled values are marked there.
+import type { ChainChoice } from '../schema';
 
 /** The light-year scale. The sector generator keeps a fixed number of systems per map area (a sector is 100 systems in
  *  1600 x 1600 units at every galaxy size), so one constant scales all four sizes. 0.06 ly per unit puts the median nearest
@@ -106,3 +107,43 @@ export const BEACON = { spacingLy: 3.2, endClearLy: 1.5, refuelFee: 40, refuelFe
  *  lhAccel (g), lhBeta (top speed, fraction of c), lhFlow (fuel per ship-year under thrust), lhBrake (share of the braking burn saved),
  *  lhCryo (berths), lhLife (person-years of closed-loop life support); `fuel` adds reaction-mass tank. */
 export const LONG_HAUL_KEYS = ['lhAccel', 'lhBeta', 'lhFlow', 'lhBrake', 'lhCryo', 'lhLife'] as const;
+
+const PASS: ChainChoice = { label: 'Hold your course', outcomes: [{ p: 1, text: 'You note the contact in the log and keep flying.' }] };
+/** What the pilot can do at a contact. Outcomes use the event-chain fields, rolled from the contact's seed and applied by chains.applyOutcome. */
+export const CONTACT_CHOICES: Record<ContactKind, ChainChoice[]> = {
+  comet: [
+    { label: 'Scoop volatiles', outcomes: [
+      { p: 0.85, text: 'The scoop fills with clean water ice and the tank drinks the gas.', cargo: ['ice', 4, 10], fuel: 4 },
+      { p: 0.15, text: 'A jet of venting gas slams the hull before the scoop seals.', cargo: ['ice', 2, 4], hull: 0.04 }] }, PASS],
+  rogue: [
+    { label: 'Survey the surface', outcomes: [
+      { p: 0.8, text: 'Months of dark have left the crust bare and honest. The survey maps ore seams nobody has priced.', data: [60, 140], cargo: ['ferrous', 3, 8] },
+      { p: 0.2, text: 'Seismic stress from the cold cracks a vent as you pass over. The data is partial.', data: [30, 60], hull: 0.05 }] }, PASS],
+  browndwarf: [
+    { label: 'Skim the atmosphere for helium', outcomes: [
+      { p: 0.75, text: 'A shallow dip through the methane bands fills the hold with helium.', cargo: ['helium', 4, 9], fuel: 5 },
+      { p: 0.25, text: 'Turbulence at the cloud tops rattles the ship before you pull out.', cargo: ['helium', 2, 4], hull: 0.08 }] }, PASS],
+  beacon: [
+    { label: 'Dock at the relay and refuel (100 cr)', outcomes: [{ p: 1, text: 'The relay\'s tether tops your tank and the attendant logs your passage. It has been years since anyone did.', fuel: 60, credits: [-100, -100] }] }, PASS],
+  derelict: [
+    { label: 'Board and salvage', outcomes: [
+      { p: 0.5, text: 'Cold decks, sealed vaults and a manifest the shipowners never delivered. You take what the dead cannot use.', credits: [900, 3000], cargo: ['relics', 1, 2], data: [40, 100] },
+      { p: 0.3, text: 'The sleepers\' pods are long failed. The ship\'s logs and stores are worth something to someone.', credits: [400, 1200], data: [30, 80] },
+      { p: 0.2, text: 'The ship\'s automated defences wake as you enter the hold. You leave with less than you came for.', credits: [200, 600], hull: 0.15 }] },
+    { label: 'Scan from a safe distance', outcomes: [{ p: 1, text: 'Hull, reactor and registry all read cleanly. The scan is worth selling.', data: [20, 60] }] }, PASS],
+  antecedent: [
+    { label: 'Study the machine', outcomes: [
+      { p: 0.6, text: 'It does nothing while you watch, then answers when you stop. The readings run to pages.', data: [150, 400], cargo: ['relics', 1, 2] },
+      { p: 0.4, text: 'It answers while you watch. The hull rings like a struck bell.', data: [80, 200], hull: 0.2 }] },
+    { label: 'Leave it alone', outcomes: [{ p: 1, text: 'You steer wide of the old thing and do not look back at it for a long time.' }] }],
+  hideout: [
+    { label: 'Pay the toll', outcomes: [{ p: 1, text: 'The harbourmaster takes the credits with grace and tops your tank. "Long way from anywhere," she says.', credits: [-900, -400], fuel: 6 }] },
+    { label: 'Run the picket', outcomes: [
+      { p: 0.55, text: 'Their boats are slower than they look. You are past before the second salvo.' },
+      { p: 0.45, text: 'A lucky shot from a mining laser scores the plating before you clear their range.', hull: 0.22 }] }],
+  signal: [
+    { label: 'Follow the signal', outcomes: [{ p: 1, text: 'You turn the antennas and the signal sharpens into something with structure. It is not meant for you. It is meant for whoever comes.', data: [40, 90]}] },
+    { label: 'Log it and move on', outcomes: [{ p: 1, text: 'You record the burst and file it. Someone at home may know what it is.', data: [10, 25] }] }],
+};
+/** Event chains a followed signal starts (content/events/chains/deepspace.ts), picked by the contact's seed. */
+export const SIGNAL_CHAINS = ['x_deep_carrier', 'x_deep_choir'];

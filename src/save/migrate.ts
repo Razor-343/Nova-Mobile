@@ -14,6 +14,9 @@ import { CREW_ROLES, CREW_TRAITS, FLEET_LIMITS } from '../content/data/crew';
 import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp, escortCeiling } from '../sim/progression';
 import { storyDefaults, emptyRivalMemory, MISSION_STATUSES, StoryState, ObjectiveProgress, ChainProgress } from '../sim/game/storyState';
 import { grantStartCodex } from '../sim/game/codex';
+import { systemExists } from '../sim/game/darkSystems';
+import { placeOf, type PlaceRef, type Trip, type TripContact, type SurveyState, type Probe } from '../sim/game/interstellar';
+import { CONTACT, type ContactKind } from '../content/data/interstellar';
 import { repairObjectives } from '../sim/game/campaign';
 import { ENDINGS, PATRON_FACTIONS } from '../content/schema';
 import type { RivalMemory } from '../content/schema';
@@ -95,6 +98,50 @@ export function migrateRaw(raw: unknown): Record<string, any> | null {
   let o: Record<string, any> = raw;
   try { while (o.v < SAVE_VERSION) o = MIGRATIONS[o.v - 1](o); } catch { return null; }
   return o;
+}
+
+// ISL-64: the interstellar fields are optional (no version bump); anything unreadable is dropped, never trusted.
+const PLACE_ID = /^[\w:.|-]{1,60}$/;
+function cleanPlace(v: unknown): PlaceRef | null {
+  if (!isObj(v)) return null;
+  const ref: PlaceRef | null = v.k === 'sys' && Number.isInteger(v.id) ? { k: 'sys', id: v.id } : v.k === 'deep' && typeof v.id === 'string' && PLACE_ID.test(v.id) ? { k: 'deep', id: v.id } : null;
+  return ref && placeOf(ref) ? ref : null;
+}
+function cleanTripContact(c: unknown): TripContact | null {
+  if (!isObj(c) || typeof c.id !== 'string' || !PLACE_ID.test(c.id) || typeof c.kind !== 'string' || !CONTACT[c.kind as ContactKind]) return null;
+  return { id: c.id, kind: c.kind as ContactKind, name: String(c.name ?? '').slice(0, 80), at: num(c.at, 0, 0, 1e13), ly: num(c.ly, 0, 0, 1e5), off: num(c.off, 0, 0, 1e3), seed: Math.floor(num(c.seed, 1, 1, 2 ** 31)), done: c.done === true };
+}
+function cleanTrip(t: unknown, now: number): Trip | null {
+  if (!isObj(t) || (t.mode !== 'sublight' && t.mode !== 'supercruise')) return null;
+  const from = cleanPlace(t.from), to = cleanPlace(t.to); if (!from || !to || !Number.isFinite(t.start) || !(t.travelMs > 0)) return null;
+  const contacts = (Array.isArray(t.contacts) ? t.contacts : []).map(cleanTripContact).filter((c: TripContact | null): c is TripContact => !!c).slice(0, 80);
+  const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x: unknown): x is string => typeof x === 'string' && ID.test(x)).slice(0, 40) : []);
+  const hold = isObj(t.hold) && typeof t.hold.id === 'string' && contacts.some(c => c.id === t.hold.id && !c.done) && Number.isFinite(t.hold.since) ? { id: t.hold.id as string, since: Math.min(now, t.hold.since as number) } : null;
+  return {
+    mode: t.mode, from, to, origin: Number.isInteger(t.origin) && systemExists(t.origin) ? t.origin : 0,
+    start: Math.min(now, t.start), travelMs: num(t.travelMs, 1, 1, 1e13), shift: num(t.shift, 0, 0, 1e13),
+    ly: num(t.ly, 0, 0, 1e5), shipYears: num(t.shipYears, 0, 0, 1e6), galaxyYears: num(t.galaxyYears, 0, 0, 1e6), peakBeta: num(t.peakBeta, 0, 0, 1),
+    legs: Math.floor(num(t.legs, 1, 1, 100)), fuel: num(t.fuel, 0, 0, 1e6), wages: Math.floor(num(t.wages, 0, 0, 1e12)), rations: Math.floor(num(t.rations, 0, 0, 1e6)),
+    contacts, hold, seed: Math.floor(num(t.seed, 1, 0, 2 ** 32)), asleep: ids(t.asleep), awake: ids(t.awake),
+    sleepers: Math.floor(num(t.sleepers, 0, 0, 1e4)), waking: Math.floor(num(t.waking, 0, 0, 1e4)),
+  };
+}
+function cleanSurvey(v: unknown): SurveyState | undefined {
+  if (!isObj(v)) return undefined;
+  const probes: Probe[] = (Array.isArray(v.probes) ? v.probes : []).filter((p: any) => isObj(p) && typeof p.id === 'string' && PLACE_ID.test(p.id) && systemExists(p.sys) && Number.isFinite(p.launched) && Number.isFinite(p.ready))
+    .map((p: any): Probe => ({ id: p.id, sys: p.sys, launched: p.launched, ready: p.ready, collected: p.collected === true })).slice(0, 12);
+  return {
+    found: (Array.isArray(v.found) ? v.found : []).filter((x: unknown): x is string => typeof x === 'string' && PLACE_ID.test(x)).slice(-300),
+    probes, charted: (Array.isArray(v.charted) ? v.charted : []).filter((n: unknown) => systemExists(n as number)).slice(0, 400), trips: Math.floor(num(v.trips, 0, 0, 1e6)),
+  };
+}
+/** The optional interstellar fields of a save: `trip`, `deep` and `survey`. */
+function cleanInterstellar(o: Record<string, any>): Pick<Player, 'trip' | 'deep' | 'survey'> {
+  const out: Pick<Player, 'trip' | 'deep' | 'survey'> = {};
+  const trip = cleanTrip(o.trip, wallNow()); if (trip) out.trip = trip;
+  const survey = cleanSurvey(o.survey); if (survey) out.survey = survey;
+  if (!trip && isObj(o.deep) && typeof o.deep.id === 'string' && PLACE_ID.test(o.deep.id) && placeOf({ k: 'deep', id: o.deep.id })) out.deep = { id: o.deep.id };
+  return out;
 }
 
 function cleanTut(t: unknown): TutProgress {
@@ -224,6 +271,7 @@ function cleanCrew(v: unknown, nSys: number, shipIds: Set<string>): CrewMember[]
       id: c.id, name: cleanName(c.name), portrait: Math.floor(num(c.portrait, 0, 0, 999)), role: c.role, skill: Math.floor(num(c.skill, 1, 1, 10)),
       xp: num(c.xp, 0, 0, 1e6), wage: Math.floor(num(c.wage, 0, 0, 1e5)), morale: num(c.morale, 70, 0, 100),
       traits: strList(c.traits, x => CREW_TRAITS.some(t => t.id === x), 3), ship, at: siteKnown(c.at, nSys) ? c.at : '', hiredDay: Math.floor(num(c.hiredDay, 1, 1, 1e7)), unpaid: Math.floor(num(c.unpaid, 0, 0, 10)),
+      ...(Number.isFinite(c.dilation) && c.dilation > 0 ? { dilation: num(c.dilation, 0, 0, 1e5) } : {}),
     });
   }
   return out.slice(0, FLEET_LIMITS.crewMax);
@@ -351,7 +399,7 @@ export function migrateSave(raw: unknown): Player | null {
   const o = migrateRaw(raw); if (!o) return null;
   const def = SHIP[o.ship]; if (!def) return null;
   const nSys = galaxy().length;
-  if (!Number.isInteger(o.sys) || o.sys < 0 || o.sys >= nSys) return null;
+  if (!systemExists(o.sys)) return null;
   const mods = Array.isArray(o.mods) ? o.mods.filter((m: unknown) => typeof m === 'string' && MODULE[m]) : [];
   if (!mods.length) return null;
   const st = computeStats(def, mods);
@@ -365,7 +413,7 @@ export function migrateSave(raw: unknown): Player | null {
     v: SAVE_VERSION, name: cleanName(o.name), credits: Math.floor(num(o.credits, 0, 0, 1e12)), ship: def.id, mods, cargo,
     hull: hull > 0 ? Math.min(hull, st.hullMax) : Math.ceil(st.hullMax * 0.25), fuel: num(o.fuel, st.fuelMax, 0, st.fuelMax),
     sys: o.sys, rep, missions: (Array.isArray(o.missions) ? o.missions : []).map(cleanMission).filter((m: Mission | null): m is Mission => !!m).slice(0, 8),
-    visited: (Array.isArray(o.visited) ? o.visited : []).filter((n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < nSys),
+    visited: (Array.isArray(o.visited) ? o.visited : []).filter((n: unknown) => systemExists(n as number)),
     scanned: numRecord(o.scanned), data: num(o.data, 0, 0, 1e12), clock: num(o.clock, 0, 0),
     kills: Math.floor(num(o.kills, 0, 0)),
     pos: isObj(o.pos) && Number.isFinite(o.pos.x) && Number.isFinite(o.pos.z) ? { x: o.pos.x, z: o.pos.z } : null,
@@ -378,6 +426,7 @@ export function migrateSave(raw: unknown): Player | null {
     depth: cleanDepth(o.depth), lastTick: Math.floor(num(o.lastTick, o.day, 0, 1e7)), insured: o.insured === true, fakeUntil: Math.floor(num(o.fakeUntil, 0, 0, 1e7)),
     story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, dayOfClock(gclock)), gclock, bases: cleanBases(o.bases, nSys, dayOfClock(gclock)), jobs: cleanJobs(o.jobs),
     // ISL-63: the layout the game was started on, and the body the real layout measures `pos` from. Absent = legacy.
+    ...cleanInterstellar(o),
     ...(o.layout === 'real' ? { layout: 'real' as const, ...(typeof o.frame === 'string' && o.frame.startsWith(`${o.sys}:`) ? { frame: o.frame } : {}) } : {}),
   };
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
