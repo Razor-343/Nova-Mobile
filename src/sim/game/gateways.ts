@@ -60,7 +60,8 @@ export function online(h: Holding, day: number = gameDay()): { ok: boolean; why:
   if (!run?.running) return { ok: false, why: run?.why || 'the ring is offline' };
   if (h.idle) return { ok: false, why: 'upkeep is unpaid' };
   if (day < h.besiegedUntil) return { ok: false, why: `besieged until day ${h.besiegedUntil}` };
-  if (gateRecord(h)?.dark) return { ok: false, why: 'out of standby fuel (He-3)' };
+  // Current fuel decides, not the cached flag: the day's standby must be paid or the store must cover it.
+  if (gateRecord(h)?.paid !== day && fuelOf(h) < GATE.standbyT) return { ok: false, why: 'out of standby fuel (He-3)' };
   return { ok: true, why: '' };
 }
 
@@ -177,7 +178,8 @@ export function passBlock(h: Holding, t: Traveller, now: number = wallNow(), day
   if (t.sizeClass > maxClass) return no(`Too large: this link passes hulls up to size class ${maxClass}.`, ly);
   if (t.mass > perJump) return no(`Too heavy: ${t.mass} t is over the ${perJump} t limit for one jump.`, ly);
   for (const e of [g, fg]) if (e.load.day === day && e.load.mass + t.mass > perDay) return no(`The gate has reached its mass limit for the day (${perDay} t).`, ly);
-  if ((g.cool[t.id] ?? 0) > now) return no(`Cooling down: this ship may use the gate again in ${Math.ceil(((g.cool[t.id] ?? 0) - now) / 60000)} min.`, ly);
+  const cool = Math.max(g.cool[t.id] ?? 0, fg.cool[t.id] ?? 0); // the cooldown is per ship across the pair, so the return trip waits too
+  if (cool > now) return no(`Cooling down: this ship may use the gate again in ${Math.ceil((cool - now) / 60000)} min.`, ly);
   const a = g.access;
   if (a.days && !inWindow(a.days, day)) return no(`The gate is open only on days ${a.days.from}-${a.days.to} of the week.`, ly);
   if (a.allow && t.flag !== 'player' && !a.allow.includes(t.flag)) return no('Not on the gate\'s allow-list.', ly);
@@ -195,8 +197,8 @@ function book(h: Holding, far: Holding, t: Traveller, p: Passage, now: number, d
   store.cargo.helium = Math.max(0, (store.cargo.helium || 0) - p.power); if (!store.cargo.helium) delete store.cargo.helium;
   g.till += p.toll; gatesState().ledger.tolls += p.toll; gatesState().ledger.fuel += p.power;
   for (const e of [g, fg]) { if (e.load.day !== day) e.load = { day, mass: 0 }; e.load.mass += t.mass; }
-  g.cool[t.id] = now + GATE.cooldownMs; g.jumps++;
-  for (const k of Object.keys(g.cool)) if (g.cool[k] <= now) delete g.cool[k];
+  g.cool[t.id] = fg.cool[t.id] = now + GATE.cooldownMs; g.jumps++;
+  for (const e of [g, fg]) for (const k of Object.keys(e.cool)) if (e.cool[k] <= now) delete e.cool[k];
 }
 
 /** The player jumps through the gate at `h`. They must be in its system. The ship's own fuel is not used. */
@@ -249,7 +251,7 @@ export function gatesDay(day: number): void {
     const far = otherEnd(h);
     if (!far) { g.last = ''; continue; }
     const store = storeAt(holdingSiteId(h)), have = store.cargo.helium || 0, was = g.dark;
-    if (have >= GATE.standbyT) { store.cargo.helium = have - GATE.standbyT; if (!store.cargo.helium) delete store.cargo.helium; st.ledger.fuel += GATE.standbyT; g.dark = false; }
+    if (have >= GATE.standbyT) { store.cargo.helium = have - GATE.standbyT; if (!store.cargo.helium) delete store.cargo.helium; st.ledger.fuel += GATE.standbyT; g.dark = false; g.paid = day; }
     else g.dark = true;
     if (g.dark && !was) { pushNews({ day, kind: 'player', text: `${P.name}'s gate at ${h.name} went dark: its helium-3 ran out.`, sys: h.sys }); logLine(`${h.name}'s gate went dark: no helium-3`); }
     reactToGate(h);

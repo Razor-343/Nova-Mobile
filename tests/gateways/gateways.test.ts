@@ -131,7 +131,7 @@ describe('operation', () => {
     P.sys = A.sys; (P as any).trip = {}; expect(useGate(A).ok).toBe(false); delete P.trip;
   });
   it('refuses when the entry gate has not the power', () => {
-    const { A } = gatePair(); storeAt(holdingSiteId(A)).cargo.helium = 0.01; const r = passBlock(A, playerTraveller());
+    const { A } = gatePair(); storeAt(holdingSiteId(A)).cargo.helium = GATE.standbyT; const r = passBlock(A, playerTraveller());
     expect(r.ok).toBe(false); expect(r.why).toMatch(/lacks power/);
   });
   it('mass limit per jump, size class, and mass limit per day', () => {
@@ -155,6 +155,16 @@ describe('operation', () => {
     const again = useGate(A); expect(again.ok).toBe(false); expect(again.msg).toMatch(/cooling down/i);
     expect(passBlock(A, npc({ id: 'other' })).ok).toBe(true);
     setWallClock(() => T0 + GATE.cooldownMs + 1); expect(useGate(A).ok).toBe(true); expect(P.sys).toBe(b); void B;
+  });
+  it('the cooldown holds across the pair: the return trip waits too', () => {
+    const { A, B } = gatePair(); expect(useGate(A).ok).toBe(true);
+    const back = useGate(B); expect(back.ok).toBe(false); expect(back.msg).toMatch(/cooling down/i);
+    setWallClock(() => T0 + GATE.cooldownMs + 1); expect(useGate(B).ok).toBe(true);
+  });
+  it('an empty far end is offline at once, and refuelling brings it back', () => {
+    const { A, B } = gatePair(); storeAt(holdingSiteId(B)).cargo.helium = 0;
+    expect(online(B).ok).toBe(false); expect(passBlock(A, npc()).why).toMatch(/offline.*standby fuel/i); expect(useGate(A).ok).toBe(false);
+    storeAt(holdingSiteId(B)).cargo.helium = 50; expect(online(B).ok).toBe(true); expect(useGate(A).ok).toBe(true);
   });
   it('both ends must be online: damage, a siege, missing crew or unpaid upkeep at either end takes the link down', () => {
     const { A, B } = gatePair(); expect(online(A).ok && online(B).ok).toBe(true);

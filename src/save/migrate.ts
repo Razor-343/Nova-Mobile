@@ -384,7 +384,7 @@ function cleanGates(v: unknown, bases: BasesState, day: number): GatesState | un
     if (!isObj(g) || !h || seen.has(h.id) || !h.modules.some(m => isGateModule(m.id))) continue;
     seen.add(h.id);
     const n: Gate = newGate(h.id);
-    n.access = cleanAccess(g.access); n.licensed = g.licensed === true; n.warned = g.warned === true; n.dark = g.dark === true;
+    n.access = cleanAccess(g.access); n.licensed = g.licensed === true; n.warned = g.warned === true; n.dark = g.dark === true; if (Number.isFinite(g.paid)) n.paid = Math.max(0, Math.floor(g.paid));
     n.till = Math.floor(num(g.till, 0, 0, 1e12)); n.jumps = Math.floor(num(g.jumps, 0, 0, 1e9));
     if (isObj(g.load)) n.load = { day: Math.floor(num(g.load.day, 0, 0, 1e7)), mass: num(g.load.mass, 0, 0, 1e9) };
     if (isObj(g.cool)) for (const k of Object.keys(g.cool).slice(0, 40)) if (/^[\w:.|-]{1,40}$/.test(k)) n.cool[k] = num(g.cool[k], 0, 0, 1e14);

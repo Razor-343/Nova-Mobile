@@ -28,6 +28,8 @@ export interface Gate {
   warned: boolean;
   /** Gone dark: the standby fuel ran out. It restarts when the store holds the standby fuel again. */
   dark: boolean;
+  /** The last day the standby fuel was burnt. A gate with this day and an empty store is paid up; one never paid, or paid earlier, needs the fuel on hand. */
+  paid?: number;
   /** Tolls collected and not yet taken. */
   till: number;
   /** Mass sent through on `day` (the daily limit), and the real-time ms at which each ship may jump again. */
