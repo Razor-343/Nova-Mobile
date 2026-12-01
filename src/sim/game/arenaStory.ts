@@ -11,6 +11,7 @@ import { storyEvent, storySpawns, StoryRole, StorySpawn } from './campaign';
 import { beatenLine, noteRivalEvent, rivalBehaviour, rivalEncounter } from './rivals';
 import { rivalDef } from './storyContent';
 import { spawnStronghold, strongholdShipDestroyed, voidStormStep } from './endgame';
+import { gameDay } from '../clock';
 
 /** What a story ship is for. Set on SimShip.story. */
 export interface StoryTag { mission: string | null; role: StoryRole | 'rival'; rival?: string; wave?: number; fleeAt?: number; fled?: boolean; done?: boolean; }
@@ -81,7 +82,7 @@ export function spawnStory(a: Arena): void {
   for (const sp of storySpawns(sys)) spawnGroup(a, sp);
   const here = new Set(storyShips(a).map(s => s.story?.rival).filter(Boolean));
   // No ambient rival while the player is still in the opening: a hail pauses the game, which would ambush a new pilot.
-  const id = P.story.act >= 2 || P.story.flags.includes('a1_01_dead_letter_done') ? rivalEncounter(sys, P.day) : null;
+  const id = P.story.act >= 2 || P.story.flags.includes('a1_01_dead_letter_done') ? rivalEncounter(sys, gameDay()) : null;
   if (id && !here.has(id)) spawnRival(a, id, null);
   spawnStronghold(a); // ISL-60: a live Ashen Court stronghold in this system (endgame.ts)
 }

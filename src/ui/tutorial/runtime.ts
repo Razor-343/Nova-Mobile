@@ -13,6 +13,7 @@ import { accept } from '../../sim/game/missions';
 import { applyEvent, inColdOpen, isDone, normalise, stepKey, tipFor, tipKey, markSeen, TutEvent, TipId } from './machine';
 import { firstContract, introContracts, isTutMission, planMentor } from './mentor';
 import { portraitSvg } from './portrait';
+import { gameDay } from '../../sim/clock';
 
 const player = () => app.world.player;
 const arena = () => app.world.arena;
@@ -82,8 +83,8 @@ function enterStep(from = ''): void {
   if (step === 'pd') startPdLesson();
   if (step === 'escape') { escapeT = 0; forced = 0; dropPdLoan(); }
   if (step === 'dock') { arena().ambient = true; pointAtStation(); }
-  if (step === 'contract' && !tt.first && tt.mentor) { tt.first = firstContract(tt.mentor, P.day)?.id ?? null; }
-  if (step === 'branch' && tt.mentor && !tt.intro.length && !tt.picked) tt.intro = introContracts(tt.mentor, P.day);
+  if (step === 'contract' && !tt.first && tt.mentor) { tt.first = firstContract(tt.mentor, gameDay())?.id ?? null; }
+  if (step === 'branch' && tt.mentor && !tt.intro.length && !tt.picked) tt.intro = introContracts(tt.mentor, gameDay());
   if (step === 'done' && from && from !== 'done') { app.toast(t('tut.done')); }
   renderCoach();
 }
@@ -221,7 +222,7 @@ export function mentorBanner(site: Site): string {
 export function tutorialOffers(site: Site): Mission[] {
   const tt = tut(); const m = tt.mentor; if (!m) return [];
   const out: Mission[] = [];
-  if (site.id === m.site && tt.first && tt.step === 'contract' && !P.taken[tt.first]) { const f = firstContract(m, P.day); if (f) out.push(f); }
+  if (site.id === m.site && tt.first && tt.step === 'contract' && !P.taken[tt.first]) { const f = firstContract(m, gameDay()); if (f) out.push(f); }
   if (site.id === m.site || tt.step === 'branch') out.push(...tt.intro.filter(x => !P.taken[x.id]));
   return out;
 }

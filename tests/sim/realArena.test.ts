@@ -107,7 +107,7 @@ describe('saves on the real layout', () => {
     for (let i = 0; i < 120; i++) a.step(SIM_DT);
     const frame = a.real!.frameBody, off = { x: a.player.x - frame.x, z: a.player.z - frame.z };
     expect(P.frame).toBe(frame.id); expect(P.pos!.x).toBeCloseTo(off.x, 6); expect(P.pos!.z).toBeCloseTo(off.z, 6);
-    P.day += 3;   // docked trading: the station has gone round its world many times
+    P.clock += 3 * 86400;   // three days of orbit time: the station has gone round its world many times
     const b = new Arena(DEFAULT_BUDGETS); b.load(P.sys, -1);
     const f2 = b.det.bodies.find(x => x.id === frame.id)!;
     expect(b.player.x - f2.x).toBeCloseTo(off.x, 3); expect(b.player.z - f2.z).toBeCloseTo(off.z, 3);

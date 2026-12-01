@@ -12,6 +12,7 @@ import { LivingState, livingDefaults } from './living';
 import { syncWorld } from './worldTick';
 import { StoryState, storyDefaults, repCeiling } from './storyState';
 import { startCodex } from './storyContent';
+import { ClockState, bindClock, newClock, gameDay } from '../clock';
 import { AssetsState, assetsDefaults, crewFx, FLAGSHIP } from './holdings';
 
 export interface Mission {
@@ -54,7 +55,7 @@ export interface Player extends LivingState {
   v: number; name: string; credits: number; ship: string; mods: string[];
   cargo: Record<string, number>; hull: number; fuel: number; sys: number;
   rep: Record<string, number>; missions: Mission[]; visited: number[];
-  scanned: Record<string, number>; data: number; day: number; clock: number; kills: number;
+  scanned: Record<string, number>; data: number; clock: number; kills: number;
   pos: { x: number; z: number } | null; routeTo: number | null;
   depleted: Record<string, number>; looted: Record<string, number>; taken: Record<string, number>;
   log: string[]; rescues: number; diff: GalaxyDiff; tut: TutProgress;
@@ -72,6 +73,8 @@ export interface Player extends LivingState {
   layout?: 'real';
   /** ISL-63, real layout only: id of the body `pos` is measured from (orbits move bodies while docked, so `pos` is relative). */
   frame?: string;
+  /** Save v9 (ISL-65): the galaxy clock anchor. Replaces the old day counter; the day is gameDay() (sim/clock.ts). */
+  gclock: ClockState;
 }
 
 export interface Stats {
@@ -117,7 +120,7 @@ export function installBlock(def: ShipDef, mods: string[], m: ModuleDef): string
 }
 
 export let P: Player;
-export function setPlayer(p: Player) { P = p; setLayout(layoutOf(p)); }
+export function setPlayer(p: Player) { P = p; setLayout(layoutOf(p)); bindClock(p.gclock ?? (p.gclock = newClock())); }
 
 /** A fresh pilot. `layout` 'real' starts a game on the real star-system layout (ISL-63; the game's New Game does this). */
 export function newPlayer(name: string, startSys: number, layout: Layout = 'legacy'): Player {
@@ -127,9 +130,10 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
   P = {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
-    day: 1, clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
-    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1),
+    clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
+    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(),
   };
+  bindClock(P.gclock);
   P.story.codex = startCodex();
   if (layout === 'real') P.layout = 'real';
   void autoFit;
@@ -137,7 +141,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {
@@ -213,7 +217,7 @@ export function applyRepCeilings() {
 export function repLabel(v: number): string {
   return v <= -60 ? 'Kill on sight' : v <= -30 ? 'Hostile' : v < -5 ? 'Distrusted' : v < 15 ? 'Neutral' : v < 40 ? 'Friendly' : v < 75 ? 'Trusted' : 'Honoured';
 }
-export function logLine(s: string) { P.log.unshift(`Day ${P.day}: ${s}`); if (P.log.length > 40) P.log.length = 40; }
+export function logLine(s: string) { P.log.unshift(`Day ${gameDay()}: ${s}`); if (P.log.length > 40) P.log.length = 40; }
 
 /** Resale value of the current ship and fittings. */
 export function shipValue(): number {
@@ -269,16 +273,16 @@ export function strandedFuel(): boolean { return P.fuel < jumpCostOf(stats()); }
 
 /**
  * Distress call: a tanker tops up enough fuel for a few jumps for a fee (never more than the player has,
- * so it works at zero credits) and costs two days.
+ * so it works at zero credits) and costs no game time (the galaxy clock only runs on the wall clock, sim/clock.ts).
  */
 export function callRescue(): { ok: boolean; msg: string } {
   const st = stats(); const jc = jumpCostOf(st);
   if (P.fuel >= jc) return { ok: false, msg: 'You have enough fuel to jump. No rescue needed.' };
   const units = Math.min(st.fuelMax, jc * 3) - P.fuel;
   const fee = Math.min(P.credits, Math.round(units * 85 * 2 * perkFx(P).rescueFee));
-  addCredits(-fee); P.fuel += units; P.day += 2; P.rescues++; syncWorld();
+  addCredits(-fee); P.fuel += units; P.rescues++; syncWorld();
   logLine(`Distress call answered: ${fee.toLocaleString()} cr for ${units.toFixed(1)} fuel`);
-  return { ok: true, msg: `A fuel tanker answers your distress call. ${fee ? `Fee ${fee.toLocaleString()} cr` : 'No fee: you had no credits to take'}, ${units.toFixed(1)} fuel delivered, two days lost.` };
+  return { ok: true, msg: `A fuel tanker answers your distress call. ${fee ? `Fee ${fee.toLocaleString()} cr` : 'No fee: you had no credits to take'}, ${units.toFixed(1)} fuel delivered.` };
 }
 
 // ------------------------------------------------------------------ gas giant skimming
@@ -287,18 +291,18 @@ const SKIM_RESET_DAYS = 12;
 /** Helium-3 yield multiplier for a body: each pass drains it by a third until it has had time to recover. */
 export function skimEfficiency(bodyId: string): number {
   const last = P.looted['s' + bodyId + 'd'] ?? -Infinity;
-  const runs = P.day - last >= SKIM_RESET_DAYS ? 0 : (P.depleted['s' + bodyId] || 0);
+  const runs = gameDay() - last >= SKIM_RESET_DAYS ? 0 : (P.depleted['s' + bodyId] || 0);
   return Math.max(0, 1 - runs / 3);
 }
 
-/** One skimming pass. Costs a day; fuel is free, Helium-3 is finite per body. */
+/** One skimming pass. fuel is free, Helium-3 is finite per body. */
 export function skimPass(st: Stats, bodyId: string, r: RNG): { fuel: number; helium: number; dmg: number } {
   const eff = skimEfficiency(bodyId);
   const fuel = Math.max(0, Math.min(st.fuelMax - P.fuel, st.scoop * 1.5)); P.fuel += fuel;
   const helium = eff > 0 ? addCargo('helium', Math.floor(r.int(1, 3) * st.scoop * eff * perkFx(P).skim)) : 0;
   addXp(P, 'mining', helium * XP.skimPerTonne);
   const dmg = st.heat ? 0 : Math.round(st.hullMax * r.range(0.02, 0.06)); P.hull = Math.max(1, P.hull - dmg);
-  const runs = P.day - (P.looted['s' + bodyId + 'd'] ?? -Infinity) >= SKIM_RESET_DAYS ? 0 : (P.depleted['s' + bodyId] || 0);
-  P.depleted['s' + bodyId] = runs + 1; P.looted['s' + bodyId + 'd'] = P.day; P.day += 1; syncWorld();
+  const runs = gameDay() - (P.looted['s' + bodyId + 'd'] ?? -Infinity) >= SKIM_RESET_DAYS ? 0 : (P.depleted['s' + bodyId] || 0);
+  P.depleted['s' + bodyId] = runs + 1; P.looted['s' + bodyId + 'd'] = gameDay(); syncWorld();
   return { fuel, helium, dmg };
 }

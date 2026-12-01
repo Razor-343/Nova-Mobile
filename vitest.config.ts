@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
+    setupFiles: ['tests/setup-clock.ts'],
     coverage: {
       provider: 'v8', include: ['src/sim/**/*.ts'], all: true, reporter: ['text-summary', 'text'],
       thresholds: { lines: 80, perFile: false },

@@ -10,6 +10,7 @@ import { save, load } from '../src/save/store';
 import { migrateSave } from '../src/save/migrate';
 import { finish, arriveAt } from '../src/sim/game/missions';
 import { EVENTS, choiceBlock } from '../src/events';
+import { gameDay, setGameDay, advanceGameDays } from '../src/sim/clock';
 
 const store = new Map<string, string>();
 (globalThis as any).localStorage = {
@@ -83,13 +84,13 @@ describe('3. saving a destroyed ship', () => {
 
 describe('4. out-of-fuel rescue', () => {
   it('a stranded ship with no credits can call a rescue and jump again', () => {
-    P.fuel = 0; P.credits = 0; const day = P.day;
+    P.fuel = 0; P.credits = 0; const day = gameDay();
     expect(strandedFuel()).toBe(true);
     const r = callRescue();
     expect(r.ok).toBe(true);
     expect(strandedFuel()).toBe(false);
     expect(P.credits).toBe(0);
-    expect(P.day).toBe(day + 2);
+    expect(gameDay()).toBe(day); // a distress call costs no game time: the clock only runs on the wall clock
   });
   it('charges a fee when affordable, never more than the credits held', () => {
     P.fuel = 0; P.credits = 100000; callRescue();
@@ -102,11 +103,11 @@ describe('4. out-of-fuel rescue', () => {
 });
 
 describe('7. gas giant skimming', () => {
-  it('Helium-3 runs out after repeated passes and each pass costs a day', () => {
+  it('Helium-3 runs out after repeated passes and passes cost no game time', () => {
     P.mods = [...P.mods, 'scoop1']; const st = computeStats(SHIP[P.ship], P.mods); expect(st.scoop).toBeGreaterThan(0);
-    P.cargo = {}; P.fuel = 0; const day = P.day; let he = 0;
+    P.cargo = {}; P.fuel = 0; const day = gameDay(); let he = 0;
     for (let i = 0; i < 30; i++) { P.cargo = {}; he += skimPass(st, 'gg1', new RNG(i)).helium; P.hull = st.hullMax; }
-    expect(P.day).toBe(day + 30);
+    expect(gameDay()).toBe(day);
     expect(he).toBeLessThanOrEqual(3 * 3 * st.scoop); // at most ~3 productive passes, not 30
     expect(skimEfficiency('gg1')).toBe(0);
   });
@@ -114,7 +115,7 @@ describe('7. gas giant skimming', () => {
     P.mods = [...P.mods, 'scoop1']; const st = computeStats(SHIP[P.ship], P.mods);
     for (let i = 0; i < 5; i++) skimPass(st, 'gg2', new RNG(i));
     expect(skimEfficiency('gg2')).toBe(0);
-    P.day += 20; expect(skimEfficiency('gg2')).toBe(1);
+    advanceGameDays(20); expect(skimEfficiency('gg2')).toBe(1);
   });
 });
 
@@ -165,16 +166,16 @@ describe('8. save validation and migration', () => {
 
 describe('deadlines', () => {
   it.each(['bounty', 'survey'] as const)('a %s contract completed after its deadline pays nothing', type => {
-    P.day = 20; const m = mission({ type, deadline: 10, reward: 5000, done: true }); P.missions = [m]; const c = P.credits;
+    setGameDay(20); const m = mission({ type, deadline: 10, reward: 5000, done: true }); P.missions = [m]; const c = P.credits;
     expect(finish(m)).toMatch(/failed/);
     expect(P.credits).toBe(c); expect(P.missions).toHaveLength(0);
   });
   it('on-time completion still pays', () => {
-    P.day = 5; const m = mission({ type: 'bounty', deadline: 10, reward: 5000, done: true }); P.missions = [m]; const c = P.credits;
+    setGameDay(5); const m = mission({ type: 'bounty', deadline: 10, reward: 5000, done: true }); P.missions = [m]; const c = P.credits;
     finish(m); expect(P.credits).toBe(c + 5000);
   });
   it('arriveAt expires done-but-late contracts instead of paying them', () => {
-    P.day = 20; P.missions = [mission({ type: 'survey', deadline: 10, done: true })]; const c = P.credits;
+    setGameDay(20); P.missions = [mission({ type: 'survey', deadline: 10, done: true })]; const c = P.credits;
     arriveAt({ id: 'x' } as any); expect(P.credits).toBe(c);
   });
 });

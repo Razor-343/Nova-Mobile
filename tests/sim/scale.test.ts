@@ -36,9 +36,9 @@ describe('distance scale', () => {
 });
 
 describe('one galaxy clock (D1)', () => {
-  it('reads days and flown seconds through one function, with no rate input', () => {
-    expect(galaxySeconds({ day: 1, clock: 0 })).toBe(0);
-    expect(galaxySeconds({ day: 3, clock: 12.5 })).toBe(2 * 86400 + 12.5);
+  it('reads orbit time from flown seconds through one function, with no rate input', () => {
+    expect(galaxySeconds({ clock: 0 })).toBe(0);
+    expect(galaxySeconds({ clock: 12.5 })).toBe(12.5);
     expect(galaxySeconds.length).toBe(1);
   });
 });

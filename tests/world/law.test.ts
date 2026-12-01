@@ -9,6 +9,7 @@ import { customsCheck } from '../../src/sim/game/economy';
 import { galaxy } from '../../src/sim/game/galaxy';
 import { systemOwner } from '../../src/sim/game/war';
 import { fresh, lawfulMarket, blackMarket } from './helpers';
+import { gameDay, setGameDay, advanceGameDays } from '../../src/sim/clock';
 
 let site: ReturnType<typeof lawfulMarket>;
 beforeEach(() => { fresh(); site = lawfulMarket(); P.rep[site.faction] = 10; P.credits = 100000; });
@@ -66,22 +67,22 @@ describe('fines, bribes and transponders', () => {
     expect(hi.chance).toBeGreaterThan(lo.chance); expect(hi.cost).toBeLessThan(lo.cost);
     let ok = 0, fail = 0;
     for (let d = 1; d <= 40; d++) {
-      P.day = d; P.bounty[f()] = 5000; P.credits = 1e6;
+      setGameDay(d); P.bounty[f()] = 5000; P.credits = 1e6;
       const msg = bribe(f(), site);
       if (P.bounty[f()] === undefined) { ok++; expect(msg).toContain('wiped'); }
       else { fail++; expect(P.bounty[f()]).toBe(Math.round(5000 * (1 + LAW.bribeFailPenalty) + LAW.bribeFailFlat)); }
     }
     expect(ok).toBeGreaterThan(0); expect(fail).toBeGreaterThan(0);
-    P.day = 7; P.bounty[f()] = 5000; const a = bribe(f(), site); const b1 = P.bounty[f()];
+    setGameDay(7); P.bounty[f()] = 5000; const a = bribe(f(), site); const b1 = P.bounty[f()];
     P.bounty[f()] = 5000; expect(bribe(f(), site)).toBe(a); expect(P.bounty[f()]).toBe(b1);
   });
   it('a fake transponder is sold only at free ports, shows a clean record, and expires or burns', () => {
     expect(buyFakeTransponder(site)).toContain('Nobody');
     P.bounty[f()] = LAW.kosBounty;
-    buyFakeTransponder(blackMarket()); expect(P.fakeUntil).toBe(P.day + LAW.fakeDays);
+    buyFakeTransponder(blackMarket()); expect(P.fakeUntil).toBe(gameDay() + LAW.fakeDays);
     expect(legalStatus(f())).toBe('clean'); expect(trueStatus(f())).toBe('kos');
-    P.day += LAW.fakeDays; expect(legalStatus(f())).toBe('kos');
-    P.day -= 5; expect(legalStatus(f())).toBe('clean');
+    advanceGameDays(LAW.fakeDays); expect(legalStatus(f())).toBe('kos');
+    advanceGameDays(-5); expect(legalStatus(f())).toBe('clean');
     commitCrime('assault', f(), 0); expect(P.fakeUntil).toBe(0);
   });
 });
@@ -152,7 +153,7 @@ describe('police and bounty hunters', () => {
     for (const s of kos) { expect(s.count).toBeGreaterThan(0); expect(s.count).toBeLessThanOrEqual(10); }
   });
   it('a fake transponder hides the player from hunters and police', () => {
-    P.bounty[systemOwner(sys())] = 200000; P.fakeUntil = P.day + 5;
+    P.bounty[systemOwner(sys())] = 200000; P.fakeUntil = gameDay() + 5;
     expect(lawSpawns(sys(), new RNG(1))).toEqual([]);
   });
   it('unknown systems spawn nothing', () => { expect(lawSpawns(9999, new RNG(1))).toEqual([]); expect(galaxy().length).toBeLessThan(9999); });

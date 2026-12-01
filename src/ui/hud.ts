@@ -21,6 +21,7 @@ import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
 import { KM_PER_GU, distanceReadout, formatSpeed, hudDistance } from '../sim/game/scale';
 import type { Zone } from '../sim/game/systemGen';
+import { gameDay } from '../sim/clock';
 
 const KEY_SEEN = 'driftline.hudkey.seen';
 let w: World;
@@ -151,7 +152,6 @@ function contextAction() {
 /** The context button next to an anomaly, drifting derelict or scan site: investigate it (the Frontier tab's action, from the cockpit). */
 function investigateContact(id: string) {
   const r = frontierAct('finvest', id);
-  if (r.days) { P.day += r.days; syncWorld(); }
   w.player.hull = P.hull;
   app.toast(r.msgs.join(' ')); save();
 }
@@ -248,7 +248,7 @@ function slowUpdate() {
   const p = w.player;
   const sys = w.det.sys;
   const sp = Math.hypot(p.vx, p.vz), rs = w.arena.real;
-  txt($('i-sys'), sys.name); txt($('i-day'), String(P.day)); txt($('i-cr'), fmt(P.credits));
+  txt($('i-sys'), sys.name); txt($('i-day'), String(gameDay())); txt($('i-cr'), fmt(P.credits));
   if (rs) {
     // Real layout (ISL-63): km/s or c, the cruise drive's state, and where in the system you are.
     const cz = rs.cruise.mode;
