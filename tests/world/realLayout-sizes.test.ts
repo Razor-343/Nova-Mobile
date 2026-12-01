@@ -4,7 +4,7 @@
 // the galaxy size never hands out detail built for another size.
 import { describe, it, expect, afterEach } from 'vitest';
 import { newPlayer, P } from '../../src/sim/game/state';
-import { findBody, findSite, galaxy, systemDetail } from '../../src/sim/game/galaxy';
+import { findBody, findSite, galaxy, hubStart, systemDetail } from '../../src/sim/game/galaxy';
 import { GALAXY_SIZES, LEGACY_SIZE, homeSystemId, isScaled, setGalaxySize } from '../../src/sim/game/galaxyScale';
 import { isReal, setLayout } from '../../src/sim/game/layout';
 import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
@@ -20,8 +20,7 @@ function start(size: number): number {
   setGalaxySize(size);
   const home = isScaled(size) ? galaxy()[homeSystemId()] : galaxy().find(s => s.capital && s.faction === 'concord')!;
   newPlayer('Tester', home.id, 'real'); if (isScaled(size)) P.galaxySize = size;
-  const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub') || systemDetail(home.id).bodies[1];
-  P.pos = { x: 250, z: 110 }; P.frame = hub.id;
+  const s = hubStart(home.id); P.pos = s.pos; P.frame = s.frame;
   return home.id;
 }
 /** The home system, the galaxy's ends and a spread between them. */
@@ -57,6 +56,10 @@ describe('real star systems at every galaxy size', () => {
       expect(a.real).not.toBeNull();
       const hub = a.det.bodies.find(b => b.sub === 'tradehub')!;
       expect(Math.hypot(a.player.x - hub.x, a.player.z - hub.z)).toBeLessThan(300);
+      // On the hub's world side, so the camera's lean toward the world keeps the hub's hull out of the opening view.
+      const orb = a.det.bodies[hub.parent];
+      expect(orb.kind === 'planet' || orb.kind === 'moon', orb.kind).toBe(true);
+      expect(Math.hypot(a.player.x - orb.x, a.player.z - orb.z)).toBeLessThan(Math.hypot(hub.x - orb.x, hub.z - orb.z));
     });
 
     it(`${size} systems: a save round-trips its galaxy size, layout and frame`, () => {

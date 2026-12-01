@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/ui/app';
 import { P, newPlayer } from '../../src/sim/game/state';
 import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
-import { galaxy, systemDetail } from '../../src/sim/game/galaxy';
+import { galaxy, hubStart } from '../../src/sim/game/galaxy';
 import { setLayout } from '../../src/sim/game/layout';
 import { SIM_DT } from '../../src/sim/units';
 import { initTutorial, tickTutorial, event, beginTutorial } from '../../src/ui/tutorial/runtime';
@@ -62,8 +62,7 @@ describe('fire lesson on the real layout (ISL-63)', () => {
     // As main.ts starts a new game: real layout, beside the capital's trade hub, measured from the hub.
     const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
     newPlayer('Tester', home.id, 'real'); beginTutorial(home.id, false);
-    const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub')!;
-    P.pos = { x: 250, z: 110 }; P.frame = hub.id;
+    const s = hubStart(home.id); P.pos = s.pos; P.frame = s.frame;
     a = new Arena(DEFAULT_BUDGETS); a.load(P.sys);
     initTutorial();
     event('steered'); event('thrusted'); event('drifted'); expect(P.tut.step).toBe('fire');

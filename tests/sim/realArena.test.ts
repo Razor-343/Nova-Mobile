@@ -6,7 +6,7 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import { newPlayer, P } from '../../src/sim/game/state';
 import { Arena, DEFAULT_BUDGETS, SimShip } from '../../src/sim/game/arena';
-import { galaxy, systemDetail } from '../../src/sim/game/galaxy';
+import { galaxy, hubStart, systemDetail } from '../../src/sim/game/galaxy';
 import { setLayout } from '../../src/sim/game/layout';
 import { REBASE_GU } from '../../src/sim/game/arenaReal';
 import type { RealGameBody } from '../../src/sim/game/realDetail';
@@ -21,11 +21,12 @@ import { rangeText, ContactView } from '../../src/sim/game/sensors';
 afterAll(() => setLayout('legacy'));
 
 const home = () => galaxy().find(s => s.capital && s.faction === 'concord')!;
-/** As main.ts starts a new game: real layout, beside the capital's trade hub, measured from the hub. */
+/** As main.ts starts a new game: real layout, beside the capital's trade hub, measured from the hub. The side of the hub
+ *  follows its orbit (hubStart), so every scenario here takes the first one: the same start. */
+let start0: ReturnType<typeof hubStart> | null = null;
 function realStart(): Arena {
   newPlayer('Tester', home().id, 'real');
-  const hub = systemDetail(P.sys).bodies.find(b => b.sub === 'tradehub')!;
-  P.pos = { x: 250, z: 110 }; P.frame = hub.id; P.hull = 1e9;
+  const s = start0 ??= hubStart(P.sys); P.pos = { ...s.pos }; P.frame = s.frame; P.hull = 1e9;
   const a = new Arena(DEFAULT_BUDGETS); a.load(P.sys, -1); return a;
 }
 /** No traffic: the scenario is the player and the system. */

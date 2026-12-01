@@ -417,6 +417,16 @@ export function findSite(siteId: string): { site: Site; body: Body } | null {
   for (const b of systemDetail(sysId).bodies) for (const s of b.sites) if (s.id === siteId) return { site: s, body: b };
   return null;
 }
+/**
+ * A new game's start: beside the system's trade hub so the first dock is seconds away, measured from the hub (it orbits its
+ * world). It sits on the world's side: the camera leans toward the world, so the hub stays out of the opening view instead of
+ * filling it (a hull across a phone screen costs the whole idle frame budget on a software GPU, ISL-77).
+ */
+export function hubStart(sysId: number): { frame: string; pos: { x: number; z: number } } {
+  const bodies = systemDetail(sysId).bodies, hub = bodies.find(b => b.sub === 'tradehub') || bodies[1];
+  const orb = bodies[hub.parent], dx = orb ? orb.x - hub.x : 0, dz = orb ? orb.z - hub.z : 0, d = Math.hypot(dx, dz);
+  return { frame: hub.id, pos: d > 0 ? { x: dx / d * 273, z: dz / d * 273 } : { x: 250, z: 110 } };
+}
 export function findBody(bodyId: string): Body | null {
   const [s, i] = bodyId.split(':').map(Number);
   if (!galaxy()[s]) return null;
