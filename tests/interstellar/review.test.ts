@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import '../world/helpers';
 import { fresh } from '../world/helpers';
 import { P, stats } from '../../src/sim/game/state';
-import { gameDay, setWallClock } from '../../src/sim/clock';
+import { DAY_MS, gameDay, setWallClock } from '../../src/sim/clock';
 import { setGalaxySize, LEGACY_SIZE } from '../../src/sim/game/galaxyScale';
 import { darkSystemsNear } from '../../src/sim/game/darkSystems';
 import { quote, depart, here, placeOf } from '../../src/sim/game/interstellar';
@@ -39,6 +39,20 @@ describe('crew wages on a long haul', () => {
     before = P.credits; crewDay(gameDay()); expect(P.credits).toBe(before - c.wage);
     P.trip!.asleep = [c.id]; P.trip!.awake = [];
     before = P.credits; crewDay(gameDay()); expect(P.credits).toBe(before);
+  });
+});
+
+describe('hold wages on startup catch-up', () => {
+  it('days after a contact that came due while closed are paid even though no hold is set yet', () => {
+    const c = crewed(); const q = quote('sublight', dest(), 'oort'); expect(q.ok, q.why).toBe(true); depart(q);
+    const t = P.trip!; t.asleep = []; t.awake = [c.id];
+    const DAY = DAY_MS; t.contacts = [{ ...(t.contacts[0] ?? ({} as any)), id: 'x', at: 3 * DAY, done: false }];
+    t.travelMs = 400 * DAY; expect(t.hold).toBeNull();
+    setWallClock(() => T0 + 20 * DAY); // closed across the contact and several days; startup order: wages first, hold discovered later
+    const d0 = gameDay(), pay = (day: number) => { const b = P.credits; crewDay(day); return b - P.credits; };
+    expect(pay(d0 - 19)).toBe(0);
+    expect(pay(d0)).toBe(c.wage);
+    expect(pay(d0 - 5)).toBe(c.wage);
   });
 });
 

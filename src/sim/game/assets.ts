@@ -324,7 +324,10 @@ export function crewCasualties(who: string, severity: number, rng: RNG): CrewMem
 function prepaidDay(id: string, day: number): boolean {
   const t = P.trip; if (!t || t.mode !== 'sublight') return false;
   if (t.asleep.includes(id)) return true;
-  return !t.hold || day < dayAt(clockState().epoch, t.hold.since);
+  // Wages stop being prepaid where the hold begins; a contact that came due while the app was closed has no hold yet at catch-up, so derive it from the earliest unresolved contact.
+  let since = t.hold?.since;
+  if (since === undefined) { const next = t.contacts.filter(c => !c.done).sort((a, b) => a.at - b.at)[0]; if (next) since = t.start + t.shift + next.at; }
+  return since === undefined || day < dayAt(clockState().epoch, since);
 }
 
 /** Wages through the day tick (also the wingmen's path in worldTick.payWages): pay in roster order, three unpaid days and the person quits. */
