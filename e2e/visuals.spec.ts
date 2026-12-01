@@ -152,7 +152,7 @@ test('jump: tunnel strengthens through the countdown, hides the load and the arr
     const g = (window as any).__game, w = g.world, P = g.P(), gal = g.galaxy(); P.routeTo = gal[P.sys].links[0]; w.startJump(); return P.sys;
   });
   const phases: { charge: number; tunnel: number }[] = [];
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 480; i++) { // bounded by sim progress, not a short wall-clock window: a slow CI runner steps the sim slower than real time
     await page.waitForTimeout(250);
     const r = await page.evaluate(() => { const g = (window as any).__game; return { sys: g.P().sys, ph: { ...g.world.jump.phase } }; });
     phases.push(r.ph);

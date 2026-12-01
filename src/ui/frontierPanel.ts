@@ -9,6 +9,7 @@ import { contactView, scanStrength, isInvestigated, CONTACT_REACH, withinJumps, 
 import { endgameUnlocked, strongholdBoard, daysToRotation, weekOf, goalViews, claimGoal, trophies, pilotTitle } from '../sim/game/endgame';
 import { btn } from './widgets';
 import { app } from './app';
+import { gameDay } from '../sim/clock';
 
 const KIND: Record<string, string> = { anomaly: 'Anomaly', derelict: 'Derelict', scansite: 'Scan site' };
 
@@ -16,7 +17,7 @@ const KIND: Record<string, string> = { anomaly: 'Anomaly', derelict: 'Derelict',
 export function frontierTab(): string {
   const sys = galaxy()[P.sys]; const strength = scanStrength(); const w = app.world as typeof app.world | null;
   let h = `<div class="card"><div class="row"><span>Scan strength</span><b>${strength}</b></div>`;
-  const storm = voidStorm(P.sys, P.day);
+  const storm = voidStorm(P.sys, gameDay());
   if (storm > 0) h += `<div class="row"><span>Hazard</span><b class="warn">Void storm: shields draining</b></div>`;
   h += '</div>';
 
@@ -44,7 +45,7 @@ export function frontierTab(): string {
   h += '<h3>Endgame</h3>';
   if (!endgameUnlocked()) h += '<p class="dim">Finish the campaign to open the Ashen Court strongholds and collection rewards.</p>';
   else {
-    h += `<p class="dim">The Court's strongholds change in ${daysToRotation(P.day)} day${daysToRotation(P.day) > 1 ? 's' : ''} (week ${weekOf(P.day) + 1}).</p>`;
+    h += `<p class="dim">The Court's strongholds change in ${daysToRotation(gameDay())} day${daysToRotation(gameDay()) > 1 ? 's' : ''} (week ${weekOf(gameDay()) + 1}).</p>`;
     h += strongholdBoard().map(r => `<div class="card site stronghold"><div><b>${esc(r.name)}</b> <span class="tag">${esc(r.sysName)}</span><div class="dim">${esc(r.site.def.text)}</div><div class="dim">Boss: ${esc(r.site.def.bossName)} · Rank ${r.site.def.rank}${r.trophy ? ` · Trophy: ${esc(r.site.def.reward.trophy)}` : ''}</div></div>${btn(r.cleared ? 'Cleared' : r.rankOk ? 'Hunt' : `Rank ${r.site.def.rank}`, 'plot', r.site.sys, 'sm', r.cleared || !r.rankOk || r.site.sys === P.sys ? ' ' : '')}</div>`).join('');
     if (trophies().length) h += `<p class="dim">Trophies: ${trophies().map(esc).join(', ')}</p>`;
   }

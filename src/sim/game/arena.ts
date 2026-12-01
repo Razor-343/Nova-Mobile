@@ -59,6 +59,7 @@ import { crewCasualties } from './assets';
 import { FLAGSHIP } from './holdings';
 import { boardContext, boardingStep } from './arenaBoarding';
 import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
+import { gameDay } from '../clock';
 
 export const CRUISE_MULT = 24;
 /** Ammunition mass carried by every hull. Energy weapons recycle it, so it is topped up before each shot. */
@@ -465,7 +466,7 @@ export class Arena {
     const spawn = (role: AIRole, fac: string, x: number, z: number) => { if (room()) this.spawn(role, fac, x, z); };
     const pirateSys = !!FACTION[f]?.pirate;
     if (f !== 'none' && !pirateSys) {
-      const nT = Math.max(1, Math.round((3 + sys.tech + (sys.capital ? 4 : 0)) * (isScaled(galaxySize()) ? 0.4 + 1.2 * sectorTraffic(sectorOf(sys.id), P.day) : 1)));
+      const nT = Math.max(1, Math.round((3 + sys.tech + (sys.capital ? 4 : 0)) * (isScaled(galaxySize()) ? 0.4 + 1.2 * sectorTraffic(sectorOf(sys.id), gameDay()) : 1)));
       for (let i = 0; i < nT; i++) { const [x, z] = near(r.pick(bodies)); spawn('trader', r.chance(0.7) ? f : r.pick(['independent', 'combine', 'drift']), x, z); }
       const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (securityOf(sys.id) < SECURITY.extraPatrolBelow ? 1 : 0));
       for (let i = 0; i < nP; i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', f, x, z); }
@@ -505,7 +506,7 @@ export class Arena {
 
   private spawnMissionTargets(): void {
     for (const m of P.missions) {
-      if (m.type !== 'bounty' || m.done || m.destSys !== P.sys || m.deadline < P.day) continue;
+      if (m.type !== 'bounty' || m.done || m.destSys !== P.sys || m.deadline < gameDay()) continue;
       const b = this.rng.pick(this.det.bodies.filter(x => x.kind !== 'star'));
       const s = this.spawn('pirate', 'redwake', b.x + 900, b.z + 900, SHIP[m.targetShip!]);
       s.missionId = m.id; s.bounty = 0; s.hull *= 1.3;
@@ -1214,7 +1215,7 @@ export class Arena {
   /** Last seen efficiency of the player's `crew` zone. A drop is a casualty roll for the crew aboard (B3), on its own RNG so the arena's state hash is unaffected. */
   private crewEff = 1; private crewRolls = 0;
   private watchCrewZone(eff: number): void {
-    if (eff < this.crewEff - 1e-6) crewCasualties(FLAGSHIP, this.crewEff - eff, new RNG(`${P.day}|${this.crewRolls++}|crewhit`));
+    if (eff < this.crewEff - 1e-6) crewCasualties(FLAGSHIP, this.crewEff - eff, new RNG(`${gameDay()}|${this.crewRolls++}|crewhit`));
     this.crewEff = eff;
   }
 
@@ -1906,7 +1907,6 @@ export class Arena {
     if (this.jumping <= 0) {
       const from = P.sys; P.fuel -= this.jumpCost(); P.sys = this.jumpTo;
       if (!P.visited.includes(P.sys)) { P.visited.push(P.sys); addXp(P, 'exploration', XP.firstVisit); }
-      P.day += 1 + Math.round(Math.hypot(to.x - sys.x, to.y - sys.y) / 90);
       syncWorld();
       awardSurvival();
       if (P.routeTo === P.sys) P.routeTo = null;

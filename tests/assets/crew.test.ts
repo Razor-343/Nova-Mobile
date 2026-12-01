@@ -13,9 +13,10 @@ import {
 import { sellCommodity } from '../../src/sim/game/economy';
 import { syncWorld } from '../../src/sim/game/worldTick';
 import { RNG } from '../../src/core/util';
+import { advanceGameDays } from '../../src/sim/clock';
 
 const m = (role: CrewMember['role'], skill = 5, morale = 70, traits: string[] = []) => ({ role, skill, morale, traits });
-const advance = (days: number) => { P.day += days; syncWorld(); };
+const advance = (days: number) => { advanceGameDays(days); syncWorld(); };
 
 describe('B3 crew roles: each role has its own effect (pure)', () => {
   it('no crew means no effect', () => { expect(crewFx([])).toEqual(NO_FX); });

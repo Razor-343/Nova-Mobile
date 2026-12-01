@@ -3,6 +3,7 @@ import { FACTIONS, FACTION, MODULE, SHIP, COMMODITY } from '../content/tables';
 import { clamp } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
 import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, WorldEvent, DepthEntry } from '../sim/game/living';
+import { ClockState, newClock, dayAt, wallNow } from '../sim/clock';
 import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, Impound } from '../sim/game/holdings';
 import { CREW_ROLES, CREW_TRAITS, FLEET_LIMITS } from '../content/data/crew';
@@ -50,6 +51,19 @@ function cleanMission(m: unknown): Mission | null {
  * Ordered migrations. MIGRATIONS[i] upgrades a payload of version i+1 to version i+2; a save passes through every
  * migration newer than its version. Each works on the raw object, before validation, and must not assume any field is well formed.
  */
+/**
+ * v8 -> v9 (ISL-65): a saved day counter becomes a clock anchor. The save resumes on the same galaxy day it left, at the start of that day,
+ * as if the old game had been paused while closed: the old counter has no wall time to catch up from.
+ */
+export const clockFromDay = (day: unknown): ClockState => newClock(Number.isFinite(day) ? Math.min(1e7, Math.max(1, Math.floor(day as number))) : 1);
+/** A v9 clock anchor, repaired: non-finite or future-dated values fall back to the current moment (a device clock set back refunds nothing). */
+export function cleanClock(v: unknown, lastTick?: unknown): ClockState {
+  const now = wallNow();
+  if (!isObj(v) || !Number.isFinite(v.epoch) || !Number.isFinite(v.seen)) return clockFromDay(lastTick);
+  return { epoch: Math.min(now, v.epoch), seen: Math.min(now, v.seen) };
+}
+const dayOfClock = (c: ClockState): number => dayAt(c.epoch, c.seen);
+
 export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string, any>> = [
   /* 1 -> 2 */ o => ({ ...o, v: 2, rescues: 0 }),
   /* 2 -> 3 */ o => ({ ...o, v: 3, diff: { owner: {}, strength: {}, destroyed: [], outposts: [] } }),
@@ -58,6 +72,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 5 -> 6 */ o => ({ ...o, v: 6, ...livingDefaults(Number.isFinite(o.day) ? o.day : 1) }),
   /* 6 -> 7 */ o => ({ ...o, v: 7, story: storyDefaults() }), // M5 story state (ISL-50); start codex entries are granted on load
   /* 7 -> 8 */ o => ({ ...o, v: 8, assets: isObj(o.assets) ? o.assets : assetsDefaults(Number.isFinite(o.day) ? o.day : 1) }), // storage, owned ships, crews (ISL-55)
+  /* 8 -> 9 */ o => ({ ...o, v: 9, gclock: o.gclock ?? clockFromDay(o.day) }), // the day counter becomes a wall-clock anchor (ISL-65)
 ];
 
 /**
@@ -272,12 +287,13 @@ export function migrateSave(raw: unknown): Player | null {
   const rep = numRecord(o.rep, k => !!FACTION[k]);
   for (const f of FACTIONS) rep[f.id] = clamp(rep[f.id] ?? f.startRep, -100, 100);
   const hull = num(o.hull, 0);
+  const gclock = cleanClock(o.gclock, o.lastTick);
   const p: Player = {
     v: SAVE_VERSION, name: cleanName(o.name), credits: Math.floor(num(o.credits, 0, 0, 1e12)), ship: def.id, mods, cargo,
     hull: hull > 0 ? Math.min(hull, st.hullMax) : Math.ceil(st.hullMax * 0.25), fuel: num(o.fuel, st.fuelMax, 0, st.fuelMax),
     sys: o.sys, rep, missions: (Array.isArray(o.missions) ? o.missions : []).map(cleanMission).filter((m: Mission | null): m is Mission => !!m).slice(0, 8),
     visited: (Array.isArray(o.visited) ? o.visited : []).filter((n: unknown) => Number.isInteger(n) && (n as number) >= 0 && (n as number) < nSys),
-    scanned: numRecord(o.scanned), data: num(o.data, 0, 0, 1e12), day: Math.floor(num(o.day, 1, 1, 1e7)), clock: num(o.clock, 0, 0),
+    scanned: numRecord(o.scanned), data: num(o.data, 0, 0, 1e12), clock: num(o.clock, 0, 0),
     kills: Math.floor(num(o.kills, 0, 0)),
     pos: isObj(o.pos) && Number.isFinite(o.pos.x) && Number.isFinite(o.pos.z) ? { x: o.pos.x, z: o.pos.z } : null,
     routeTo: Number.isInteger(o.routeTo) && o.routeTo >= 0 && o.routeTo < nSys ? o.routeTo : null,
@@ -287,7 +303,7 @@ export function migrateSave(raw: unknown): Player | null {
     xp: cleanXp(o.xp), paid: numRecord(o.paid, k => !!cargo[k]),
     fleet: cleanFleet(o.fleet), bounty: numRecord(o.bounty, k => !!FACTION[k]), news: cleanNews(o.news), worldEvents: cleanWorldEvents(o.worldEvents, nSys),
     depth: cleanDepth(o.depth), lastTick: Math.floor(num(o.lastTick, o.day, 0, 1e7)), insured: o.insured === true, fakeUntil: Math.floor(num(o.fakeUntil, 0, 0, 1e7)),
-    story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, Math.floor(num(o.day, 1, 1, 1e7))),
+    story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, dayOfClock(gclock)), gclock,
   };
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);

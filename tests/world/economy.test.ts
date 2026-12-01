@@ -11,28 +11,29 @@ import { insureShip, deathPayout, settleInsurance, insurancePremium } from '../.
 import { offers, finish } from '../../src/sim/game/missions';
 import { controlOf, claimants } from '../../src/sim/game/war';
 import { fresh, lawfulMarket, lawfulFront } from './helpers';
+import { gameDay, setGameDay } from '../../src/sim/clock';
 
 let site: ReturnType<typeof lawfulMarket>;
 beforeEach(() => { fresh(); site = lawfulMarket(); P.credits = 1e7; });
 
 describe('market depth', () => {
   it('selling a market\'s depth of ferrous ore crashes the local price; it recovers over days', () => {
-    const p0 = price(site, 'ferrous', P.day), q = Math.ceil(depthScale(site, 'ferrous'));
+    const p0 = price(site, 'ferrous', gameDay()), q = Math.ceil(depthScale(site, 'ferrous'));
     P.cargo.ferrous = q; sellCommodity(site, 'ferrous', q);
-    const crashed = price(site, 'ferrous', P.day);
+    const crashed = price(site, 'ferrous', gameDay());
     expect(crashed).toBeLessThan(p0 * 0.45);
-    expect(price(site, 'ferrous', P.day + DEPTH.halfLife)).toBeGreaterThan(crashed);
-    expect(price(site, 'ferrous', P.day + 60)).toBe(price({ ...site }, 'ferrous', P.day + 60) && undisturbedPriceRounded(P.day + 60));
+    expect(price(site, 'ferrous', gameDay() + DEPTH.halfLife)).toBeGreaterThan(crashed);
+    expect(price(site, 'ferrous', gameDay() + 60)).toBe(price({ ...site }, 'ferrous', gameDay() + 60) && undisturbedPriceRounded(gameDay() + 60));
   });
   it('is bounded to DEPTH.min..DEPTH.max of the undisturbed price', () => {
-    recordTrade(site, 'ferrous', 1e6, 'sell'); expect(price(site, 'ferrous', P.day) / undisturbedPrice(site, 'ferrous', P.day)).toBeCloseTo(DEPTH.min, 1);
-    recordTrade(site, 'food', 1e6, 'buy'); expect(price(site, 'food', P.day) / undisturbedPrice(site, 'food', P.day)).toBeCloseTo(DEPTH.max, 1);
+    recordTrade(site, 'ferrous', 1e6, 'sell'); expect(price(site, 'ferrous', gameDay()) / undisturbedPrice(site, 'ferrous', gameDay())).toBeCloseTo(DEPTH.min, 1);
+    recordTrade(site, 'food', 1e6, 'buy'); expect(price(site, 'food', gameDay()) / undisturbedPrice(site, 'food', gameDay())).toBeCloseTo(DEPTH.max, 1);
   });
   it('big trades are priced tonne by tonne: a depth\'s worth earns less than that many x the first tonne, buying raises the price', () => {
     const q = Math.ceil(depthScale(site, 'ferrous'));
     const one = tradeQuote(site, 'ferrous', 1, 'sell').total, all = tradeQuote(site, 'ferrous', q, 'sell').total;
     expect(all).toBeLessThan(one * q * 0.8);
-    const p0 = price(site, 'food', P.day); buyCommodity(site, 'food', Math.ceil(depthScale(site, 'food') / 10)); expect(price(site, 'food', P.day)).toBeGreaterThan(p0);
+    const p0 = price(site, 'food', gameDay()); buyCommodity(site, 'food', Math.ceil(depthScale(site, 'food') / 10)); expect(price(site, 'food', gameDay())).toBeGreaterThan(p0);
     expect(P.depth[`${site.id}|food`].v).toBeLessThan(0);
   });
   it('dear goods have thinner markets than bulk goods, and big ports are deeper than small settlements', () => {
@@ -48,23 +49,23 @@ describe('market depth', () => {
     }
   });
   it('prunes recovered entries and keeps the table bounded', () => {
-    recordTrade(site, 'food', 5, 'sell'); pruneDepth(P.day + 200); expect(P.depth).toEqual({});
-    for (let i = 0; i < DEPTH.maxEntries + 20; i++) { P.day = 1 + i; recordTrade({ ...site, id: `${site.id}x${i}` }, 'food', 5, 'sell'); }
+    recordTrade(site, 'food', 5, 'sell'); pruneDepth(gameDay() + 200); expect(P.depth).toEqual({});
+    for (let i = 0; i < DEPTH.maxEntries + 20; i++) { setGameDay(1 + i); recordTrade({ ...site, id: `${site.id}x${i}` }, 'food', 5, 'sell'); }
     expect(Object.keys(P.depth).length).toBeLessThanOrEqual(DEPTH.maxEntries);
-    expect(depthValue(site, 'water', P.day)).toBe(0); expect(depthScale(site, 'food')).toBeGreaterThan(0);
+    expect(depthValue(site, 'water', gameDay())).toBe(0); expect(depthScale(site, 'food')).toBeGreaterThan(0);
   });
 });
 function undisturbedPriceRounded(day: number) { return Math.max(1, Math.round(undisturbedPrice(site, 'ferrous', day))); }
 
 describe('dynamic events', () => {
   it('change local prices for a few days, make news, and expire', () => {
-    const food0 = price(site, 'food', P.day);
-    addEvent('famine', site.sysId, P.day, 5);
-    expect(eventsIn(site.sysId)).toHaveLength(1); expect(eventPriceFactor(site.sysId, 'food', P.day)).toBe(EVENTS.kinds.famine.price.food);
-    expect(price(site, 'food', P.day)).toBeGreaterThan(food0 * 1.5);
+    const food0 = price(site, 'food', gameDay());
+    addEvent('famine', site.sysId, gameDay(), 5);
+    expect(eventsIn(site.sysId)).toHaveLength(1); expect(eventPriceFactor(site.sysId, 'food', gameDay())).toBe(EVENTS.kinds.famine.price.food);
+    expect(price(site, 'food', gameDay())).toBeGreaterThan(food0 * 1.5);
     expect(P.news[0]).toMatchObject({ kind: 'event', sys: site.sysId });
-    addEvent('famine', site.sysId, P.day, 5); expect(P.worldEvents).toHaveLength(1);
-    eventsDay(P.day + 5); expect(P.worldEvents).toHaveLength(0); expect(price(site, 'food', P.day)).toBe(food0);
+    addEvent('famine', site.sysId, gameDay(), 5); expect(P.worldEvents).toHaveLength(1);
+    eventsDay(gameDay() + 5); expect(P.worldEvents).toHaveLength(0); expect(price(site, 'food', gameDay())).toBe(food0);
   });
   it('the data table covers exactly the WorldEventKind union of living.ts (content may not import it)', () => {
     const kinds: WorldEventKind[] = ['famine', 'war', 'plague', 'boom'];
@@ -115,7 +116,7 @@ describe('war contracts', () => {
     const { sys, owner } = lawfulFront();
     const sites = [sys, ...galaxy()[sys].links].flatMap(s => allSites(s)).filter(s => s.faction === owner && s.services.includes('missions') && !s.services.includes('black'));
     let war: Mission | undefined;
-    for (let e = 0; e < 30 && !war; e++) { P.day = 1 + e * 4; for (const s of sites) { war = offers(s).find(m => m.war); if (war) break; } }
+    for (let e = 0; e < 30 && !war; e++) { setGameDay(1 + e * 4); for (const s of sites) { war = offers(s).find(m => m.war); if (war) break; } }
     expect(war).toBeTruthy(); const w = war!.war!;
     expect(claimants(w.sys)).toContain(w.faction); expect(Math.abs(w.amount)).toBeGreaterThan(0);
     const c0 = controlOf(w.sys, w.faction);

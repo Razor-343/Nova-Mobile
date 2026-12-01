@@ -10,6 +10,7 @@ import {
 import { newPlayer, P } from '../../src/sim/game/state';
 import { reconcileSector, contestedSystems, claimants, systemOwner, warDay, applyWarEffort, farWarDay, controlOf, frontBias } from '../../src/sim/game/war';
 import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
+import { gameDay, setGameDay, advanceGameDays } from '../../src/sim/clock';
 import { syncWorld } from '../../src/sim/game/worldTick';
 import { nextHop } from '../../src/sim/game/navigation';
 import { planRoute } from '../../src/ui/routeModel';
@@ -164,12 +165,12 @@ describe('B4: distant sectors are simulated in summary and rejoin the detailed s
     expect(Math.abs(sectorSummary(si, 40).priceIndex - sectorSummary(si, 41).priceIndex)).toBeGreaterThan(0);
   });
   it('a far front keeps moving without being fought: control the player left there relaxes toward its resting level', () => {
-    const { id, cl } = farFront(); const [owner, challenger] = cl; P.day = 400;
+    const { id, cl } = farFront(); const [owner, challenger] = cl; setGameDay(400);
     for (const f of cl) P.diff.strength[`${id}|${f}`] = 0;
     P.diff.strength[`${id}|${owner}`] = 40; P.diff.strength[`${id}|${challenger}`] = 44;
     const before = generatedSectors(); let c = 44, o = 40;
     for (let d = 401; d < 430; d++) {
-      P.day = d; farWarDay(d);
+      setGameDay(d); farWarDay(d);
       expect(controlOf(id, owner)).toBeGreaterThan(o); o = controlOf(id, owner);                       // the owner regenerates toward its base
       expect(Math.abs(controlOf(id, challenger) - (18 + frontBias(id, d)))).toBeLessThan(Math.abs(c - (18 + frontBias(id, d - 1))) + 5 / 5); c = controlOf(id, challenger);
     }
@@ -177,23 +178,23 @@ describe('B4: distant sectors are simulated in summary and rejoin the detailed s
     expect(generatedSectors() - before).toBeLessThanOrEqual(10);
   });
   it('a front the player pushed past the flip margin resolves in summary: the leader takes the system and the news says so', () => {
-    const { id, cl } = farFront(); const [owner, challenger] = cl; P.day = 500;
+    const { id, cl } = farFront(); const [owner, challenger] = cl; setGameDay(500);
     for (const f of cl) P.diff.strength[`${id}|${f}`] = 0;
     P.diff.strength[`${id}|${owner}`] = 10; P.diff.strength[`${id}|${challenger}`] = 80;
-    P.day = 501; farWarDay(501); expect(systemOwner(id)).toBe(challenger);
+    setGameDay(501); farWarDay(501); expect(systemOwner(id)).toBe(challenger);
   });
   it('is deterministic, and costs nothing when the player left nothing in far sectors', () => {
     const t = performance.now(); for (let d = 1; d < 200; d++) farWarDay(d); expect(performance.now() - t).toBeLessThan(500);
     expect(Object.keys(P.diff.strength).length).toBe(0);
   });
   it('transition: when the player flies into the sector, the detailed tick continues from the same value', () => {
-    const { id, cl } = farFront(); const [owner, challenger] = cl; P.day = 300;
+    const { id, cl } = farFront(); const [owner, challenger] = cl; setGameDay(300);
     P.diff.strength[`${id}|${owner}`] = 40; P.diff.strength[`${id}|${challenger}`] = 60; P.diff.owner[String(id)] = challenger;
-    for (let d = 301; d <= 320; d++) { P.day = d; farWarDay(d); }
+    for (let d = 301; d <= 320; d++) { setGameDay(d); farWarDay(d); }
     const farC = controlOf(id, challenger), farO = controlOf(id, owner);
     P.sys = id; expect(activeSectors(P.sys)).toContain(sectorOf(id));
     expect(controlOf(id, challenger)).toBe(farC); expect(controlOf(id, owner)).toBe(farO); // moving in changes nothing by itself
-    P.day = 321; warDay(321);
+    setGameDay(321); warDay(321);
     expect(Math.abs(controlOf(id, challenger) - farC)).toBeLessThan(12); expect(Math.abs(controlOf(id, owner) - farO)).toBeLessThan(12);
     expect(Math.abs(frontBias(id, 321))).toBeLessThanOrEqual(5);
   });
@@ -218,17 +219,17 @@ describe('B4: sectors generate on demand and memory stays bounded', () => {
 
 describe('B4: a long game stays small', () => {
   it('a save after 50 hours of play across the 10,000 galaxy (a 200-jump soak plus war work along the way) stays small', () => {
-    setGalaxySize(10000); newPlayer('Long', homeSystemId()); P.lastTick = P.day;
+    setGalaxySize(10000); newPlayer('Long', homeSystemId()); P.lastTick = gameDay();
     // 50 hours at roughly 4 jumps an hour, a day passing every 4th jump; every sector flown through gets some war work done.
     let at = homeSystemId(); const path = route(at, 9999).concat(route(9999, 0), route(0, 5000)).slice(0, 200); let jumps = 0;
     for (const hop of path) {
       at = hop; P.sys = at; if (!P.visited.includes(at)) P.visited.push(at); systemDetail(at); jumps++;
-      if (jumps % 4 === 0) { P.day++; syncWorld(); }
+      if (jumps % 4 === 0) { advanceGameDays(1); syncWorld(); }
       const cl = claimants(at); if (cl && cl.length > 1) applyWarEffort(at, cl[1], 10);
     }
-    for (let d = 0; d < 50 * 4; d++) { P.day++; syncWorld(); } // a further 200 days of waiting in place
+    for (let d = 0; d < 50 * 4; d++) { advanceGameDays(1); syncWorld(); } // a further 200 days of waiting in place
     const bytes = JSON.stringify(P).length;
-    console.log(`SAVE 10k, ${jumps} jumps, day ${P.day}: ${bytes} bytes, ${P.visited.length} visited, ${Object.keys(P.diff.strength).length} control values, ${Object.keys(P.diff.owner).length} owner overrides, ${generatedSectors()} sectors cached`);
+    console.log(`SAVE 10k, ${jumps} jumps, day ${gameDay()}: ${bytes} bytes, ${P.visited.length} visited, ${Object.keys(P.diff.strength).length} control values, ${Object.keys(P.diff.owner).length} owner overrides, ${generatedSectors()} sectors cached`);
     expect(jumps).toBe(200); expect(bytes).toBeLessThan(100_000); expect(generatedSectors()).toBeLessThanOrEqual(100);
   });
 });
@@ -272,22 +273,22 @@ describe('B4: free-running far war and traffic', () => {
     expect(a).toBe(farFront(si, 0).hot); expect(new Set(all).size).toBeGreaterThan(1);
   });
   it('arriving reconciles: the systems the map showed changed become real owners, with control that backs them, and the front does not snap back', () => {
-    const si = movingSector(); const d = [...Array(300).keys()].find(x => farFront(si, x).flips.size > 0)!; P.day = d;
+    const si = movingSector(); const d = [...Array(300).keys()].find(x => farFront(si, x).flips.size > 0)!; setGameDay(d);
     const ff = farFront(si, d); expect(Object.keys(P.diff.owner).length).toBe(0);
     P.sys = si * 100 + 50; reconcileSector(si, d);
     for (const [id, f] of ff.flips) { const cl = claimants(id); expect(systemOwner(id)).toBe(cl && !cl.includes(f) ? cl[1] : f); }
     const before = Object.fromEntries([...ff.flips.keys()].map(id => [id, systemOwner(id)]));
-    warDay(d + 1); P.day = d + 1; for (const id of ff.flips.keys()) if (claimants(id)) expect(systemOwner(id)).toBe(before[id]);
+    warDay(d + 1); setGameDay(d + 1); for (const id of ff.flips.keys()) if (claimants(id)) expect(systemOwner(id)).toBe(before[id]);
     const n = Object.keys(P.diff.owner).length; reconcileSector(si, d); expect(Object.keys(P.diff.owner).length).toBe(n); // idempotent
   });
   it('the real window picks the catch-up up when the player flies in, and not on the very first window', () => {
-    const si = movingSector(); const d = [...Array(300).keys()].find(x => farFront(si, x).flips.size > 0)!; P.day = d;
+    const si = movingSector(); const d = [...Array(300).keys()].find(x => farFront(si, x).flips.size > 0)!; setGameDay(d);
     contestedSystems(); expect(Object.keys(P.diff.owner).length).toBe(0);
     P.sys = si * 100 + 50; contestedSystems();
     for (const [id, f] of farFront(si, d).flips) { const cl = claimants(id); expect(P.diff.owner[String(id)]).toBe(cl && !cl.includes(f) ? cl[1] : f); }
   });
   it('traffic is a real input: busier sectors fill their systems with more ships', () => {
-    const count = (id: number, day: number) => { P.day = day; P.sys = id; const a = new Arena(DEFAULT_BUDGETS); a.load(id, -1); return a.ships.filter(x => x.ai?.role === 'trader').length; };
+    const count = (id: number, day: number) => { setGameDay(day); P.sys = id; const a = new Arena(DEFAULT_BUDGETS); a.load(id, -1); return a.ships.filter(x => x.ai?.role === 'trader').length; };
     let found = false;
     for (let si = 30; si < 60 && !found; si++) {
       const id = sectorSystems(si).find(s => !FACTION[s.faction]?.pirate && s.faction !== 'none' && s.tech >= 3 && !s.capital)?.id; if (id === undefined) continue;
@@ -298,7 +299,7 @@ describe('B4: free-running far war and traffic', () => {
     expect(found).toBe(true);
   });
   it('180-system galaxies have no sector traffic or summary war', () => {
-    setGalaxySize(180); newPlayer('Legacy', 5); const a = (day: number) => { P.day = day; const x = new Arena(DEFAULT_BUDGETS); x.load(5, -1); return x.ships.length; };
+    setGalaxySize(180); newPlayer('Legacy', 5); const a = (day: number) => { setGameDay(day); const x = new Arena(DEFAULT_BUDGETS); x.load(5, -1); return x.ships.length; };
     expect(a(3)).toBe(a(3));
   });
 });
