@@ -19,7 +19,7 @@ import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
 import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
-import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerFloatWhenPresent, requestLayout, runLayout } from './layout/manager';
+import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, requestLayout, runLayout } from './layout/manager';
 import { clamp as clampN } from './layout/geometry';
 
 const KEY_SEEN = 'driftline.hudkey.seen';
@@ -124,6 +124,7 @@ function initHudLayout() {
   initLayout($('hud'));
   registerFixed($('lcol'), 'status', 'top-left');
   registerFixed($('radar'), 'radar', 'top-right'); registerFixed($('btns'), 'buttons', 'bottom-right');
+  registerObstacle(document.getElementById('rt-ring') as unknown as SVGElement, 'reticle'); registerObstacle($('bracket'), 'bracket'); // world-anchored: reserved, never moved
   registerFloat($('radial'), 'radial', 'top-left', 'tl', { below: 'status' }); // the context (radial) menu opens under the menu row
   registerFloat($('fleet'), 'wing-chips', 'top-right', 'tr');
   registerFloat($('tgt'), 'target', 'top-center', 'tc'); registerFloat($('navbox'), 'nav', 'top-center', 'tc');

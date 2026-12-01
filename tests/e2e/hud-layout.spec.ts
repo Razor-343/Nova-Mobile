@@ -50,6 +50,13 @@ const STATES: State[] = [
     await ev(page, g => { const pl = g.world.player; for (let i = 0; i < 3; i++) g.world.arena.spawn('pirate', 'redwake', pl.x + 500 * Math.cos(i * 2.1), pl.z + 500 * Math.sin(i * 2.1)); g.world.cycleTarget(true); });
     await page.waitForFunction(() => document.getElementById('hud')!.classList.contains('combat'), null, { timeout: 30000 });
   } },
+  // Combat with panels and toasts open: the layout reserves the reticle ring and target bracket, so nothing is placed over them.
+  { name: 'combat-panels-toasts', setup: async page => {
+    await ev(page, g => { const pl = g.world.player; for (let i = 0; i < 3; i++) g.world.arena.spawn('pirate', 'redwake', pl.x + 500 * Math.cos(i * 2.1), pl.z + 500 * Math.sin(i * 2.1)); g.world.cycleTarget(true); });
+    await page.waitForFunction(() => document.getElementById('hud')!.classList.contains('combat'), null, { timeout: 30000 });
+    await ev(page, g => { for (const m of ['Assist on', 'Target locked', 'Shield low']) g.world.on.toast(m); });
+    await openContacts(page); await openMenu(page);
+  } },
   { name: 'contacts-open', setup: async page => { await nearDerelict(page); await page.locator('#k-ping').click(); await openContacts(page); } },
   // Mid-flight ping ripple: it grows far past the screen edge and must be clipped, not scroll the HUD (CI caught it only when the sample landed mid-animation).
   { name: 'ping-ripple-midflight', setup: async page => {
@@ -80,7 +87,7 @@ for (const vp of VIEWPORTS) for (const st of STATES) {
     // World-anchored overlays (reticle ring, target bracket) reach their place as the combat camera glides the ship into the free area, and a slow
     // machine takes longer than two frames. Poll until the layout is clean; a real overlap persists and fails with the last report.
     let problems = await hudProblems(page, `${st.name} @ ${vp.name}`, st.selectors ?? HUD_SELECTORS);
-    for (let i = 0; i < 40 && problems.length && st.name === 'combat'; i++) { await page.waitForTimeout(250); problems = await hudProblems(page, `${st.name} @ ${vp.name}`, st.selectors ?? HUD_SELECTORS); }
+    for (let i = 0; i < 40 && problems.length && st.name.startsWith('combat'); i++) { await page.waitForTimeout(250); problems = await hudProblems(page, `${st.name} @ ${vp.name}`, st.selectors ?? HUD_SELECTORS); }
     expect(problems, problems.join('\n')).toEqual([]);
     expect(errors).toEqual([]);
   });

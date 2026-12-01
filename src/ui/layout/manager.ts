@@ -11,6 +11,7 @@ interface Base { id: string; el: HTMLElement; region: Region; }
 interface Late { id: string; domId: string; region: Region; anchor: Anchor; opts: Parameters<typeof registerFloat>[4]; }
 const late: Late[] = [];
 interface FixedReg extends Base { kind: 'fixed'; }
+interface ObstacleReg { id: string; el: HTMLElement | SVGElement; }
 interface FloatReg extends Base { kind: 'float'; anchor: Anchor; /** Widths to try, widest first; default is the element's own CSS width. */ widths?: number[]; /** Fixed box (lane): used as is, not measured. */ box?: (vw: number, vh: number) => { w: number; h: number; minH?: number }; dx?: number; dy?: number; /** Element whose height is elastic: the float may shrink until only ELASTIC_KEEP px of it remain (it then scrolls). */ elastic?: HTMLElement; /** Prefer the spot just under the fixed element with this id. */ below?: string; }
 export interface WindowOptions {
   id: string; title: string; root: HTMLElement; titleBar: HTMLElement; body: HTMLElement; closeBtn: HTMLElement;
@@ -24,7 +25,7 @@ interface WinReg { id: string; o: WindowOptions; grip: HTMLElement; front: numbe
 
 /** An elastic body keeps at least this much height (it scrolls vertically) before the float counts as cramped. */
 const ELASTIC_KEEP = 56;
-const fixed: FixedReg[] = [], floats: FloatReg[] = [], wins: WinReg[] = [];
+const fixed: FixedReg[] = [], obstacles: ObstacleReg[] = [], floats: FloatReg[] = [], wins: WinReg[] = [];
 let tick = 0;
 let hud: HTMLElement | null = null, probe: HTMLElement | null = null, stored: StoredLayout = {}, frontSeq = 1, pending = false;
 /** Wanted rect of the window being dragged/resized right now (css px), before it is saved. */
@@ -54,6 +55,11 @@ function insets(): Insets {
 export function registerFixed(el: HTMLElement, id: string, region: Region): void {
   el.dataset.hud = id; el.dataset.hudRegion = region; fixed.push({ kind: 'fixed', id, el, region });
 }
+/** Grid the moving obstacles are snapped to (outward), so a bracket sliding across the screen re-lays the HUD per cell, not per pixel. */
+const OBSTACLE_CELL = 32;
+/** A world-anchored indicator (reticle ring, target bracket): the layout never moves it, but its measured rect is re-read on every pass and reserved
+ *  so windows, floaters and the toast lane are placed around it. Kept out of `hudBlocks`, so the combat camera does not frame around its own reticle. */
+export function registerObstacle(el: HTMLElement | SVGElement, id: string): void { obstacles.push({ id, el }); }
 /** An element the layout places: it gets the nearest free spot to `anchor`. `widths` lists widths to try (widest first) for text boxes. */
 export function registerFloat(el: HTMLElement, id: string, region: Region, anchor: Anchor, opts: { widths?: number[]; box?: FloatReg['box']; dx?: number; dy?: number; below?: string; elastic?: HTMLElement } = {}): void {
   el.dataset.hud = id; el.dataset.hudRegion = region; el.classList.add('hud-placed'); floats.push({ kind: 'float', id, el, region, anchor, ...opts });
@@ -154,6 +160,10 @@ export function runLayout(): void {
   const inset = insets(), area = usableArea({ w: vw, h: vh, inset });
   // 1. fixed clusters (measured where CSS put them)
   const fixedItems = fixed.filter(f => visible(f.el)).map(f => { const r = f.el.getBoundingClientRect(); return { id: f.id, rect: { l: r.left, t: r.top, r: r.right, b: r.bottom } }; });
+  const obstacleItems = obstacles.filter(o => o.el.getClientRects().length > 0).map(o => {
+    const r = o.el.getBoundingClientRect(), c = OBSTACLE_CELL;
+    return { id: o.id, rect: { l: Math.floor(r.left / c) * c, t: Math.floor(r.top / c) * c, r: Math.ceil(r.right / c) * c, b: Math.ceil(r.bottom / c) * c } };
+  }).filter(o => o.rect.r > area.l && o.rect.l < area.r && o.rect.b > area.t && o.rect.t < area.b);
   // 2. floating elements: natural size, one entry per width alternative
   const floatItems = [];
   const shown: FloatReg[] = [];
@@ -181,7 +191,12 @@ export function runLayout(): void {
     winItems.push({ id: w.id, mode: sheet ? 'sheet' : 'float', wanted: wanted ? clampWindow(wanted, w.min, area) : null, anchor: w.o.anchor, size: w.o.size, min: w.min, front: w.front });
   }
   const input: LayoutInput = { viewport: { w: vw, h: vh, inset }, fixed: fixedItems, floats: floatItems, windows: winItems };
-  const res = computeLayout(input);
+  // Moving obstacles are soft: if reserving them would squeeze some element out altogether (a small screen), they are ignored for this pass.
+  let res = computeLayout(input);
+  if (obstacleItems.length) {
+    const withObs = computeLayout({ ...input, fixed: [...fixedItems, ...obstacleItems] });
+    if (withObs.hidden.length <= res.hidden.length) res = withObs;
+  }
   lastBounds = res.bounds;
   lastPlaced = {}; lastFixed = fixedItems.map(f => f.rect);
   // 4. write back (only what changed)
@@ -217,7 +232,7 @@ export function hudBlocks(pad = 0): Rect[] {
 
 /** Forgets every registered element (the HUD markup is rebuilt for each new game). */
 export function clearLayoutRegistry(): void {
-  listeners.clear(); lastSig = ''; fixed.length = 0; floats.length = 0; wins.length = 0; late.length = 0; live.clear(); lastPlaced = {}; }
+  listeners.clear(); lastSig = ''; fixed.length = 0; obstacles.length = 0; floats.length = 0; wins.length = 0; late.length = 0; live.clear(); lastPlaced = {}; }
 
 export function initLayout(hudRoot: HTMLElement): void {
   hud = hudRoot; load();
