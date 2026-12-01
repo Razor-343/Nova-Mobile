@@ -35,7 +35,7 @@ async function enter(page: Page, siteId?: string) {
     const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click();
     try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; }
   }
-  if (siteId) { const land = page.locator(`#overlay button[data-a="land"][data-v="${siteId}"]`); if (await land.count()) await land.click(); }
+  if (siteId) { const land = page.locator(`#overlay button[data-a="land"][data-v="${siteId}"]`).last(); if (await land.count()) await land.click(); }
 }
 /** Takes the first available dialogue choice until the result card appears, then presses its button. */
 async function finishTalk(page: Page) {

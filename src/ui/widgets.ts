@@ -23,6 +23,7 @@ const ICON: Record<string, string> = {
   missions: '<path d="M6 3v18M6 4h11l-2.5 4L17 12H6"/>',
   bar: '<path d="M6 4h12l-1.5 8a4.5 4.5 0 0 1-9 0z"/><path d="M12 16.5V21M8.5 21h7"/>',
   base: '<path d="M4 20V10l8-6 8 6v10z"/><path d="M9 20v-6h6v6"/>',
+  storage: '<path d="M4 8l8-4 8 4v10l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v10"/>',
   explore: '<circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
 };
 export const tabIcon = (name: string): string => `<svg class="tic" viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[name] ?? ''}</svg>`;
