@@ -61,7 +61,12 @@ test.describe('desktop windows', () => {
   });
 
   test('resize: the grip enlarges the window, never below the content minimum, never past the screen, no horizontal scrolling', async ({ page }) => {
-    const w0 = await win(page), g = await center(page, '[data-hud-window="contacts"] .win-grip');
+    // The initial size may already be the content minimum, so first make the window clearly larger than it.
+    const g0 = await center(page, '[data-hud-window="contacts"] .win-grip');
+    await drag(page, g0, { x: g0.x + 120, y: g0.y + 120 });
+    const w0 = await win(page);
+    expect(size(w0).w).toBeGreaterThan(w0.min.w + 20); expect(size(w0).h).toBeGreaterThan(w0.min.h + 20);
+    const g = await center(page, '[data-hud-window="contacts"] .win-grip');
     await drag(page, g, { x: g.x - 900, y: g.y - 900 });
     const small = await win(page);
     expect(size(small).w).toBeGreaterThanOrEqual(small.min.w - 0.5); expect(size(small).h).toBeGreaterThanOrEqual(small.min.h - 0.5);

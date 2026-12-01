@@ -240,9 +240,9 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 #sens button.wait { color:#8896ae; }
 #sens #k-cont-n { position:absolute; right:3px; top:1px; font-size:10px; font-weight:800; color:var(--acc); text-shadow:0 1px 2px #000; }
 #cmarks { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
-.cm { position:absolute; left:0; top:0; display:none; flex-direction:column; align-items:center; min-width:30px; min-height:30px; padding:0; border:0; background:none; color:#7fe8ff; pointer-events:auto; touch-action:manipulation; text-shadow:0 1px 3px #000; font-size:10px; white-space:nowrap; }
+.cm { position:absolute; left:0; top:0; display:none; flex-direction:column; align-items:center; width:max-content; min-width:30px; min-height:30px; padding:0; border:0; background:none; color:#7fe8ff; pointer-events:auto; touch-action:manipulation; text-shadow:0 1px 3px #000; font-size:10px; white-space:nowrap; }
 .cm .ic { width:26px; height:26px; flex:none; filter:drop-shadow(0 0 3px #000); }
-.cm .cl { position:absolute; top:100%; left:50%; transform:translateX(-50%); margin-top:-3px; pointer-events:none; }
+.cm .cl { max-width:112px; overflow:hidden; text-overflow:ellipsis; margin-top:-3px; pointer-events:none; }
 .cm.unk { color:#ffb060; } .cm.mis { color:#ffd24a; } .cm.hos { color:#ff6a5a; } .cm.off { opacity:.85; } .cm.off .ic { width:22px; height:22px; } .cm.sel .ic { filter:drop-shadow(0 0 5px currentColor); }
 #clist { z-index:6; pointer-events:auto; }
 #clist[hidden] { display:none; }

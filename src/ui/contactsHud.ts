@@ -91,6 +91,7 @@ export function pick(id: string, go: boolean): void {
 
 // ---------------------------------------------------------------- per frame
 
+const LABEL_MAX = 112;
 const ICON_OF = (v: ContactView) => GLYPH[v.filter] ?? GLYPH.unknown;
 let blocks: Rect[] = [];
 /** Everything the layout system has placed, grown by half a marker so an edge marker never touches the HUD. */
@@ -124,14 +125,18 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
       const e = edgePoint(dx, dy, W, H, inset); const tg = Math.abs(Math.cos(e.angle)) > Math.abs(Math.sin(e.angle)) ? { x: 0, y: 1 } : { x: 1, y: 0 };
       const f = spreadOnEdge(e, tg, edgeSpots, blocks, area); if (!f) continue; /* the whole edge is covered by HUD: leave this marker out rather than overlap */ x = f.x; y = f.y; ang = e.angle; edgeSpots.push(f); // fanned out along the edge, clear of the HUD
     }
-    css(m, 'transform', `translate(${x.toFixed(0)}px,${y.toFixed(0)}px) translate(-50%,-50%)`); css(m, 'display', 'flex');
+    // Labels: icon-only for system bodies (their own labels exist), for the crowd and for edge arrows; name and range for the nearest few on screen.
+    const lab = m.lastElementChild as HTMLElement;
+    const text = off ? '' : used < 6 || v.mission ? (v.resolved ? `${v.bodyIdx !== undefined && !v.mission ? '' : v.label + ' '}${rangeText(v)}` : `? ${rangeText(v)} ${v.signalPct}%`) : '';
+    txt(lab, text);
+    // The label is part of the marker's box (centred under the icon), so keep the whole box inside the screen.
+    const half = Math.max(15, Math.min(LABEL_MAX / 2, text.length * 3 + 3));
+    x = Math.min(Math.max(x, half), W - half);
+    css(m, 'transform', `translate(${x.toFixed(0)}px,${y.toFixed(0)}px) translate(-50%,-15px)`); css(m, 'display', 'flex');
     m.dataset.id = v.id; cls(m, 'off', off); cls(m, 'mis', v.mission); cls(m, 'hos', v.hostile); cls(m, 'unk', !v.resolved);
     cls(m, 'sel', (!!nav && nav.x === v.x && nav.z === v.z) || (!!tgt && 'id' in tgt && v.shipId === (tgt as { id: number }).id));
     const g = ICON_OF(v); const use = m.querySelector('use') as SVGUseElement; attr(use, 'href', `#i-${g}`);
     css(m.firstElementChild as unknown as HTMLElement, 'transform', off ? `rotate(${(ang + Math.PI / 2).toFixed(2)}rad)` : '');
-    // Labels: icon-only for system bodies (their own labels exist) and for the crowd; name and range for the nearest few.
-    const lab = m.lastElementChild as HTMLElement;
-    txt(lab, used < 6 || v.mission ? (v.resolved ? `${v.bodyIdx !== undefined && !v.mission ? '' : v.label + ' '}${rangeText(v)}` : `? ${rangeText(v)} ${v.signalPct}%`) : '');
     attr(m, 'aria-label', `${v.label}, ${rangeText(v)}`);
     used++;
   }
