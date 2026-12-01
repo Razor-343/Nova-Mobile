@@ -88,6 +88,8 @@ export interface Stats {
   accel: number; turn: number; speed: number; cargo: number; fuelMax: number; mass: number; powerFree: number;
   scan: number; scoop: number; tractor: number; refine: number; cabins: number; heat: number; repair: number;
   stealth: number; probes: number; salvage: number; drill: number; grav: number; pd: number; jump: number; cruise: number;
+  /** Long-haul parts (ISL-64): acceleration (g), top speed (fraction of c), fuel per ship-year of thrust, braking-fuel saving, cryosleep berths, life-support person-years. */
+  lhAccel: number; lhBeta: number; lhFlow: number; lhBrake: number; lhCryo: number; lhLife: number;
 }
 
 export function computeStats(def: ShipDef, mods: string[], cargoMass = 0): Stats {
@@ -108,6 +110,7 @@ export function computeStats(def: ShipDef, mods: string[], cargoMass = 0): Stats
     scan: g('scan'), scoop: g('scoop'), tractor: 70 + g('tractor'), refine: sum.refine === undefined ? -1 : g('refine'), cabins: g('cabins'), heat: g('heat'),
     repair: g('repair'), stealth: Math.min(0.9, g('stealth')), probes: g('probes'), salvage: g('salvage'), drill: g('drill'), grav: g('grav'),
     pd: g('pd'), jump: Math.min(0.7, g('jump')), cruise: g('cruise'),
+    lhAccel: g('lhAccel') * massF, lhBeta: g('lhBeta'), lhFlow: g('lhFlow'), lhBrake: Math.min(0.8, g('lhBrake')), lhCryo: g('lhCryo'), lhLife: g('lhLife'),
   };
 }
 
