@@ -75,5 +75,7 @@ export class EdgeSmoother {
     return e;
   }
   /** Drop contacts not placed this frame, so the map stays bounded by the marker count. */
-  end(): void { for (const [k, e] of this.m) if (e.f !== this.frame) this.m.delete(k); }
+  end(): void { this.m.forEach(this.sweep); }
+  /** Bound once so the per-frame sweep allocates no closure or [key, value] pairs. */
+  private sweep = (e: { f: number }, k: string): void => { if (e.f !== this.frame) this.m.delete(k); };
 }

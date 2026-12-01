@@ -1,4 +1,4 @@
-# ISL-69: one-off (runs only when this spec/workflow changes) before/after measurement of the full updateContactsHud cost in Chromium (baseline vs this ref, same runner).
+# ISL-69: one-off (runs only when this spec/workflow changes) before/after measurement of the full updateContactsHud cost in Chromium (baseline vs this ref, same runner). A benchmark failure fails the job.
 name: HUD perf
 on:
   pull_request:
