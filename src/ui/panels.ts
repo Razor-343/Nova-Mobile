@@ -49,6 +49,7 @@ import { assetsView } from './assetsPanel';
 import { initHoldingsActs } from './holdingsActs';
 import { claimCard, holdingView } from './basesPanel';
 import { initBasesActs } from './basesActs';
+import { initGatewayActs } from './gatewayActs';
 import { holdingOfSite, isOrbitalSite } from '../sim/game/bases';
 import { shipyardView, syncTurntable, disposeTurntable } from './shipyard';
 import { rankCard, skillsView, standingView, unlockList } from './progressView';
@@ -391,6 +392,7 @@ acts.slot = v => { slotTab = v as Slot; };
 acts.fit = id => { if (!installModule(id)) return; app.world.refit(); msgs = []; };
 // unfit, sellfit, storage, crew and assets actions: see holdingsActs.ts (unfit now moves the module to storage; selling is explicit)
 initBasesActs(acts, { site: () => site, body: () => body, say: m => { msgs = [m]; }, save, refresh: () => { systemDetail(body.sysId); site = body.sites.find(x => x.id === site?.id) ?? site; } });
+initGatewayActs(acts, { say: m => { msgs = [m]; }, save, refresh: () => { systemDetail(body.sysId); site = body.sites.find(x => x.id === site?.id) ?? site; }, arrived: from => { app.world.load(P.sys, from); close(); app.toast(`Through the gate: ${galaxy()[P.sys].name}`); } });
 initJobsActs(acts, { say: m => { msgs = m ? [m] : []; }, save, hullChanged: () => { if (app.world) app.world.player.hull = P.hull; } });
 initHoldingsActs(acts, { site: () => site, say: m => { msgs = [m]; }, refit: () => app.world.refit(), wingsChanged: () => crewChanged(), save });
 
