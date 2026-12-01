@@ -383,7 +383,9 @@ export class World {
     const f = this.updateFraming(dt, ix, iz);
     const [tlx, tlz] = leadOffset(p.vx, p.vz, this.camHNow); const ll = Math.min(1, dt * 2.2);
     this.lead[0] += (tlx - this.lead[0]) * ll; this.lead[1] += (tlz - this.lead[1]) * ll;
-    const f0 = this.frameF, cx = ix + this.lean[1] * this.lean[0] + this.lead[0] * (1 - f0) + this.frameOff[0] * f0, cy = this.lean[2] * this.lean[0], cz = iz + this.lean[3] * this.lean[0] + this.lead[1] * (1 - f0) + this.frameOff[1] * f0;
+    // Combat framing owns the centre while it is on: the lean toward a world (always near on the real layout) fades out like the lead.
+    const f0 = this.frameF, lw = this.lean[0] * (1 - f0);
+    const cx = ix + this.lean[1] * lw + this.lead[0] * (1 - f0) + this.frameOff[0] * f0, cy = this.lean[2] * lw, cz = iz + this.lean[3] * lw + this.lead[1] * (1 - f0) + this.frameOff[1] * f0;
     if (f > 0) want = Math.exp(Math.log(want) + (Math.log(this.frameH) - Math.log(want)) * f);
     this.camHNow += (want - this.camHNow) * Math.min(1, dt * 3);
     const h = this.camHNow, sh = this.shake.offset(h);
