@@ -23,6 +23,8 @@ import { hullMaterials, lightClock, uploadHullSets } from './materials';
 import { RoidField } from './roids';
 import { Vfx } from './vfx/effects';
 import { JumpTunnel } from './vfx/jump';
+import { Rect } from './hudmath';
+import { BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, pickFramingTarget } from './combatCamera';
 import { HitStop, PushIn, Popups, Shake, FeelSettings, hitStopMs, leadOffset, loadFeel, saveFeel, speedZoom } from './gamefeel';
 
 export type Ship = SimShip;
@@ -40,6 +42,10 @@ export class World {
   readonly arena = new Arena(profileOf(getQuality()));
   bodyMesh: THREE.Object3D[] = [];
   camH = 260; camHNow = 260;
+  /** Combat framing camera (ISL-71): the player's zoom as a multiplier on the framed height, and the HUD-free screen rect the HUD measures. */
+  combatBias = 1; safeRect: Rect | null = null;
+  private frameF = 0; private frameH = 260; private frameOff: [number, number] = [0, 0]; private frameShip: SimShip | null = null;
+  private hostileBuf: SimShip[] = [];
   paused = false;
   /** Game feel (design 6.1). */
   readonly shake = new Shake(); readonly hitStop = new HitStop(); readonly pushIn = new PushIn(); readonly popups = new Popups();
@@ -98,6 +104,14 @@ export class World {
   cycleTarget(hostileOnly = false) { this.arena.cycleTarget(hostileOnly); }
   clearTarget() { this.arena.clearTarget(); }
   leadPoint() { return this.arena.leadPoint(); }
+  /** Player position and heading as drawn this frame (interpolated), for HUD overlays that must sit on the hull. */
+  playerPose() { return this.interp(this.arena.player); }
+  /** Face-target assist (ISL-71): turns the nose to the lead point at the hull's own turn rate. */
+  get face() { return this.arena.input.face; } set face(v: boolean) { this.arena.input.face = v; }
+  /** True while the combat camera is framing a target (zoom then biases the frame instead of the base height). */
+  get framing() { return this.frameShip !== null; }
+  /** Zoom by factor k: a bias on the framing while it is active, the base camera height otherwise. */
+  zoomBy(k: number) { if (this.framing) this.combatBias = clamp(this.combatBias * k, BIAS_MIN, BIAS_MAX); else this.camH = clamp(this.camH * k, CAM_H_MIN, CAM_H_MAX); }
   refit() { this.arena.refit(); }
   refuel() { this.arena.refuel(); }
   /** Delta-v left in the player's tank (gu/s). */
@@ -221,7 +235,7 @@ export class World {
     this.scene.add(this.jump.mesh);
     this.sweep = makeSweepRing(); this.scene.add(this.sweep);
     if (!this.camInit) { this.camInit = true; this.camH = shipLength(SHIP[P.ship]) * (window.innerWidth < window.innerHeight ? 18 : 10); }
-    this.camHNow = this.camH; this.lead[0] = this.lead[1] = 0;
+    this.camHNow = this.camH; this.lead[0] = this.lead[1] = 0; this.frameF = 0; this.frameShip = null; this.combatBias = 1;
     this.syncScene(0);
     this.precompile();
   }
@@ -352,9 +366,11 @@ export class World {
     }
     const lk = Math.min(1, dt * 2.5); this.lean[0] += (lean * 0.6 - this.lean[0]) * lk;
     if (lean > 0) { this.lean[1] = lx - ix; this.lean[2] = ly; this.lean[3] = lz - iz; }
+    const f = this.updateFraming(dt, ix, iz);
     const [tlx, tlz] = leadOffset(p.vx, p.vz, this.camHNow); const ll = Math.min(1, dt * 2.2);
     this.lead[0] += (tlx - this.lead[0]) * ll; this.lead[1] += (tlz - this.lead[1]) * ll;
-    const cx = ix + this.lean[1] * this.lean[0] + this.lead[0], cy = this.lean[2] * this.lean[0], cz = iz + this.lean[3] * this.lean[0] + this.lead[1];
+    const f0 = this.frameF, cx = ix + this.lean[1] * this.lean[0] + this.lead[0] * (1 - f0) + this.frameOff[0] * f0, cy = this.lean[2] * this.lean[0], cz = iz + this.lean[3] * this.lean[0] + this.lead[1] * (1 - f0) + this.frameOff[1] * f0;
+    if (f > 0) want = Math.exp(Math.log(want) + (Math.log(this.frameH) - Math.log(want)) * f);
     this.camHNow += (want - this.camHNow) * Math.min(1, dt * 3);
     const h = this.camHNow, sh = this.shake.offset(h);
     this.camera.position.set(cx + sh.x, cy + h, cz + h * 0.62 + sh.z);
@@ -394,6 +410,29 @@ export class World {
     if (this.post) this.post.render(dt); else this.renderer.render(this.scene, this.camera);
     const info = this.renderer.info.render;
     this.stats.calls = info.calls; this.stats.triangles = info.triangles; this.stats.frameMs += (performance.now() - t0 - this.stats.frameMs) * 0.1;
+  }
+  /** Combat framing (ISL-71): eases a camera offset and height that keep the player and a hostile on screen; returns the blend 0..1. */
+  private updateFraming(dt: number, ix: number, iz: number): number {
+    const a = this.arena, p = a.player, buf = this.hostileBuf; buf.length = 0;
+    let tgt: SimShip | null = null;
+    if (this.feel.combatFraming && !a.jumping && p.cruiseF < 0.3) {
+      for (const s of a.ships) if (s !== p && !s.dead && a.hostile(p, s) && a.shipKnown(s)) buf.push(s);
+      const sel = a.target && isShip(a.target) ? a.target : null;
+      tgt = pickFramingTarget(p, sel, !!sel && a.hostile(p, sel) && a.shipKnown(sel), buf, a.weaponRange(), this.frameShip !== null);
+    }
+    const W = window.innerWidth, H = window.innerHeight;
+    if (tgt) {
+      const [tx, tz] = this.interp(tgt);
+      const r = frameCombat({ player: { x: ix, z: iz }, target: { x: tx, z: tz }, W, H, safe: this.safeRect ?? { l: 0, t: 0, r: W, b: H }, fov: this.fov, shipLen: p.radius * 2, heading: p.rot, bias: this.combatBias });
+      if (this.frameF < 0.01) { this.frameOff[0] = this.frameOff[1] = 0; this.frameH = this.camHNow; }
+      const k = Math.min(1, dt * 3.5);
+      this.frameOff[0] += (r.cx - ix - this.frameOff[0]) * k; this.frameOff[1] += (r.cz - iz - this.frameOff[1]) * k;
+      this.frameH = Math.exp(Math.log(this.frameH) + (Math.log(r.h) - Math.log(this.frameH)) * k);
+    } else if (this.frameF < 0.01) this.combatBias = 1;
+    this.frameShip = tgt;
+    this.frameF += ((tgt ? 1 : 0) - this.frameF) * Math.min(1, dt * 2.5);
+    if (!tgt && this.frameF < 0.002) this.frameF = 0;
+    return this.frameF;
   }
   /** Hand the HUD's latest combat view to the overlay (rings, trajectories). */
   setCombatView(v: CombatView, nowMs: number) { this.combatOverlay?.setView(v, nowMs); }
