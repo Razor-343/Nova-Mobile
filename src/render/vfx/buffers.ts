@@ -65,8 +65,8 @@ ${LOGDEPTH_FS_MAIN}
 ${LOGDEPTH_FS_MAIN}
 
   float u = vUv.x, v = abs(vUv.y * 2.0 - 1.0);
-  float a = pow(u, 1.6) * (1.0 - v * v) * (1.0 - vPar.x);
-  vec3 col = mix(vCol.rgb, vec3(1.0), pow(u, 6.0) * 0.8) * vCol.a;
+  float a = pow(max(u, 0.0), 1.6) * (1.0 - v * v) * (1.0 - vPar.x);
+  vec3 col = mix(vCol.rgb, vec3(1.0), pow(max(u, 0.0), 6.0) * 0.8) * vCol.a;
   gl_FragColor = vec4(col, a); }`,
   // Expanding shockwave ring on the play plane.
   ring: head + /* glsl */`void main(){
@@ -113,7 +113,7 @@ ${LOGDEPTH_FS_MAIN}
   float lines = smoothstep(0.07, 0.0, hexEdge(q));
   float d = acos(clamp(dot(n, normalize(imp)), -1.0, 1.0));
   float wave = smoothstep(0.55, 0.0, abs(d - age * 2.6)) * (1.0 - age);
-  vec3 V = normalize(cameraPosition - vW); float fres = pow(1.0 - abs(dot(n, V)), 2.0);
+  vec3 V = normalize(cameraPosition - vW); float fres = pow(clamp(1.0 - abs(dot(n, V)), 0.0, 1.0), 2.0); // |dot| of unit vectors can round above 1: a negative pow() base is NaN (ISL-76)
   float a = (lines * 0.9 + 0.12) * wave + fres * 0.22 * (1.0 - age);
   gl_FragColor = vec4(vCol.rgb * 1.8, clamp(a, 0.0, 1.0)); }`,
 } as const;
