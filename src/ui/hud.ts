@@ -147,6 +147,7 @@ function initHudLayout() {
 }
 /** Called whenever HUD state that changes sizes flips (panels opening, toasts, menus). */
 export const relayout = requestLayout;
+let lastReadoutSig = '';
 
 function tap_untarget() { if (!w.target) return; w.clearTarget(); app.toast(i18n('hud.untargeted')); }
 
@@ -313,6 +314,9 @@ function slowUpdate() {
   if (n) { css($('navbox'), 'display', 'block'); txt($('n-name'), n.name); txt($('n-sub'), `${dist(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))}${w.autopilot ? ' · AUTOPILOT' : ''}`); }
   else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
   else css($('navbox'), 'display', 'none');
+  // The readouts' size and visibility change here; re-lay out now rather than on the 120 ms safety tick, or a freshly shown #tgt sits over #navbox until then.
+  const readoutSig = [$('tgt').style.display, $('navbox').style.display, $('t-name').textContent, $('t-sub').textContent, $('n-name').textContent, $('n-sub').textContent].join('|');
+  if (readoutSig !== lastReadoutSig) { lastReadoutSig = readoutSig; requestLayout(); }
   if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(), s = w.stats, v = w.vfxCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed} · ${s.calls} calls ${(s.triangles / 1000).toFixed(0)}k tri ${s.frameMs.toFixed(1)} ms · fx ${v.particles}/${v.cap}`; })());
   updateCombatHud(); updateFleetHud();
 }
@@ -430,8 +434,8 @@ function drawMarkers() {
   const br = $('bracket');
   const ts = t ? w.project(t.x, 0, t.z) : null;
   if (t && ts) {
-    const size = bracketSize(isShip(t) ? t.radius : (t as Roid).r, H, w.camHNow);
-    css(br, 'display', 'block'); css(br, 'width', size + 'px'); css(br, 'transform', `translate(${ts.x - size / 2}px,${ts.y - size / 2}px)`);
+    const size = Math.ceil(bracketSize(isShip(t) ? t.radius : (t as Roid).r, H, w.camHNow)); // whole px: a fractional transform measures 33.99998 and fails the >=34 floor
+    css(br, 'display', 'block'); css(br, 'width', size + 'px'); css(br, 'transform', `translate(${Math.round(ts.x - size / 2)}px,${Math.round(ts.y - size / 2)}px)`);
     br.style.height = size + 'px'; css(br, 'borderColor', isShip(t) && w.hostile(p, t) ? '#ff5040' : '#40e0ff');
   } else css(br, 'display', 'none');
 }
