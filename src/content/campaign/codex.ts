@@ -12,8 +12,13 @@ const com = (id: string, title: string, text: string, by: Unlock['by'] = 'visit'
 const person = (id: string, title: string, text: string): CodexEntry => e(`p_${id}`, 'character', title, text, 'campaign');
 const pre = (id: string, title: string, text: string, by: Unlock['by'] = 'campaign'): CodexEntry => e(`pre_${id}`, 'precursor', title, text, by);
 const place = (id: string, title: string, text: string): CodexEntry => e(`pl_${id}`, 'place', title, text, 'campaign');
+/** Unlocks when the player finds an anomaly (key = its contact id) or flies into a void storm (key = 'void-storm'): ISL-27. */
+const finding = (id: string, title: string, text: string, key: string): CodexEntry => e(`fd_${id}`, 'place', title, text, 'find', key);
 
-/** Codex entries (design 7.3): 102 in all. The in-game encyclopaedia: spare, concrete, an aside at most. */
+/** Unlocks when a research job finishes (key = its recipe id): ISL-66. */
+const research = (id: string, title: string, text: string, key: string): CodexEntry => e(`rs_${id}`, 'place', title, text, 'research', key);
+
+/** Codex entries (design 7.3). The in-game encyclopaedia: spare, concrete, an aside at most. */
 export const CODEX: CodexEntry[] = [
   // ---- factions (25)
   fac('concord', 'Meridian Concord', 'A federation of old core worlds. It is bureaucratic, wealthy and well patrolled, and it will fine you for the paperwork it lost. Its customs cutters are polite, thorough and everywhere.'),
@@ -130,5 +135,15 @@ export const CODEX: CodexEntry[] = [
   place('dark_lane', 'The Dark Lane', 'A route through unlit systems, known to Free Holds navigators and almost nobody else. No beacons, no patrols, no help. It saves four jumps and has a strong word-of-mouth record, mostly from the survivors.'),
   place('hearthwheel', 'Hearthwheel', 'A Driftborn clan station: a slow ring of lashed hulls, with gardens in the spokes and a kitchen at the hub. Everyone eats together at the hub. Strangers eat first, which is hospitality and also a test.'),
   place('sill', 'The Sill', 'The threshold of the gate: a plain ring, a still field and a long approach. Nothing moves. Instruments see a seam where there should be none, and a light behind it that does not reflect anything.'),
+  // ---- finds: anomalies and void storms (unlocked by investigating them; see content/data/exploration.ts)
+  finding('probe', 'Precursor Probes', 'Slow, cold objects on dead-straight courses, far older than the systems they cross. A probe wakes when a ship matches its velocity, hands over a set of coordinates and goes back to sleep. Every set found so far ends at the Sill.', 'a_probe'),
+  finding('lens', 'Gravity Lenses', 'Compact dark masses that bend starlight into rings. Cartographers prize the plates they make, navigators plot around them, and nobody has found one that is not exactly where an older chart says it should be.', 'a_lens'),
+  finding('ghost', 'Ghost Signals', 'Beacons with no transmitter, looping a call in a protocol nobody uses. The call carries a trail of neighbouring systems, left for a ship that never came. Following the trail has led more than one survey to places nobody had charted.', 'a_ghost'),
+  finding('rift', 'Spatial Rifts', 'A seam in local space that instruments disagree about: how large it is, how deep, whether it is closing. Close approach pays well in data and burns the hull. Nobody has found two in the same place.', 'a_rift'),
+  finding('void_storm', 'Void Storms', 'Fronts of charged dust and hard radiation that sweep the Sill on about four days in ten. They strip shields and leave the hull alone, as though the gate preferred its visitors alive. Ships that fly through report the hum rising and falling in step with the storm.', 'void-storm'),
+  // ---- research: unlocked by finishing an industry research job (content/jobs.ts)
+  research('survey', 'Survey Reduction', 'A raw scan is a pile of numbers until someone calibrates it. A reduced survey cross-references its own errors, sells for more, and sets the standard for every instrument that follows. Missile seekers were first tuned on it.', 'res-survey'),
+  research('anomaly', 'Anomaly Papers', 'One strange reading is a rumour. Written up against a second, it is a paper. The analysts who study the finds all say the same thing: the pattern is in how they are spaced, and the spacing points back at the gate.', 'res-anomaly'),
+  research('precursor', 'Relic Analysis', 'A relic does not survive being understood. A slice of it is spent on every study, and each study ends the same way: the structure is a tool, the tool is for building something large, and the plans are in the keys.', 'res-precursor'),
   place('lee', 'The Lee', 'A calm pocket of space beyond the Sill, with a dozen quiet systems and no sign of anyone. Light is dim, space is clean, and the hum is gone. It is the quietest place anyone has been, and that is not entirely a comfort.'),
 ];

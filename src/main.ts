@@ -2,7 +2,7 @@
 import './style.css';
 import { app } from './ui/app';
 import { World } from './render/scene';
-import { galaxy, route, systemDetail } from './sim/game/galaxy';
+import { galaxy, hubStart, route, systemDetail } from './sim/game/galaxy';
 import { LEGACY_SIZE, generatedSectors, homeSystemId, isScaled, setGalaxySize } from './sim/game/galaxyScale';
 import { P, newPlayer } from './sim/game/state';
 import { syncWorld, lastCatchUp, registerWorldHandlers } from './sim/game/worldTick';
@@ -34,11 +34,11 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
   if (name) {
     setGalaxySize(size);
     const home = isScaled(size) ? galaxy()[homeSystemId()] : galaxy().find(s => s.capital && s.faction === 'concord')!;
-    newPlayer(name, home.id); if (isScaled(size)) P.galaxySize = size;
+    // New games fly the real star-system layout (ISL-63) at every galaxy size; saves from before it keep the legacy one (layout.ts).
+    newPlayer(name, home.id, 'real'); if (isScaled(size)) P.galaxySize = size;
     beginTutorial(home.id, skipTutorial);
     // Start beside the capital's trade hub so the first dock is seconds away.
-    const hub = systemDetail(home.id).bodies.find(b => b.sub === 'tradehub') || systemDetail(home.id).bodies[1];
-    P.pos = { x: hub.x + 250, z: hub.z + 110 };
+    const start = hubStart(home.id); P.pos = start.pos; P.frame = start.frame;
     save();
   } else if (!await loadBest()) { titleScreen(); return; }
   const world = new World(document.getElementById('gl') as HTMLCanvasElement);

@@ -34,9 +34,11 @@ export function engageRoute(): string {
 function jumpPointFor(w: World, hop: number): Body {
   const g = galaxy(), sys = g[P.sys], to = g[hop];
   const a = Math.atan2(to.y - sys.y, to.x - sys.x), d = w.arena.jumpLimit() + 500;
-  return { id: 'jump-point', idx: -1, sysId: P.sys, kind: 'planet', sub: 'rock', name: t('route.jumpPoint', { system: to.name }), parent: -1, orbitR: 0, a0: 0, w: 0, radius: 0,
-    x: Math.cos(a) * d, z: Math.sin(a) * d, sites: [], faction: 'none', seed: 0, color: 0x40e0ff, res: {}, grav: 0, hot: false, ring: false, desc: '' };
+  return { id: 'jump-point', idx: -1, sysId: P.sys, kind: 'planet', sub: 'rock', name: t('route.jumpPoint', { system: to.name }), parent: -1, orbitR: d, a0: a, w: 0, radius: 0,
+    x: 0, z: 0, sites: [], faction: 'none', seed: 0, color: 0x40e0ff, res: {}, grav: 0, hot: false, ring: false, desc: '' };
 }
+/** The jump point in the arena now: measured from the star, which the real layout's co-moving frame moves (ISL-63). */
+function jumpTarget(w: World, jp: Body): [number, number] { const st = w.det.bodies[0]; return [st.x + Math.cos(jp.a0) * jp.orbitR, st.z + Math.sin(jp.a0) * jp.orbitR]; }
 
 /** Call every frame while the world runs. */
 export function tickRoute(w: World): void {
@@ -47,11 +49,12 @@ export function tickRoute(w: World): void {
   if (P.fuel < w.jumpCost()) { app.toast(t('route.noFuel')); cancelRoute(w); return; }
   const p = w.player;
   if (!jumpPoint || jumpPoint.sysId !== P.sys || jumpPoint.name !== t('route.jumpPoint', { system: galaxy()[hop].name })) {
-    jumpPoint = jumpPointFor(w, hop); w.nav = jumpPoint; w.autopilot = true; target = [jumpPoint.x, jumpPoint.z];
+    jumpPoint = jumpPointFor(w, hop); w.nav = jumpPoint; w.autopilot = true;
   }
-  const jp = jumpPoint, far = Math.hypot(p.x, p.z) > w.arena.jumpLimit();
-  if (!far) { // fly round the star rather than through its heat
-    const safe = (w.det.bodies[0]?.radius ?? 1000) * 1.8, wp = starDetour(p.x, p.z, target[0], target[1], safe), aim = wp ?? target;
+  const jp = jumpPoint, far = w.arena.starDist(p.x, p.z) > w.arena.jumpLimit(), st = w.det.bodies[0];
+  target = jumpTarget(w, jp); jp.x = target[0]; jp.z = target[1];
+  if (!far) { // fly round the star rather than through its heat (starDetour works star-centred)
+    const safe = (st?.radius ?? 1000) * 1.8, wp = starDetour(p.x - st.x, p.z - st.z, target[0] - st.x, target[1] - st.z, safe), aim = wp ? [wp[0] + st.x, wp[1] + st.z] : target;
     jp.x = aim[0]; jp.z = aim[1];
     if (!w.autopilot && Math.hypot(p.x - aim[0], p.z - aim[1]) < 300) w.autopilot = true; // reached a waypoint: carry on
   }

@@ -14,6 +14,15 @@ float fbm(vec3 p, int oct){
   for (int i = 0; i < 7; i++) { if (i >= oct) break; s += a * vnoise(p); n += a; p = p * 2.03 + 11.7; a *= 0.5; }
   return s / n;
 }
+// Level-of-detail fbm: the first base octaves always, octaves up to full faded in by k (0..1). A faded octave is replaced by its
+// mean (0.5) and its noise is not evaluated at k = 0, while the normalisation stays that of all full octaves: shapes do not shift as k moves.
+float fbmLod(vec3 p, int base, int full, float k){
+  float a = 0.5, s = 0.0, n = 0.0;
+  int top = k > 0.0 ? full : base; // octaves that sample noise; the rest add only their mean, in a loop with no noise call to flatten
+  for (int i = 0; i < 7; i++) { if (i >= top) break; float v = vnoise(p); s += a * (i < base ? v : mix(0.5, v, k)); n += a; p = p * 2.03 + 11.7; a *= 0.5; }
+  for (int i = 0; i < 7; i++) { if (i >= full - top) break; s += a * 0.5; n += a; a *= 0.5; }
+  return s / n;
+}
 `;
 
 /**

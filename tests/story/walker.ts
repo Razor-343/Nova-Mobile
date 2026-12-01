@@ -5,6 +5,7 @@
 // expedition runs, chain choices, arena story events); rep, rank and credit gates are met by "grinding" the sandbox.
 import type { CampaignMission, CampaignObjective, Ending, Requires } from '../../src/content/schema';
 import { P, newPlayer, setPlayer, adjustRep, addCredits, Player } from '../../src/sim/game/state';
+import type { Layout } from '../../src/sim/game/layout';
 import * as C from '../../src/sim/game/campaign';
 import { expeditionPlaces } from '../../src/sim/game/campaign';
 import { missionDef, story } from '../../src/sim/game/storyContent';
@@ -74,8 +75,9 @@ function candidates(target: Ending): CampaignMission[] {
   return out.sort((a, b) => Number(sets(b) === target) - Number(sets(a) === target) || a.act - b.act || a.order - b.order);
 }
 
-export function walkCampaign(target: Ending, startSys = 0, maxDecisions = 5000): WalkResult {
-  newPlayer('Walker', startSys);
+/** `layout` 'real' walks a game started on the real star-system layout (ISL-63), as the game's New Game does. */
+export function walkCampaign(target: Ending, startSys = 0, maxDecisions = 5000, layout: Layout = 'legacy'): WalkResult {
+  newPlayer('Walker', startSys, layout);
   const path: string[] = []; let reason = ''; let decisions = 0; let deepest = -1;
   const snap = () => ({ p: JSON.stringify(P), n: path.length });
   const restore = (s: { p: string; n: number }) => { setPlayer(JSON.parse(s.p)); path.length = s.n; };

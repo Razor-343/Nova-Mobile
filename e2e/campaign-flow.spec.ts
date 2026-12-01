@@ -10,6 +10,10 @@ async function start(page: Page) { await page.goto(URL); await page.getByText('S
 
 /** Loads system `sys` and parks beside the first body matching `kind` (a station with `service`, a derelict, or the one holding `siteId`). */
 async function park(page: Page, spec: { sys?: number; service?: string; derelict?: boolean; siteId?: string }) {
+  // Body positions are placed each sim step; after a dock the world has been paused while galaxy time moved on (the real
+  // layout's orbits, ISL-63), so let one step run before reading where a body is.
+  const t0 = await page.evaluate(() => (window as any).__game.world.arena.sim.tick);
+  await page.waitForFunction((t) => (window as any).__game.world.arena.sim.tick > t, t0, { timeout: 30000 });
   const ok = await page.evaluate((s) => {
     const g = (window as any).__game, w = g.world, gal = g.galaxy(), P = g.P();
     const pick = () => w.det.bodies.find((b: any) => s.siteId ? b.sites.some((x: any) => x.id === s.siteId)

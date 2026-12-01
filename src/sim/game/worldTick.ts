@@ -10,6 +10,8 @@ import { galaxy } from './galaxy';
 import { P, addCredits, logLine } from './state';
 import { pushNews } from './news';
 import { crewDay, jobsDay, storageDay } from './assets';
+import { basesDay } from './bases';
+import { settleJobs } from './jobs';
 import { warDay, warBulletin, applyWarEffort, claimants } from './war';
 import { eventsDay } from './worldEvents';
 import { pruneDepth } from './market';
@@ -17,6 +19,7 @@ import { commitCrime, decayBounties, legalStatus, valueOfSize } from './law';
 import { registerCodexHandlers } from './codex';
 import { registerEndgameHandlers } from './endgame';
 import { registerExplorationHandlers } from './exploration';
+import { registerCrewHooks } from './crewHooks';
 
 
 let ticking = false;
@@ -27,6 +30,7 @@ export const lastCatchUp = { days: 0, ticked: 0, away: 0, ms: 0 };
 export function syncWorld(): void {
   if (!P || ticking) return;
   pulse(); // finds an absence (app closed, tab suspended) before the days are ticked
+  settleJobs(); // industry jobs run on the wall clock, not on day ticks (ISL-66)
   const day = gameDay();
   if (!(day > P.lastTick)) return;
   ticking = true;
@@ -49,6 +53,7 @@ function tickDay(day: number): void {
   crewDay(day);
   storageDay(day);
   jobsDay(day);
+  basesDay(day);
   decayBounties();
   pruneDepth(day);
 }
@@ -95,6 +100,7 @@ export function registerWorldHandlers(): () => void {
     registerCodexHandlers(),
     registerEndgameHandlers(), // ISL-60: hulls flown
     registerExplorationHandlers(), // ISL-60: scan on arrival
+    registerCrewHooks(), // ISL-27: marines feed boarding strength, scientists scan strength
   ];
   return () => { for (const o of offs) o(); };
 }

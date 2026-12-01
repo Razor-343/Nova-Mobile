@@ -1,4 +1,5 @@
 // Player state, derived ship statistics, persistence.
+import { Layout, layoutOf, setLayout } from './layout';
 import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COMMODITY } from '../../content/tables';
 import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
@@ -13,6 +14,8 @@ import { StoryState, storyDefaults, repCeiling } from './storyState';
 import { startCodex } from './storyContent';
 import { ClockState, bindClock, newClock, gameDay } from '../clock';
 import { AssetsState, assetsDefaults, crewFx, FLAGSHIP } from './holdings';
+import { BasesState, basesDefaults } from './baseTypes';
+import { JobsState, jobsDefaults } from '../jobs';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -68,6 +71,14 @@ export interface Player extends LivingState {
   story: StoryState;
   /** Save v8 (ISL-55): station storage, owned ships and crews (sim/game/assets.ts). */
   assets: AssetsState;
+  /** Save v10 (ISL-27): player outposts and stations (sim/game/bases.ts). */
+  bases: BasesState;
+  /** ISL-63 (optional, no version bump): 'real' for games started on the real star-system layout; absent = legacy layout. */
+  layout?: 'real';
+  /** ISL-63, real layout only: id of the body `pos` is measured from (orbits move bodies while docked, so `pos` is relative). */
+  frame?: string;
+  /** Save v11 (ISL-66): industry jobs, fabricated items and unlocked recipes (sim/game/jobs.ts). */
+  jobs: JobsState;
   /** Save v9 (ISL-65): the galaxy clock anchor. Replaces the old day counter; the day is gameDay() (sim/clock.ts). */
   gclock: ClockState;
 }
@@ -115,25 +126,28 @@ export function installBlock(def: ShipDef, mods: string[], m: ModuleDef): string
 }
 
 export let P: Player;
-export function setPlayer(p: Player) { P = p; bindClock(p.gclock ?? (p.gclock = newClock())); }
+export function setPlayer(p: Player) { P = p; setLayout(layoutOf(p)); bindClock(p.gclock ?? (p.gclock = newClock())); }
 
-export function newPlayer(name: string, startSys: number): Player {
+/** A fresh pilot. `layout` 'real' starts a game on the real star-system layout (ISL-63; the game's New Game does this). */
+export function newPlayer(name: string, startSys: number, layout: Layout = 'legacy'): Player {
+  setLayout(layout);
   const def = SHIP.skiff;
   const mods = ['reactor1', 'pulse1', 'shield1', 'thruster1', 'cargo1', 'scanner1'];
   P = {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
     clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
-    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(),
+    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(), bases: basesDefaults(1), jobs: jobsDefaults(),
   };
   bindClock(P.gclock);
   P.story.codex = startCodex();
+  if (layout === 'real') P.layout = 'real';
   void autoFit;
   return P;
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 11;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {

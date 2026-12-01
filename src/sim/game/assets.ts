@@ -11,6 +11,7 @@ import { securityOf } from './security';
 import { Site, allSites, findSite, galaxy, route, systemDetail } from './galaxy';
 import { P, addCargo, addCredits, cargoUsed, computeStats, installBlock, logLine, paxUsed, removeCargo, localPriceMul, unfitBlock } from './state';
 import { tradeQuote } from './economy';
+import { storageBonus } from './bases';
 import { recordTrade } from './market';
 import { pushNews } from './news';
 import { Wingman } from './living';
@@ -60,7 +61,7 @@ export function storageUsed(siteId: string): number {
   for (const s of parkedAt(siteId)) n += SHIP[s.ship].size * STORAGE.shipUnits;
   return n;
 }
-export function storageCapOf(siteId: string): number { const f = findSite(siteId); return f ? storageCap(f.site.kind) : STORAGE.defaultCap; }
+export function storageCapOf(siteId: string): number { const f = findSite(siteId); return (f ? storageCap(f.site.kind) : STORAGE.defaultCap) + storageBonus(siteId); }
 /** The quartermaster aboard the flown ship trims the rent. */
 const feeMul = (): number => crewFx(crewOn(FLAGSHIP)).storageFee;
 /** Rent per day at a site right now (0 while within the free capacity). */
@@ -206,16 +207,23 @@ export function switchShip(site: Site, shipId: string): Result {
   P.paid = Object.fromEntries(Object.keys(P.cargo).map(k => [k, COMMODITY[k].base]));
   const cap = s.captain && crewById(s.captain); if (cap) cap.ship = FLAGSHIP;
   P.assets.ships.splice(P.assets.ships.indexOf(s), 1, old);
+  // Jobs belong to the physical hull (ISL-66): the stepped-into ship's queue becomes the flagship's, and the old flagship's follows it to its new parking id.
+  for (const e of P.jobs?.list ?? []) { if (e.host === 'ship:flag') e.host = `ship:${old.id}`; else if (e.host === `ship:${s.id}`) e.host = 'ship:flag'; }
   bus.emit('cargoChanged', {});
   logLine(`Switched to the ${SHIP[P.ship].name}`);
   return ok(`You step aboard the ${SHIP[P.ship].name}.`);
 }
+/** The job engine registers its settle here (it imports this module, so the dependency cannot point the other way). */
+export const beforeSale = { settle: (): void => {} };
 /** Sells a parked ship at its resale value. Its cargo goes to storage; its crew step ashore. */
 export function sellOwnedShip(site: Site, shipId: string): Result {
   const s = ownedShip(shipId); if (!s) return fail('No such ship.');
   if (s.site !== site.id) return fail('That ship is parked elsewhere.');
   if (s.job) return fail('Recall the ship from its job first.');
   if (s.impounded) return fail('That ship is impounded.');
+  // Finished industry output lives in the ship's workshop: it must be collected before the hull goes (ISL-66). Unfinished jobs are refunded when the host vanishes.
+  beforeSale.settle();
+  if (P.jobs?.list.some(e => e.host === `ship:${s.id}` && e.state === 'done')) return fail('Collect its finished jobs before selling it.');
   const store = storeAt(site.id); for (const k in s.cargo) store.cargo[k] = (store.cargo[k] || 0) + s.cargo[k];
   for (const c of crewOn(s.id)) { c.ship = null; c.at = site.id; }
   P.assets.ships.splice(P.assets.ships.indexOf(s), 1);

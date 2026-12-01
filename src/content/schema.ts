@@ -2,6 +2,7 @@
 // These are the compile-time types. validate.ts re-checks the same shapes at runtime,
 // so data loaded from JSON, mods or generators gets the same scrutiny as the authored TS tables.
 import type { BoardingContent } from './boarding';
+import type { JobsContent } from './jobs';
 
 /** Real-world analogue plus the research note that records the figures and how they are scaled.
  *  Real names live ONLY here and in docs/research; in-game names are original (addendum A8). */
@@ -302,8 +303,8 @@ export interface CampaignMission {
 export type CodexCategory = 'faction' | 'maker' | 'precursor' | 'star' | 'commodity' | 'character' | 'place';
 export interface CodexEntry {
   id: string; category: CodexCategory; title: string; text: string;
-  /** How it unlocks: `scan` (a star class or body kind id), `relic`, `campaign` (by Effects.codex), `faction` (first dealing) or `start`. */
-  unlock: { by: 'start' | 'scan' | 'relic' | 'campaign' | 'faction' | 'visit'; key?: string };
+  /** How it unlocks: `scan` (a star class or body kind id), `relic`, `campaign` (by Effects.codex), `faction` (first dealing), `find` (an anomaly contact id, or `void-storm`; ISL-27), `research` (a research job's recipe id; ISL-66) or `start`. */
+  unlock: { by: 'start' | 'scan' | 'relic' | 'campaign' | 'faction' | 'visit' | 'find' | 'research'; key?: string };
 }
 
 /** A named rival pilot template. Instances are seeded from the galaxy seed + id; memory is stored per rival in Player.story.rivals. */
@@ -346,4 +347,6 @@ export interface ContentPack {
   chainTemplates: ChainTemplate[];
   /** M6 boarding (ISL-59): tuning and encounter text. Optional so packs that predate it still validate. */
   boarding?: BoardingContent;
+  /** M6 industry jobs (ISL-66): recipes and fabricated items. Optional so packs that predate it still validate. */
+  jobs?: JobsContent;
 }

@@ -56,7 +56,7 @@ export function offers(site: Site): Mission[] {
         cargo: { id, qty }, reward: Math.round(COMMODITY[id].base * qty * 2.4 + 400), deadline: gameDay() + 30 }));
     } else if (near.length) {
       const d = r.pick(near), det = systemDetail(d.id), b = r.pick(det.bodies.filter(x => x.kind === 'planet' || x.kind === 'moon'));
-      out.push(mk(i, { type: 'survey', title: `Survey ${b.name}`, desc: `Enter orbit around ${b.name} in ${g[d.id].name} and run a full scan. Requires a survey scanner.`, destSys: d.id, destName: `${b.name}, ${g[d.id].name}`, bodyId: b.id,
+      if (b) out.push(mk(i, { type: 'survey', title: `Survey ${b.name}`, desc: `Enter orbit around ${b.name} in ${g[d.id].name} and run a full scan. Requires a survey scanner.`, destSys: d.id, destName: `${b.name}, ${g[d.id].name}`, bodyId: b.id,
         reward: Math.round(900 + d.jumps * 800 + (det.sys.faction === 'none' ? 1500 : 0)), deadline: gameDay() + 45 }));
     }
   }

@@ -98,8 +98,7 @@ test('fly, dock, save, reload and continue restores the same game', async ({ pag
   const s0 = await state();
   await page.keyboard.down('ArrowUp');
   // Wait on sim progress, not wall-clock: a loaded CI runner steps fewer ticks per second (ISL-70).
-  await page.waitForFunction((t0) => (window as any).__game.world.arena.sim.tick > t0 + 60, s0.tick, { timeout: 60000 });
-  await page.keyboard.up('ArrowUp');
+  try { await page.waitForFunction((t0) => (window as any).__game.world.arena.sim.tick > t0 + 60, s0.tick, { timeout: 60000 }); } finally { await page.keyboard.up('ArrowUp'); }
   const s1 = await state();
   expect(s1.tick).toBeGreaterThan(s0.tick + 30); expect(s1.speed).toBeGreaterThan(s0.speed); expect(s1.dv).toBeLessThan(s0.dv);
   // Flight assist toggle.

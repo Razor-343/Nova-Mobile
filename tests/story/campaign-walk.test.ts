@@ -10,14 +10,16 @@ import { setStoryContent } from '../../src/sim/game/storyContent';
 import { endingHolder, endingSystems } from '../../src/sim/game/endings';
 import { systemOwner } from '../../src/sim/game/war';
 import { P } from '../../src/sim/game/state';
+import { galaxy } from '../../src/sim/game/galaxy';
 import { walkCampaign } from './walker';
+import { setLayout, type Layout } from '../../src/sim/game/layout';
 import { STORY_FIXTURE, CAMPAIGN_FIXTURE } from '../fixtures/story';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
-afterEach(() => setStoryContent());
+afterEach(() => { setStoryContent(); setLayout('legacy'); });
 
-function expectEnding(end: Ending, startSys = 0) {
-  const r = walkCampaign(end, startSys);
+function expectEnding(end: Ending, startSys = 0, layout: Layout = 'legacy') {
+  const r = walkCampaign(end, startSys, 5000, layout);
   expect(r.reason, `walk to '${end}'`).toBe('');
   expect(r.ok).toBe(true); expect(P.story.ending).toBe(end);
   // The ending changed the galaxy for good: the diff hands the gate systems to the ending's holder.
@@ -61,4 +63,13 @@ describe('the authored campaign (src/content/campaign)', () => {
 // from starts across it: each start moves every "near" and "frontier" objective, and a fresh placement is exercised.
 describe('the authored campaign from different starts (ISL-61)', () => {
   for (const start of [17, 61, 120, 150]) for (const end of ENDINGS) it(`can be finished on '${end}' starting from system ${start}`, () => { expectEnding(end, start); });
+});
+
+// ISL-63: new games fly the real star-system layout. Its sites, stations, wrecks and ruins sit on real bodies with
+// structural ids, so the campaign (expeditions included) is walked to every ending on it too, from the game's own start
+// (the Concord capital) and from the starts above.
+describe('the authored campaign on the real layout (ISL-63)', () => {
+  const capital = () => galaxy().find(s => s.capital && s.faction === 'concord')!.id;
+  for (const end of ENDINGS) it.skipIf(CAMPAIGN.length === 0)(`can be finished on '${end}' from a new game at the capital`, () => { expectEnding(end, capital(), 'real'); });
+  for (const start of [17, 120]) for (const end of ENDINGS) it.skipIf(CAMPAIGN.length === 0)(`can be finished on '${end}' starting from system ${start}`, () => { expectEnding(end, start, 'real'); });
 });

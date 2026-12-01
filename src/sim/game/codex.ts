@@ -7,10 +7,13 @@
 //   faction   key = faction id; first dealing = docking at one of its sites (bus `docked`)
 //   visit     key = the faction holding the system, `sys:<id>`, `gate` or `frontier`; fired on bus `jumpArrived`
 //             or a commodity id (first buy/sell) or a maker id (first part or hull bought from them)
+//   find      key = an anomaly contact id (content/data/exploration.ts) or `void-storm`; fired by exploration.investigate and the
+//             void-storm step (ISL-27)
 //   campaign  only through Effects.codex (story.applyEffects)
 import type { CodexEntry } from '../../content/schema';
 import { bus } from '../../core/events';
 import { galaxy, findBody, findSite } from './galaxy';
+import { starOf } from './starView';
 import { P } from './state';
 import { story } from './storyContent';
 import { gateRegion } from './storyPlaces';
@@ -35,7 +38,7 @@ export function noteScan(bodyId: string): string[] {
   if (!galaxy()[Number(bodyId.split(':')[0])]) return []; // not a seeded body id
   const b = findBody(bodyId); if (!b) return [];
   const keys = [b.kind, b.sub];
-  if (b.kind === 'star') keys.push(galaxy()[b.sysId].star.cls);
+  if (b.kind === 'star') keys.push(starOf(galaxy()[b.sysId]).codex);
   return noteCodex('scan', keys.filter(Boolean));
 }
 /** Relics sold to `buyerFaction`. */
@@ -52,6 +55,8 @@ export function noteVisit(sysId: number): string[] {
   else if (g[sysId].faction === 'none') keys.push('frontier');
   return noteCodex('visit', keys);
 }
+/** A find: an anomaly was investigated (key = its contact id) or a void storm entered (key = 'void-storm'). */
+export const noteFind = (key: string): string[] => noteCodex('find', [key]);
 /** Grants any `start` entries the save lacks (content updates). */
 export const grantStartCodex = (): string[] => noteCodex('start', []);
 

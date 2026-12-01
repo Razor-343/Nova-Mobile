@@ -59,6 +59,14 @@ import { crewCasualties } from './assets';
 import { FLAGSHIP } from './holdings';
 import { boardContext, boardingStep } from './arenaBoarding';
 import { aimFactor, awardSurvival, creditKill, evadeHorizon, findWing, loseWingman, reactionTime, setOrder, WingOrder, Wingman } from './fleet';
+import { isReal } from './layout';
+import { starOf } from './starView';
+import type { RealDetail, RealGameBody } from './realDetail';
+import { AUTO_CRUISE_GU, DESPAWN_GU, LOCAL_GU, REBASE_GU, RealSpace, surfaceGu } from './arenaReal';
+import { ASTRO } from '../../content/data/astro';
+import { galaxyNow } from './clock';
+import { KM_PER_GU } from './scale';
+import type { CruiseEvent } from './inSystemCruise';
 import { gameDay } from '../clock';
 
 export const CRUISE_MULT = 24;
@@ -104,6 +112,8 @@ export class SimShip implements Combatant {
   wasCrippled = false;
   /** Index in Arena.ships for this step's hostility cache. */
   slot = -1;
+  /** Real layout: the body this ship rides with (its nearest), -1 until assigned (arenaReal.ts). */
+  ref = -1;
   /** Armour, components, mounts, heat, crew and fire control (arenaCombat.ts). */
   combat!: ShipCombat;
   /** What seekers see of this ship; refreshed every step. */
@@ -212,6 +222,10 @@ export class Arena {
   target: SimShip | SimRoid | null = null;
   nav: SysBody | null = null;
   autopilot = false; cruise = false;
+  /** Real star-system layout (ISL-63): co-moving frame, floating origin and the D2 cruise drive; null on the legacy layout. */
+  real: RealSpace | null = null;
+  /** This step's cruise displacement of the player (gu), applied after physics. */
+  private cruiseMove: [number, number] | null = null;
   context: { label: string; kind: 'body' | 'jump' | 'board' | 'contact' | ''; body?: SysBody; ship?: SimShip; contact?: string; hint?: string } = { label: '', kind: '' };
   /** ISL-62: the long-range sensor picture (addendum C1). Rules in sensors.ts; the arena only feeds it objects and steps it. */
   readonly sensors = new SensorSuite();
@@ -230,7 +244,7 @@ export class Arena {
   /** First detections per observer and sensor (A5 beat 1), oldest dropped past MAX_SENSOR_EVENTS. */
   sensorEvents: SensorEvent[] = [];
   combatStats: ArenaCombatStats = newCombatStats();
-  private nextId = 1; private spawnT = 4; private ambushT: number = SECURITY.graceS; private sinceArrival = 0;
+  private nextId = 1; private roidSeq = 0; private spawnT = 4; private ambushT: number = SECURITY.graceS; private sinceArrival = 0;
   private fullToast = 0; private heatToast = 0; private roidHitT = 0; private stepNo = 0; private beamMining = false; private lastCruise = false; private jumpWasEngaged = false; private tractoring = false;
   private readonly entities = new Map<number, SimShip | SimRoid>();
   private readonly missileById = new Map<number, ArenaMissile>();
@@ -260,27 +274,34 @@ export class Arena {
   load(sysId: number, from = -1): void {
     this.det = systemDetail(sysId);
     const det = this.det, sys = det.sys;
-    updateOrbits(det, P.clock);
+    this.real = isReal() ? new RealSpace(det as RealDetail) : null;
+    if (this.real) this.real.place(galaxyNow()); else updateOrbits(det, P.clock);
     this.rng = new RNG(((sys.seed * 2654435761) ^ Math.floor(P.clock * 60)) >>> 0 || 1);
     this.sim = new SimWorld({ seed: (sys.seed ^ 0x9e3779b9) >>> 0, projectileCapacity: this.budgets.maxProjectiles });
     this.sim.projectiles.canCollide = (owner, target) => this.mayCollide(owner, target);
     this.sim.onHit = this.onHit;
     this.fixed.reset();
-    this.ships = []; this.roids = []; this.pickups = []; this.fx = []; this.entities.clear();
+    this.ships = []; this.roids = []; this.pickups = []; this.fx = []; this.entities.clear(); this.roidSeq = 0; this.rockPatch = null;
     this.resetCombat(((sys.seed * 2246822519) ^ Math.floor(P.clock * 60) ^ 0x5bd1e995) >>> 0 || 1);
     this.target = null; this.nav = null; this.autopilot = false; this.cruise = false; this.jumping = 0;
-    for (const b of det.bodies) if (b.kind === 'field') this.makeField(b);
+    if (!this.real) for (const b of det.bodies) if (b.kind === 'field') this.makeField(b); // real layout: rocks appear around you inside a patch (realRocks)
     const st = stats();
     this.player = this.makeShip(SHIP[P.ship], P.mods, 'player', P.name, null);
     const p = this.player; p.isPlayer = true; p.st = st; p.hull = Math.min(P.hull, st.hullMax); p.shield = st.shieldMax; p.energy = st.ecap;
     this.fit(p, st);
-    if (P.pos && from < 0) { p.x = P.pos.x; p.z = P.pos.z; }
+    if (P.pos && from < 0 && this.real) {
+      // The save holds an offset from a body (real orbits move bodies while docked): ride with it from here.
+      const f = det.bodies.findIndex(b => b.id === P.frame);
+      this.real.setFrame(f > 0 ? f : 0); this.real.place(galaxyNow());
+      const fb = det.bodies[this.real.frame]; p.x = fb.x + P.pos.x; p.z = fb.z + P.pos.z;
+    } else if (P.pos && from < 0) { p.x = P.pos.x; p.z = P.pos.z; }
     else {
       // Arrive on the side of the system facing where we came from.
       const g = galaxy(); const a = from >= 0 ? Math.atan2(g[from].y - sys.y, g[from].x - sys.x) : this.rng.range(0, TAU);
       const d = this.jumpLimit() + 600;
       p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; p.rot = a + Math.PI; p.vx = Math.cos(p.rot) * st.speed; p.vz = Math.sin(p.rot) * st.speed;
     }
+    if (this.real) { this.real.updateFrame(p.x, p.z); this.real.place(galaxyNow()); this.shiftAll(-p.x, -p.z); }
     this.spawnWingmen();
     spawnStory(this); // first: required campaign ships must not lose their slots to ambient traffic
     this.populate();
@@ -328,15 +349,15 @@ export class Arena {
     s.combat.base = s.body.thrusters ? { ...s.body.thrusters } : null;
   }
 
-  private makeField(b: SysBody): void {
+  private makeField(b: SysBody, cx = 0, cz = 0): void {
     const r = new RNG(b.seed);
     const gone = P.depleted[b.id] || 0;
     const n = Math.max(4, 24 - gone);
     for (let i = 0; i < n; i++) {
       const a = r.range(0, TAU), d = r.range(170, 900), rad = r.range(10, 34);
-      const id = ROID_ID_BASE + this.roids.length;
+      const id = ROID_ID_BASE + this.roidSeq++;
       const body = new Body({ id, radius: rad, hullMass: 1e7 });
-      const o: SimRoid = { id, x: 0, z: 0, ox: Math.cos(a) * d, oz: Math.sin(a) * d, field: b, r: rad, hp: rad * 9, type: b.sub, acc: 0, spin: r.range(-0.4, 0.4), dead: false, body };
+      const o: SimRoid = { id, x: 0, z: 0, ox: cx + Math.cos(a) * d, oz: cz + Math.sin(a) * d, field: b, r: rad, hp: rad * 9, type: b.sub, acc: 0, spin: r.range(-0.4, 0.4), dead: false, body };
       o.x = body.x = body.px = b.x + o.ox; o.z = body.y = body.py = b.z + o.oz;
       this.roids.push(o); this.entities.set(id, o); this.sim.addBody(body);
     }
@@ -413,7 +434,9 @@ export class Arena {
 
   private removeShip(s: SimShip): void { s.dead = true; s.body.alive = false; this.entities.delete(s.id); this.ships = this.ships.filter(x => x !== s); this.bodiesDirty = true; }
 
-  jumpLimit(): number { return jumpLimitFor(this.det.sys.star.radius); }
+  jumpLimit(): number { return this.real ? this.real.jumpLimit() : jumpLimitFor(this.det.sys.star.radius); }
+  /** Distance from the primary star (gu). The legacy layout keeps the star at the origin; the real one moves it with the frame. */
+  starDist(x: number, z: number): number { const s = this.det.bodies[0]; return Math.hypot(x - s.x, z - s.z); }
 
   // ------------------------------------------------------------ NPC population
 
@@ -454,14 +477,30 @@ export class Arena {
 
   private pickDest(s: SimShip): void {
     const ai = s.ai!;
-    ai.dest = pickDestination(ai.role, this.det.bodies, this.rng);
+    ai.dest = pickDestination(ai.role, this.real ? this.localBodies(s.x, s.z) : this.det.bodies, this.rng);
     ai.state = ai.dest ? 'travel' : 'leave';
+  }
+
+  /** Real layout: the bodies within LOCAL_GU of (x, z), where traffic spawns and travels (the rest is a cruise away). */
+  private localBodies(x: number, z: number): SysBody[] {
+    return this.det.bodies.filter(b => b.kind !== 'star' && Math.hypot(b.x - x, b.z - z) - b.radius < LOCAL_GU);
+  }
+  /** Real layout: a point around the player, as if dropping out of cruise nearby (gu). */
+  private aroundPlayer(lo: number, hi: number): [number, number] {
+    const p = this.player, a = this.rng.range(0, TAU), d = this.rng.range(lo, hi);
+    return [p.x + Math.cos(a) * d, p.z + Math.sin(a) * d];
   }
 
   private populate(): void {
     const sys = this.det.sys; const r = this.rng; const f = trafficFaction(sys.id);
-    const bodies = this.det.bodies.filter(b => b.kind !== 'star');
-    const near = (b: SysBody) => [b.x + r.range(-1500, 1500), b.z + r.range(-1500, 1500)];
+    const local = this.real ? this.localBodies(this.player.x, this.player.z) : null;
+    const bodies = local ?? this.det.bodies.filter(b => b.kind !== 'star');
+    // Real layout: just off a body's surface, or around the player in open space.
+    const near = (b: SysBody | undefined): [number, number] => {
+      if (!this.real) return [b!.x + r.range(-1500, 1500), b!.z + r.range(-1500, 1500)];
+      if (!b) return this.aroundPlayer(2500, 8000);
+      const a = r.range(0, TAU), d = b.radius + r.range(200, 1500); return [b.x + Math.cos(a) * d, b.z + Math.sin(a) * d];
+    };
     const room = () => this.ships.length < this.budgets.maxShips;
     const spawn = (role: AIRole, fac: string, x: number, z: number) => { if (room()) this.spawn(role, fac, x, z); };
     const pirateSys = !!FACTION[f]?.pirate;
@@ -470,7 +509,7 @@ export class Arena {
       for (let i = 0; i < nT; i++) { const [x, z] = near(r.pick(bodies)); spawn('trader', r.chance(0.7) ? f : r.pick(['independent', 'combine', 'drift']), x, z); }
       const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (securityOf(sys.id) < SECURITY.extraPatrolBelow ? 1 : 0));
       for (let i = 0; i < nP; i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', f, x, z); }
-      const fields = bodies.filter(b => b.kind === 'field');
+      const fields = bodies.filter(b => b.kind === 'field' && !this.real);
       for (let i = 0; i < Math.min(3, fields.length); i++) { const [x, z] = near(r.pick(fields)); spawn('miner', r.chance(0.5) ? f : 'drift', x, z); }
     }
     const mean = preplacedMeanOf(sys.id), sec = securityOf(sys.id);
@@ -507,8 +546,9 @@ export class Arena {
   private spawnMissionTargets(): void {
     for (const m of P.missions) {
       if (m.type !== 'bounty' || m.done || m.destSys !== P.sys || m.deadline < gameDay()) continue;
-      const b = this.rng.pick(this.det.bodies.filter(x => x.kind !== 'star'));
-      const s = this.spawn('pirate', 'redwake', b.x + 900, b.z + 900, SHIP[m.targetShip!]);
+      const b = this.rng.pick(this.det.bodies.filter(x => x.kind !== 'star' && (!this.real || x.kind !== 'field')));
+      const off = this.real ? b.radius + 900 : 900;
+      const s = this.spawn('pirate', 'redwake', b.x + off, b.z + off, SHIP[m.targetShip!]);
       s.missionId = m.id; s.bounty = 0; s.hull *= 1.3;
       s.name = m.targetName!;
     }
@@ -563,7 +603,7 @@ export class Arena {
   /** One fixed step. */
   step(dt: number = SIM_DT): void {
     P.clock += dt;
-    updateOrbits(this.det, P.clock);
+    if (this.real) this.placeReal(); else updateOrbits(this.det, P.clock);
     this.sensors.step(dt);
     if (this.sim.tick % SENSE_TICKS === 0) this.senseNow();
     this.beginHostility();
@@ -578,6 +618,7 @@ export class Arena {
     if (this.vx0.length < n) { this.vx0 = new Float64Array(n * 2); this.vy0 = new Float64Array(n * 2); }
     for (let i = 0; i < n; i++) { this.vx0[i] = this.ships[i].vx; this.vy0[i] = this.ships[i].vz; }
     this.sim.step(dt);
+    if (this.real) this.afterPhysicsReal();
     this.afterPhysics(dt);
     this.updatePickups(dt);
     for (const s of this.ships) if (s.dead) { s.body.alive = false; this.entities.delete(s.id); }
@@ -588,11 +629,82 @@ export class Arena {
     if (this.sim.tick % STORY_TICKS === 0) storyStep(this);
     boardingStep(this, dt); // docking clamp (design 8.2, arenaBoarding.ts)
     this.updateContext();
-    if (P.pos) { P.pos.x = this.player.x; P.pos.z = this.player.z; } else P.pos = { x: this.player.x, z: this.player.z };
+    if (this.real) { const sp = this.real.savePos(this.player.x, this.player.z); P.pos = sp.pos; P.frame = sp.frame; }
+    else if (P.pos) { P.pos.x = this.player.x; P.pos.z = this.player.z; } else P.pos = { x: this.player.x, z: this.player.z };
     P.hull = this.player.hull;
     for (const s of this.ships) if (s.wing) { const w = findWing(s.wing.id); if (w && !s.dead) w.hull = Math.max(1, s.hull); }
     if (++this.stepNo % 6 === 0) this.emitFlightState();
     if (this.cruise !== this.lastCruise) { this.lastCruise = this.cruise; bus.emit('cruiseChanged', { on: this.cruise }); }
+  }
+
+  // ------------------------------------------------------------ real layout (ISL-63, arenaReal.ts)
+
+  /** Bodies to galaxy time, then NPCs ride with the body they are nearest (a station's traffic keeps up with its orbit). */
+  private placeReal(): void {
+    const rs = this.real!; rs.place(galaxyNow());
+    const reassign = this.sim.tick % 60 === 0;
+    for (const s of this.ships) {
+      if (s.isPlayer || s.wing || s.dead) continue;
+      if (s.ref < 0 || reassign) s.ref = rs.nearest(s.x, s.z);
+      const [dx, dz] = rs.moved(s.ref); if (!dx && !dz) continue;
+      const b = s.body; b.x += dx; b.px += dx; b.y += dz; b.py += dz;
+    }
+  }
+
+  /** After physics: the cruise move, the frame, the floating origin, traffic that cruised off, and belt rocks. */
+  private afterPhysicsReal(): void {
+    const rs = this.real!, p = this.player;
+    if (this.cruiseMove) {
+      const [dx, dz] = this.cruiseMove; this.cruiseMove = null;
+      const b = p.body; b.x = b.px + dx; b.y = b.py + dz;
+      // Formation wingmen cruise with you.
+      for (const s of this.ships) if (s.wing && s !== p && !s.dead) { const w = s.body; w.x += dx; w.px += dx; w.y += dz; w.py += dz; s.wing.hx += dx; s.wing.hz += dz; }
+    }
+    rs.updateFrame(p.x, p.z);
+    if (p.x * p.x + p.z * p.z > REBASE_GU * REBASE_GU) this.shiftAll(-p.x, -p.z);
+    for (const s of this.ships) {
+      if (s.isPlayer || s.wing || s.dead || s.story || s.missionId || (s.law && s.hunt)) continue;
+      const d2 = (s.x - p.x) ** 2 + (s.z - p.z) ** 2;
+      if (d2 > DESPAWN_GU * DESPAWN_GU) { s.dead = true; this.bodiesDirty = true; }
+      else if (s.ai?.state === 'leave' && d2 > 6000 * 6000) { this.flash(s.x, s.z, 0x9fd0ff, 160); s.dead = true; this.bodiesDirty = true; }
+    }
+    this.realRocks();
+  }
+
+  /**
+   * Floating origin: moves every arena position by (dx, dz) (bodies, ships, rocks, shots, debris, countermeasures,
+   * pickups, effects, wingman holds), so nothing the renderer or the spatial hash touches strays far from (0, 0).
+   */
+  shiftAll(dx: number, dz: number): void {
+    this.real?.shift(dx, dz);
+    for (const b of this.sim.bodies) { b.x += dx; b.px += dx; b.y += dz; b.py += dz; }
+    for (const a of this.missiles) if (!a.m.alive) { const b = a.m.body; b.x += dx; b.px += dx; b.y += dz; b.py += dz; }
+    for (const pool of [this.sim.projectiles, this.debris.pool]) for (let i = 0; i < pool.count; i++) { pool.x[i] += dx; pool.px[i] += dx; pool.y[i] += dz; pool.py[i] += dz; }
+    for (let i = 0; i < this.cms.count; i++) { this.cms.x[i] += dx; this.cms.y[i] += dz; }
+    for (const o of this.roids) { o.x += dx; o.z += dz; }
+    for (const k of this.pickups) { k.x += dx; k.z += dz; }
+    for (const f of this.fx) { f.x += dx; f.z += dz; }
+    for (const s of this.ships) if (s.wing) { s.wing.hx += dx; s.wing.hz += dz; }
+    this.sensors.shift(dx, dz); // first: a track may hold a wreck object itself, and copies it before the wrecks move
+    for (const w of this.wrecks) { w.x += dx; w.z += dz; }
+    if (this.wp) { this.wp.x += dx; this.wp.z += dz; }
+  }
+
+  /** Mineable rocks of a belt's dense patch spawn around you while you are inside it, and go when you leave. */
+  private rockPatch: SysBody | null = null; private rockX = 0; private rockZ = 0;
+  private realRocks(): void {
+    const p = this.player;
+    let inside: SysBody | null = null;
+    for (const b of this.det.bodies) if (b.kind === 'field' && surfaceGu(b as RealGameBody, p.x, p.z) < 0) { inside = b; break; }
+    const far = (p.x - this.rockX) ** 2 + (p.z - this.rockZ) ** 2 > 8000 * 8000;
+    if (inside === this.rockPatch && !(inside && far)) return;
+    for (const o of this.roids) { o.dead = true; o.body.alive = false; this.entities.delete(o.id); }
+    this.roids = []; this.bodiesDirty = true; this.rockPatch = inside;
+    if (!inside) return;
+    // Centre the cluster a little ahead of the ship, offsets relative to the patch so the rocks ride with it.
+    const ax = p.x + Math.cos(p.rot) * 400, az = p.z + Math.sin(p.rot) * 400;
+    this.rockX = ax; this.rockZ = az;
+    this.makeField(inside, ax - inside.x, az - inside.z);
   }
 
   /** Telemetry for presentation (audio engine loops, adaptive music, haptics). Read-only: no RNG, no sim state touched. */
@@ -608,7 +720,7 @@ export class Arena {
       if (s === p || s.dead || this.hostile(p, s)) continue;
       const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2; if (d < nd) { nd = d; nearShipFaction = s.faction; }
     }
-    const star = this.det.bodies[0], sd = Math.hypot(p.x, p.z);
+    const star = this.det.bodies[0], sd = this.starDist(p.x, p.z);
     const state: FlightState = {
       throttle: p.thrust, speed: Math.hypot(p.vx, p.vz), speedMax: this.maxSpeed(p), cruiseF: p.cruiseF, afterburn: this.input.up && p.thrust >= 1,
       hullFrac: clamp(p.hull / st.hullMax, 0, 1), shieldFrac: st.shieldMax > 0 ? clamp(p.shield / st.shieldMax, 0, 1) : 0,
@@ -657,7 +769,8 @@ export class Arena {
         const a = r.range(0, TAU), d = this.jumpLimit() + r.range(0, 3000);
         const pir = !!FACTION[tf].pirate;
         const role = pir ? 'pirate' : r.chance(0.65) ? 'trader' : r.chance(0.6) ? 'patrol' : 'miner';
-        const [sx, sz] = role === 'pirate' && this.sinceArrival < SECURITY.graceS ? this.clearOfArrival(Math.cos(a) * d, Math.sin(a) * d) : [Math.cos(a) * d, Math.sin(a) * d];
+        const [bx, bz] = this.real ? this.aroundPlayer(5000, 9000) : [Math.cos(a) * d, Math.sin(a) * d];
+        const [sx, sz] = role === 'pirate' && this.sinceArrival < SECURITY.graceS ? this.clearOfArrival(bx, bz) : [bx, bz];
         const s = this.spawn(role, pir || r.chance(0.75) ? tf : 'independent', sx, sz);
         this.flash(s.x, s.z, 0x9fd0ff, 120);
       }
@@ -742,9 +855,9 @@ export class Arena {
     p.energy = Math.min(st.ecap, p.energy + st.eregen * dt);
     if (st.repair > 0 && p.hull < st.hullMax) p.hull = Math.min(st.hullMax, p.hull + st.repair * dt);
     // star heat
-    const star = this.det.bodies[0]; const sd = Math.hypot(p.x, p.z);
+    const star = this.det.bodies[0]; const sd = this.starDist(p.x, p.z);
     if (sd < star.radius * 1.5) {
-      const dmg = (1 - sd / (star.radius * 1.5)) * 60 * this.det.sys.star.heat * (st.heat ? 0.25 / st.heat : 1) * dt;
+      const dmg = (1 - sd / (star.radius * 1.5)) * 60 * starOf(this.det.sys).heat * (st.heat ? 0.25 / st.heat : 1) * dt;
       this.damage(p, dmg, null, null);
       if (P.clock - this.heatToast > 4) { this.heatToast = P.clock; this.on.toast('Hull temperature critical: too close to the star'); }
     }
@@ -752,20 +865,28 @@ export class Arena {
 
     const manual = inp.jmag > 0.15 || inp.left || inp.right || inp.up;
     if (manual && this.autopilot) { this.autopilot = false; }
-    // cruise drive
-    if (this.cruise) {
-      const h = this.hostileNear(2200);
-      if (h) { this.cruise = false; this.on.toast('Cruise disrupted: hostile contact'); }
-      else if (!this.autopilot) for (const bd of this.det.bodies) if ((bd.x - p.x) ** 2 + (bd.z - p.z) ** 2 < (bd.radius + 500) ** 2 && p.cruiseF > 0.3) { this.cruise = false; this.on.toast(`Cruise disengaged near ${bd.name}`); break; }
+    if (this.real) {
+      // Real layout: the D2 cruise drive (arenaReal.ts) carries the ship between bodies; no guns while it does.
+      if (this.realCruise(p, dt)) { this.fireWeapons(p, false, false, null, dt); return; }
+    } else {
+      // cruise drive
+      if (this.cruise) {
+        const h = this.hostileNear(2200);
+        if (h) { this.cruise = false; this.on.toast('Cruise disrupted: hostile contact'); }
+        else if (!this.autopilot) for (const bd of this.det.bodies) if ((bd.x - p.x) ** 2 + (bd.z - p.z) ** 2 < (bd.radius + 500) ** 2 && p.cruiseF > 0.3) { this.cruise = false; this.on.toast(`Cruise disengaged near ${bd.name}`); break; }
+      }
+      p.cruiseF = clamp(p.cruiseF + (this.cruise ? 0.45 : -2.2) * dt, 0, 1);
     }
-    p.cruiseF = clamp(p.cruiseF + (this.cruise ? 0.45 : -2.2) * dt, 0, 1);
     const maxNow = this.maxSpeed(p);
 
     if (this.autopilot && this.nav) {
-      const n = this.nav; const stopR = n.kind === 'star' ? n.radius * 1.9 : n.kind === 'planet' || n.kind === 'moon' ? n.radius * 0.55 : n.radius + 90;
+      const n = this.nav;
+      const stopR = n.kind === 'star' ? n.radius * 1.9 : this.real ? (n.kind === 'field' ? n.radius * 0.9 : n.radius + 90) : n.kind === 'planet' || n.kind === 'moon' ? n.radius * 0.55 : n.radius + 90;
       const dx = n.x - p.x, dz = n.z - p.z, dist = Math.hypot(dx, dz) || 1;
-      if (dist > 4500 && !this.cruise && !this.hostileNear(2200)) this.cruise = true;
-      if (dist < stopR + 1600 + maxNow * 0.2 && this.cruise) this.cruise = false;
+      if (!this.real) {
+        if (dist > 4500 && !this.cruise && !this.hostileNear(2200)) this.cruise = true;
+        if (dist < stopR + 1600 + maxNow * 0.2 && this.cruise) this.cruise = false;
+      }
       if (dist < stopR + 40) { this.autopilot = false; p.vx *= 0.2; p.vz *= 0.2; this.on.toast(`Arrived: ${n.name}`); }
       else {
         const sp = Math.min(maxNow, (dist - stopR) * 0.75 + 25);
@@ -785,6 +906,43 @@ export class Arena {
     }
     if (inp.touchAim && (inp.fire || inp.fire2) && !this.target) this.acquireHostile();
     this.fireWeapons(p, inp.fire, inp.fire2, this.target && isShip(this.target) ? this.target : null, dt);
+  }
+
+  /** Distance (gu) from `s` to the nearest ship hostile to it, Infinity when there is none. */
+  private hostileDist(s: SimShip): number {
+    let bd = Infinity;
+    for (const o of this.ships) if (o !== s && !o.dead && this.hostile(s, o)) bd = Math.min(bd, (o.x - s.x) ** 2 + (o.z - s.z) ** 2);
+    return Math.sqrt(bd);
+  }
+
+  /**
+   * Real layout: the D2 cruise drive for the player. The autopilot takes it when the destination is further than
+   * AUTO_CRUISE_GU; the drive charges, carries the ship (moved after physics, see afterPhysicsReal) and drops out at the
+   * destination, near another body, or on a hostile contact. Returns true while the drive is moving the ship.
+   */
+  private realCruise(p: SimShip, dt: number): boolean {
+    const rs = this.real!, fin = p.body.input;
+    const hostileKm = this.hostileDist(p) * KM_PER_GU;
+    if (this.autopilot && this.nav && !this.cruise && !rs.cruising && surfaceGu(this.nav as RealGameBody, p.x, p.z) > AUTO_CRUISE_GU && hostileKm > ASTRO.cruiseInterdictKm) this.cruise = true;
+    if (this.cruise && !rs.cruising) { const ev = rs.engage(p.x, p.z, hostileKm); if (ev) { this.cruise = false; this.cruiseToast(ev); } }
+    else if (!this.cruise && rs.cruising) rs.stop();
+    if (!rs.cruising) { p.cruiseF = 0; return false; }
+    const dest = this.autopilot && this.nav ? this.nav as RealGameBody : null;
+    const r = rs.step(p.x, p.z, p.rot, dest, hostileKm, dt);
+    if (r.event && r.event !== 'engaged') { this.cruise = false; this.cruiseToast(r.event, dest); }
+    if (!r.dx && !r.dz) { p.cruiseF = 0; return false; }   // still charging
+    this.cruiseMove = [r.dx, r.dz];
+    p.cruiseF = rs.cruising ? 1 : 0;
+    if (dest) this.turnTo(p, Math.atan2(r.dz, r.dx), p.st.turn, dt); else this.turnToInput(p, dt, 0.5);
+    p.vx = Math.cos(p.rot) * p.st.speed; p.vz = Math.sin(p.rot) * p.st.speed; p.thrust = 1;
+    fin.assist = false; fin.throttle = 0; fin.strafe = 0;
+    return true;
+  }
+  private cruiseToast(ev: CruiseEvent, dest: RealGameBody | null = null): void {
+    const p = this.player, near = this.det.bodies[this.real!.nearest(p.x, p.z)];
+    const msg = ev === 'arrived' ? `Dropped out of cruise: ${dest?.name ?? near.name}` : ev === 'nearBody' ? `Cruise disengaged near ${near.name}`
+      : ev === 'massLock' ? 'Mass locked: fly clear of the station to charge the cruise drive' : ev === 'interdicted' ? 'Cruise disrupted: hostile contact' : '';
+    if (msg) this.on.toast(msg);
   }
 
   // ------------------------------------------------------------ AI
@@ -838,7 +996,7 @@ export class Arena {
       const sp = this.maxSpeed(s);
       this.steer(s, Math.cos(a) * sp, Math.sin(a) * sp, a, dt);
       this.fireWeapons(s, false, false, ai.tgt as SimShip | null, dt);
-      if (Math.hypot(s.x, s.z) > this.det.extent + 6000 || (ai.state === 'leave' && Math.hypot(s.x, s.z) > this.jumpLimit() + 2500 && s.cruiseF >= 0.45)) { this.flash(s.x, s.z, 0x9fd0ff, 160); s.dead = true; }
+      if (!this.real && (Math.hypot(s.x, s.z) > this.det.extent + 6000 || (ai.state === 'leave' && Math.hypot(s.x, s.z) > this.jumpLimit() + 2500 && s.cruiseF >= 0.45))) { this.flash(s.x, s.z, 0x9fd0ff, 160); s.dead = true; }
     } else if (ai.dest) {
       const b = ai.dest; const dx = b.x - s.x, dz = b.z - s.z, dist = Math.hypot(dx, dz) || 1; const stopR = b.radius + 120;
       s.cruiseF = clamp(s.cruiseF + (dist > 5000 && cruiseOK ? 0.4 : -2) * dt, 0, 0.6);
@@ -1009,7 +1167,8 @@ export class Arena {
     for (const b of this.det.bodies) { if (b.kind === 'star' || !b.sites.some(x => x.services.includes('fuel') || x.services.includes('market'))) continue; const d = (b.x - s.x) ** 2 + (b.z - s.z) ** 2; if (d < bd) { bd = d; best = b; } }
     if (!best) return false;
     const dx = best.x - s.x, dz = best.z - s.z, d = Math.hypot(dx, dz) || 1, stop = best.radius + 120;
-    if (d < stop + 60) { this.on.toast(`${s.name} docked at ${best.name}`); this.removeShip(s); return true; }
+    // On the real layout a port beyond the local bubble is reached on the cruise drive: the wingman is gone at once.
+    if (d < stop + 60 || (this.real && d > LOCAL_GU)) { this.on.toast(`${s.name} docked at ${best.name}`); this.removeShip(s); return true; }
     s.cruiseF = clamp(s.cruiseF + (d > 5000 ? 0.4 : -2) * dt, 0, 0.6);
     const sp = Math.min(this.maxSpeed(s), (d - stop) * 0.7 + 20);
     this.steer(s, dx / d * sp, dz / d * sp, Math.atan2(dz, dx), dt);
@@ -1818,7 +1977,7 @@ export class Arena {
     }
     const hop = this.nextHop();
     if (hop >= 0 && this.jumping <= 0) {
-      const far = Math.hypot(p.x, p.z) > this.jumpLimit();
+      const far = this.starDist(p.x, p.z) > this.jumpLimit();
       const fuel = P.fuel >= this.jumpCost();
       this.context = { label: 'JUMP', kind: far && fuel ? 'jump' : '', hint: !fuel ? 'No fuel: menu > Ship > Distress call' : !far ? 'Too close to star' : galaxy()[hop].name };
       return;
@@ -1894,7 +2053,7 @@ export class Arena {
     const hop = this.nextHop(); if (hop < 0 || this.jumping > 0) return;
     if (this.hostileNear(1200)) { this.on.toast('Cannot spool the jump drive under fire'); return; }
     bus.emit('jumpStart', {}); this.jumpWasEngaged = false;
-    this.jumpTo = hop; this.jumping = 3.2 * (1 - this.player.st.jump * 0.6); this.autopilot = false; this.cruise = false;
+    this.jumpTo = hop; this.jumping = 3.2 * (1 - this.player.st.jump * 0.6); this.autopilot = false; this.cruise = false; this.real?.stop();
     this.on.toast(`Jump drive spooling: ${galaxy()[hop].name}`);
   }
   private updateJump(dt: number): void {
@@ -1910,7 +2069,7 @@ export class Arena {
       syncWorld();
       awardSurvival();
       if (P.routeTo === P.sys) P.routeTo = null;
-      P.pos = null; this.on.loaded(P.sys, from); bus.emit('jumpArrived', { systemId: P.sys }); this.on.jumped(from);
+      P.pos = null; delete P.frame; this.on.loaded(P.sys, from); bus.emit('jumpArrived', { systemId: P.sys }); this.on.jumped(from);
     }
   }
 

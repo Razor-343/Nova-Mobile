@@ -6,7 +6,7 @@ import { validatePack } from '../../src/content/validate';
 import { CHARS, CAMPAIGN_FIXTURE, CODEX_FIXTURE, RIVALS_FIXTURE, CHAINS_FIXTURE, TEMPLATES_FIXTURE } from '../fixtures/story';
 
 const pack = (): ContentPack => JSON.parse(JSON.stringify({
-  ...BASE_PACK, chains: [...CHAINS_FIXTURE], characters: CHARS, campaign: CAMPAIGN_FIXTURE, codex: CODEX_FIXTURE, rivals: RIVALS_FIXTURE, chainTemplates: TEMPLATES_FIXTURE,
+  ...BASE_PACK, jobs: undefined, chains: [...CHAINS_FIXTURE], characters: CHARS, campaign: CAMPAIGN_FIXTURE, codex: CODEX_FIXTURE, rivals: RIVALS_FIXTURE, chainTemplates: TEMPLATES_FIXTURE,
 }));
 const errs = (p: ContentPack) => validatePack(p).errors;
 const mission = (p: ContentPack, id: string) => p.campaign.find(m => m.id === id)!;

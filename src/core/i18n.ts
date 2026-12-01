@@ -93,7 +93,7 @@ addLocale('en', {
   'menu.savingUnavailable': 'Saving is not available.',
   // site screens
   'site.tab.overview': 'Overview', 'site.tab.services': 'Services', 'site.tab.market': 'Market', 'site.tab.outfit': 'Outfitter',
-  'site.tab.shipyard': 'Shipyard', 'site.tab.storage': 'Storage', 'site.tab.crew': 'Crew', 'site.tab.missions': 'Missions', 'site.tab.bar': 'Cantina', 'site.tab.explore': 'Expedition',
+  'site.tab.shipyard': 'Shipyard', 'site.tab.storage': 'Storage', 'site.tab.base': 'Holding', 'site.tab.crew': 'Crew', 'site.tab.missions': 'Missions', 'site.tab.bar': 'Cantina', 'site.tab.explore': 'Expedition',
   'site.depart': 'Depart',
   'site.kind.city': 'Port city', 'site.kind.colony': 'Colony', 'site.kind.outpost': 'Outpost', 'site.kind.dig': 'Mining camp', 'site.kind.ruins': 'Precursor ruins', 'site.kind.wild': 'Unclaimed ground', 'site.kind.station': 'Station',
   'svc.market': 'Market', 'svc.outfit': 'Outfitter', 'svc.shipyard': 'Shipyard', 'svc.missions': 'Missions', 'svc.repair': 'Repairs', 'svc.fuel': 'Fuel', 'svc.bar': 'Cantina',
@@ -164,7 +164,7 @@ addLocale('en', {
   'rank.title': 'Pilot rank {n} of {max}', 'rank.xp': '{xp} / {next} XP', 'rank.max': 'Maximum rank', 'rank.titles': 'Titles',
   'rep.discount': 'Prices {pct}% lower', 'rep.markup': 'Prices {pct}% higher', 'rep.listPrice': 'List prices', 'rep.modules': 'Faction modules', 'rep.hulls': 'Faction hulls up to class {n}',
   'rep.missions': 'Faction contracts', 'rep.elite': 'Elite contracts', 'rep.title': 'Title: {title}', 'rep.next': 'At {tier} ({at})',
-  'menu.tab.skills': 'Skills', 'menu.tab.assets': 'Assets',
+  'menu.tab.skills': 'Skills', 'menu.tab.assets': 'Assets', 'menu.tab.jobs': 'Jobs', 'jobs.ready': '{n} ready', 'jobs.done': '{n} job(s) finished: collect them in the Jobs tab',
   // galaxy map and route autopilot (design 6.3)
   'route.none': 'No route plotted.', 'route.noFuel': 'Not enough fuel for the next jump.', 'route.done': 'Route complete.', 'route.off': 'Autopilot off.',
   'route.hostile': 'Hostile contact: the jump drive cannot spool.', 'route.jumpPoint': 'Jump point: {system}', 'route.engaged': 'Autopilot engaged.',
