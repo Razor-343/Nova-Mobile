@@ -57,7 +57,7 @@ export const PROBE = {
   /** Cruise speed as a fraction of c. Starshot's design goal is 0.2 c; the game flies them faster so a nearby dark system is charted in months, not years of real time. */
   beta: 0.9,
   /** A probe cannot be sent further than this (ly). */
-  maxLy: 14,
+  maxLy: 30,
   /** Survey value paid on collection, per body, in data. */
   dataPerBody: 3,
   /** Launched probes held at once. */

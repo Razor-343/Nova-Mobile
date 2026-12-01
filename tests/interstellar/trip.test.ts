@@ -229,9 +229,9 @@ describe('saves (AC9)', () => {
   const roundTrip = () => migrateSave(JSON.parse(JSON.stringify(P)));
   it('an old save without the interstellar fields loads untouched', () => { fresh(0); const p = roundTrip()!; expect(p.trip).toBeUndefined(); expect(p.deep).toBeUndefined(); expect(p.survey).toBeUndefined(); });
   it('a trip, a hold, probes and a dark system position survive a round trip', () => {
-    haulPilot(); const to = dark(0), q = quote('sublight', SYS(to), 'oort'); depart(q); survey().charted.push(to);
-    launchProbe(dark(1)); t += 10_000;
-    const p = roundTrip()!; expect(JSON.parse(JSON.stringify(p.trip))).toEqual(JSON.parse(JSON.stringify(P.trip))); expect(p.survey!.charted).toEqual([to]); expect(p.survey!.probes.length).toBe(1);
+    haulPilot(); const to = dark(0), q = quote('sublight', SYS(to), 'oort'); depart(q); survey().charted.push(dark(1));
+    const pr = to; expect(launchProbe(pr).msg, String(pr)).toMatch(/Probe launched/); t += 10_000;
+    const p = roundTrip()!; expect(JSON.parse(JSON.stringify(p.trip))).toEqual(JSON.parse(JSON.stringify(P.trip))); expect(p.survey!.charted).toEqual([dark(1)]); expect(p.survey!.probes.length).toBe(1);
     P.trip = undefined; P.sys = to; const at = roundTrip()!; expect(at.sys).toBe(to); // a dark system is a valid place to be saved in
   });
   it('a ship adrift in deep space is saved there', () => {
