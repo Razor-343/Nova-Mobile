@@ -19,7 +19,48 @@ async function frames(page: Page, ms: number) {
   }), ms);
 }
 
-let base180 = 6000; let idle180 = { p95: 0, n: 0 };
+/**
+ * Matched framing for the size gate (ISL-77, Technical Director ruling): the opening views differ in content (the 10k home world fills
+ * about half the screen, the 180 one shows its limb), and software GL pays per covered pixel. Both sizes are therefore also measured
+ * from the same pose relative to their home world (the trade hub's parent): MATCH_K radii from its centre, the world straight
+ * up-screen, so the disc's angular size and place on screen are the same at both sizes. The opening view is still logged.
+ */
+const MATCH_K = 2;
+const poseAtHomeWorld = (page: Page) => page.evaluate(k => {
+  const w = (window as any).__game.world, pl = w.player, bs = w.det.bodies as any[];
+  const hub = bs.find(b => b.sub === 'tradehub'); let b = hub && bs[hub.parent];
+  if (!b || (b.kind !== 'planet' && b.kind !== 'moon')) b = bs.filter(x => x.kind === 'planet').sort((x, y) => y.radius - x.radius)[0];
+  pl.x = b.x; pl.z = b.z + b.radius * k; pl.vx = 0; pl.vz = 0;
+  return { id: b.id as string, sub: b.sub as string, radius: Math.round(b.radius) };
+}, MATCH_K);
+/** Waits until the camera's height and lean toward a world stop easing (they step on capped render dt, so this counts frames, not ms). */
+const cameraSettled = async (page: Page) => { await page.evaluate(() => { delete (window as any).__camPrev; }); await page.waitForFunction(() => {
+  const w = (window as any).__game.world, g = window as any, s = [w.camHNow as number, w.lean[0] as number], p = g.__camPrev as number[] | undefined;
+  g.__camPrev = s; g.__camN = p ? (g.__camN ?? 0) + 1 : 0;
+  const still = !!p && Math.abs(s[0] - p[0]) <= s[0] * 0.002 && Math.abs(s[1] - p[1]) <= 0.002;
+  if (!still) g.__camN = 0;
+  return g.__camN >= 10;
+}, undefined, { polling: 'raf', timeout: 180_000 }); };
+/** Fraction of the screen covered by the largest sphere (star, planet, moon), by casting a ray grid from the live camera. */
+const largestCoverage = (page: Page) => page.evaluate(() => {
+  const w = (window as any).__game.world, cam = w.camera, o = cam.position, bs = w.det.bodies as any[];
+  const GX = 40, GY = 88, hits = new Array(bs.length).fill(0);
+  for (let i = 0; i < GX; i++) for (let j = 0; j < GY; j++) {
+    const v = o.clone().set((i + 0.5) / GX * 2 - 1, (j + 0.5) / GY * 2 - 1, 0.5).unproject(cam).sub(o).normalize();
+    let best = Infinity, bi = -1;
+    bs.forEach((b, k) => {
+      if (b.kind !== 'star' && b.kind !== 'planet' && b.kind !== 'moon') return;
+      const cx = b.x - o.x, cy = w.bodyY(b) - o.y, cz = b.z - o.z, t = cx * v.x + cy * v.y + cz * v.z, d2 = cx * cx + cy * cy + cz * cz - t * t;
+      if (d2 > b.radius * b.radius) return;
+      const th = t - Math.sqrt(b.radius * b.radius - d2); if (th > 0 && th < best) { best = th; bi = k; }
+    });
+    if (bi >= 0) hits[bi]++;
+  }
+  let m = -1; hits.forEach((h, k) => { if (m < 0 || h > hits[m]) m = k; });
+  return { frac: Math.round(hits[m] / (GX * GY) * 1000) / 1000, body: hits[m] ? bs[m].id as string : null };
+});
+
+let base180 = 6000; let matched180 = { p95: 0, n: 0 }; let cover180 = 0;
 /** 200 jumps (~50 h) warm the caches up; the second 200 must run flat. */
 const JUMPS = 400;
 const GPU_BUDGET_MB = 150; // design 11.1, Low/Medium
@@ -40,7 +81,10 @@ for (const size of SIZES) {
     const newGameMs = Date.now() - t0;
     await page.waitForTimeout(800);
     const heapPlay = await heapMB(cdp);
-    const idle = await frames(page, 3000); if (size === 180) idle180 = idle;
+    const idle = await frames(page, 3000); await cameraSettled(page); const openCover = await largestCoverage(page);
+    const home = await poseAtHomeWorld(page); await cameraSettled(page);
+    const cover = await largestCoverage(page); const matched = await frames(page, 3000);
+    if (size === 180) { matched180 = matched; cover180 = cover.frac; }
 
     // Map open: a click on the radial's map button to the first drawn frame (synchronous in the handler).
     await page.locator('#menu-btn').click(); await page.waitForTimeout(350);
@@ -98,7 +142,7 @@ for (const size of SIZES) {
     await page.waitForTimeout(800);
     const idleAfter = await frames(page, 3000);
     const gpu = await page.evaluate(() => { const c = (window as any).__game.world.gpuCounts(); return { geometries: c.geometries, textures: c.textures }; });
-    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu };
+    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu };
     console.log('PERF ' + JSON.stringify(row));
     expect(errors).toEqual([]);
     // Budgets (design 11.1 sets GPU memory <= 150 MB and 60 fps; it gives no JS heap or map-open figure, so these are this task's own
@@ -118,7 +162,11 @@ for (const size of SIZES) {
     // Frame time. 60 fps on a phone cannot be proven on software GL, so what is gated is what the galaxy could change: the idle frame stays
     // in the 180 baseline's class, and does not degrade over the soak. Absolute p95 is printed in PERF as a regression reference only.
     // A runner that cannot render 20 frames in 3 s (a loaded box with software GL) has no meaningful p95, so the gate applies only when it can.
-    if (size !== 180 && idle.n >= 20 && idle180.n >= 20) expect(idle.p95, 'idle frame p95 vs the 180 baseline').toBeLessThan(idle180.p95 * 1.25 + 8);
+    // The size gate compares the matched-framing frames (MATCH_K above), and checks that the framing really matched: the largest body's
+    // screen coverage at both sizes within 10 points, and the home world actually on screen. The opening-view p95 is in PERF, not gated.
+    expect(cover.frac, 'largest body screen coverage at the matched pose').toBeGreaterThan(0.2);
+    if (size !== 180 && matched180.n > 0) expect(Math.abs(cover.frac - cover180), 'largest body coverage, matched pose, vs the 180 run').toBeLessThanOrEqual(0.1);
+    if (size !== 180 && matched.n >= 20 && matched180.n >= 20) expect(matched.p95, 'idle frame p95 vs the 180 baseline').toBeLessThan(matched180.p95 * 1.25 + 8);
     if (idle.n >= 20 && idleAfter.n >= 20) expect(idleAfter.p95, 'idle frame p95 after the soak vs before').toBeLessThan(idle.p95 * 1.25 + 8);
     // Design 11.1's 6 s is cold start to title, not New Game to world, so it is not the reference here. New game must stay in the same
     // class as the 180 path; software GL on shared CI runners swings it 2x, so the gate is relative to the 180 baseline of this session:
