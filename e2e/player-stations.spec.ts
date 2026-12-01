@@ -9,6 +9,17 @@ const URL = `http://localhost:${PORT}/?debug`;
 const OUT = 'docs/screenshots/isl-120';
 test.beforeEach(async ({ page }) => { await page.addInitScript(() => { try { localStorage.setItem('driftline.settings.quality', 'low'); } catch { /* ignore */ } }); });
 
+/** Frame intervals over `ms` from requestAnimationFrame (the galaxy-scale sampler), plus the scene's own CPU frame time (update +
+ *  render, `world.stats.frameMs`, smoothed) at the end. */
+async function frames(page: Page, ms: number) {
+  return page.evaluate(ms => new Promise<{ p95: number; n: number; renderMs: number }>(res => {
+    const d: number[] = []; let last = performance.now(); const end = last + ms;
+    const f = (t: number) => { d.push(t - last); last = t; if (t < end) requestAnimationFrame(f); else { d.shift(); d.sort((a, b) => a - b); res({ p95: d[Math.floor(d.length * 0.95)] ?? 0, n: d.length, renderMs: (window as any).__game.world.stats.frameMs }); } };
+    requestAnimationFrame(f);
+  }), ms);
+}
+const r1 = (x: number) => Math.round(x * 10) / 10;
+
 async function start(page: Page) { await page.goto(URL); await page.getByText('Skip tutorial').click(); await page.waitForFunction(() => (window as any).__game); }
 
 /** Loads the first quiet, unpirated system with a claimable rocky world, and parks beside it. Returns its body id. */
@@ -139,12 +150,20 @@ test('8 stations x 12 modules in one view stay inside the busiest-scene budgets,
   expect(inView, 'stations on screen').toBe(8);
   const keys0 = await page.evaluate(() => { const w = (window as any).__game.world; return w.det.bodies.map((b: any, i: number) => b.holding ? w.bodyMesh[i].userData.key : null).filter(Boolean); });
   expect(keys0).toHaveLength(8);
-  const calls: number[] = [], tris: number[] = [], ms: number[] = [];
+  const calls: number[] = [], tris: number[] = [];
   for (let i = 0; i < 12; i++) {
     await page.waitForTimeout(250);
-    const s = await page.evaluate(() => { const w = (window as any).__game.world; return { c: w.stats.calls, t: w.stats.triangles, ms: w.stats.frameMs }; });
-    calls.push(s.c); tris.push(s.t); ms.push(s.ms);
+    const s = await page.evaluate(() => { const w = (window as any).__game.world; return { c: w.stats.calls, t: w.stats.triangles }; });
+    calls.push(s.c); tris.push(s.t);
   }
+  // Frame time, A/B in the same view: the eight station meshes hidden (baseline), then shown. Same gate as galaxy-scale: p95 within
+  // 1.25x + 8 ms of the baseline, applied when the runner renders at least 20 frames in 3 s (software GL on a loaded box may not).
+  // The scene's own CPU frame time is gated the same way; it is not capped by vsync, so it catches a slow scene a 60 fps cap would hide.
+  const showStations = (on: boolean) => page.evaluate(on => { const w = (window as any).__game.world; for (const m of w.bodyMesh) if (m?.userData.player) m.visible = on; }, on);
+  await showStations(false); await page.waitForTimeout(500);
+  const base = await frames(page, 3000);
+  await showStations(true); await page.waitForTimeout(500);
+  const loaded = await frames(page, 3000);
   await page.screenshot({ path: `${OUT}/eight-stations.png` });
   // a day passes (the holdings version moves) with no module change: no station is rebuilt
   const rebuilt = await page.evaluate(async () => {
@@ -152,10 +171,15 @@ test('8 stations x 12 modules in one view stay inside the busiest-scene budgets,
     (await import('/src/sim/game/bases.ts')).touchBases(); await new Promise(r => setTimeout(r, 300));
     return w.bodyMesh.filter((m: any) => m.userData.player).filter((m: any, i: number) => m.userData.spin.children[0].geometry !== before[i]).length;
   });
-  const report = { stations: 8, modules: 12, maxCalls: Math.max(...calls), maxTriangles: Math.max(...tris), frameMs: ms[ms.length - 1] };
+  const report = { stations: 8, modules: 12, maxCalls: Math.max(...calls), maxTriangles: Math.max(...tris),
+    frameP95Ms: { hidden: r1(base.p95), shown: r1(loaded.p95), frames: [base.n, loaded.n] }, sceneFrameMs: { hidden: r1(base.renderMs), shown: r1(loaded.renderMs) } };
   console.log('PLAYER STATIONS SCENE', JSON.stringify(report));
   expect(rebuilt).toBe(0);
   expect(report.maxCalls).toBeLessThanOrEqual(150);
   expect(report.maxTriangles).toBeLessThanOrEqual(400_000);
+  if (base.n >= 20 && loaded.n >= 20) {
+    expect(loaded.p95, 'frame p95 with the 8 stations vs without').toBeLessThan(base.p95 * 1.25 + 8);
+    expect(loaded.renderMs, 'scene frame time with the 8 stations vs without').toBeLessThan(base.renderMs * 1.25 + 4);
+  }
   expect(errors).toEqual([]);
 });
