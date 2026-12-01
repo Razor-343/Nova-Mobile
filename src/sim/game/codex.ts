@@ -7,6 +7,8 @@
 //   faction   key = faction id; first dealing = docking at one of its sites (bus `docked`)
 //   visit     key = the faction holding the system, `sys:<id>`, `gate` or `frontier`; fired on bus `jumpArrived`
 //             or a commodity id (first buy/sell) or a maker id (first part or hull bought from them)
+//   find      key = an anomaly contact id (content/data/exploration.ts) or `void-storm`; fired by exploration.investigate and the
+//             void-storm step (ISL-27)
 //   campaign  only through Effects.codex (story.applyEffects)
 import type { CodexEntry } from '../../content/schema';
 import { bus } from '../../core/events';
@@ -53,6 +55,8 @@ export function noteVisit(sysId: number): string[] {
   else if (g[sysId].faction === 'none') keys.push('frontier');
   return noteCodex('visit', keys);
 }
+/** A find: an anomaly was investigated (key = its contact id) or a void storm entered (key = 'void-storm'). */
+export const noteFind = (key: string): string[] => noteCodex('find', [key]);
 /** Grants any `start` entries the save lacks (content updates). */
 export const grantStartCodex = (): string[] => noteCodex('start', []);
 

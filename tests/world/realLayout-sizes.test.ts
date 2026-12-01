@@ -13,6 +13,9 @@ import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
 import { migrateSave } from '../../src/save/migrate';
 import { migrateSized } from '../../src/save/galaxySize';
 import type { RealDetail } from '../../src/sim/game/realDetail';
+import { claim, holdingSiteId } from '../../src/sim/game/bases';
+import { systemOwner } from '../../src/sim/game/war';
+import { FACTION } from '../../src/content/tables';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 afterEach(() => { setLayout('legacy'); setGalaxySize(LEGACY_SIZE); });
@@ -99,6 +102,23 @@ describe('real star systems at every galaxy size', () => {
     newPlayer('Old', 0);
     const legacy = migrateSized(JSON.parse(JSON.stringify(P)), migrateSave)!;
     expect(legacy.layout).toBeUndefined(); expect(legacy.galaxySize).toBeUndefined();
+  });
+
+  it('holdings on real bodies (structural ids) show as sites and survive a save (ISL-27 merge)', () => {
+    start(LEGACY_SIZE); P.credits = 1e9;
+    const pick = (ok: (id: string) => boolean) => { for (const s of galaxy()) {
+      if (FACTION[systemOwner(s.id)]?.pirate) continue;
+      const b = systemDetail(s.id).bodies.find(x => (x.kind === 'planet' || x.kind === 'moon') && ok(x.id) && !P.bases.list.some(h => h.body === x.id));
+      if (b) return b;
+    } throw new Error('no real body to claim'); };
+    for (const b of [pick(id => /:p\d+$/.test(id)), pick(id => /m\d+$/.test(id))]) {
+      const r = claim(b, 'orbit'); expect(r.ok, r.msg).toBe(true);
+      const h = P.bases.list[P.bases.list.length - 1];
+      expect(h.body).toBe(b.id); expect(Number.isInteger(Number(h.body.split(':')[1]))).toBe(false);
+      expect(findSite(holdingSiteId(h)), h.body).toBeTruthy();
+    }
+    const back = migrateSized(JSON.parse(JSON.stringify(P)), migrateSave)!;
+    expect(back.bases.list.map(h => h.body)).toEqual(P.bases.list.map(h => h.body));
   });
 
   it('station boards build on every real system, including ones with no planet or moon to survey', () => {

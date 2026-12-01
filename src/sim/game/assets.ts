@@ -11,6 +11,7 @@ import { securityOf } from './security';
 import { Site, allSites, findSite, galaxy, route, systemDetail } from './galaxy';
 import { P, addCargo, addCredits, cargoUsed, computeStats, installBlock, logLine, paxUsed, removeCargo, localPriceMul, unfitBlock } from './state';
 import { tradeQuote } from './economy';
+import { storageBonus } from './bases';
 import { recordTrade } from './market';
 import { pushNews } from './news';
 import { Wingman } from './living';
@@ -60,7 +61,7 @@ export function storageUsed(siteId: string): number {
   for (const s of parkedAt(siteId)) n += SHIP[s.ship].size * STORAGE.shipUnits;
   return n;
 }
-export function storageCapOf(siteId: string): number { const f = findSite(siteId); return f ? storageCap(f.site.kind) : STORAGE.defaultCap; }
+export function storageCapOf(siteId: string): number { const f = findSite(siteId); return (f ? storageCap(f.site.kind) : STORAGE.defaultCap) + storageBonus(siteId); }
 /** The quartermaster aboard the flown ship trims the rent. */
 const feeMul = (): number => crewFx(crewOn(FLAGSHIP)).storageFee;
 /** Rent per day at a site right now (0 while within the free capacity). */

@@ -17,7 +17,7 @@ export function assetsView(): string {
   const systems = [...new Map(all.locations.filter(l => l.sys !== null).map(l => [l.sys as number, l.title.split(',').pop()!.trim().replace(' (your position)', '')])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
   const chip = (on: boolean, label: string, a: string, v: string) => `<button class="${on ? 'on' : ''}" data-a="${a}" data-v="${esc(v)}">${esc(label)}</button>`;
   let h = `<div class="card"><div class="row"><span>Estimated total</span><b>${cr(all.total)}</b></div>
-    <div class="dim">Credits, ships, fittings, stored goods and cargo at resale value, less fines. Crew and outposts are listed but not valued.</div></div>
+    <div class="dim">Credits, ships, fittings, stored goods and cargo at resale value, less fines. Crew are listed but not valued; outposts and stations count half the cost of their built modules.</div></div>
     <div class="row"><input id="assetq" type="search" placeholder="Search assets, stations, systems" value="${esc(filter.q)}" aria-label="Search assets" style="flex:1">${btn('Search', 'asearch', '', 'sm')}</div>
     <nav class="chips" aria-label="Asset type">${KINDS.map(([k, n]) => chip(filter.kind === k, n, 'akind', k)).join('')}</nav>
     <nav class="chips" aria-label="Faction">${chip(!filter.faction, 'Any faction', 'afaction', '')}${factions.map(f => chip(filter.faction === f, FACTION[f].short, 'afaction', f)).join('')}</nav>

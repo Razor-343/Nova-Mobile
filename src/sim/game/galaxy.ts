@@ -4,6 +4,7 @@ import { ECON, COMMODITIES, COMMODITY, FACTION, GALAXY_SEED, registerMinors } fr
 import { ECON_SPREAD } from '../../content/data/commodities';
 import { WAR } from '../../content/data/world';
 import { depthFactor, depthValue, worldPriceFactor } from './market';
+import { overlayHoldings } from './bases'; // the player's own sites (ISL-27)
 import { claimants, controlOf, systemOwner } from './war';
 import { isReal, onLayoutChange } from './layout';
 import { realSystemDetail } from './realSites';
@@ -22,6 +23,8 @@ export interface Sys {
 export interface Site {
   id: string; name: string; kind: string; econ: string; services: string[]; tech: number; faction: string;
   desc: string; bodyIdx: number; sysId: number; fee: number; minRep: number;
+  /** Id of the player's holding this site is (ISL-27 outposts and stations, added by the bases overlay; never seeded). */
+  holding?: string;
 }
 
 export interface Body {
@@ -203,11 +206,12 @@ export function route(from: number, to: number): number[] {
  */
 export function systemDetail(id: number): SysDetail {
   const hit = detailCache.get(id);
-  if (hit) { if (detailCache.size > 1 && isScaled(galaxySize())) { detailCache.delete(id); detailCache.set(id, hit); } overlayOwner(hit); return hit; }
-  const det = generateDetail(id); overlayOwner(det);
+  if (hit) { if (detailCache.size > 1 && isScaled(galaxySize())) { detailCache.delete(id); detailCache.set(id, hit); } overlayOwner(hit); overlayHoldings(hit); return hit; }
+  const det = generateDetail(id); overlayOwner(det); overlayHoldings(det);
   if (isScaled(galaxySize()) && detailCache.size > DETAIL_CAP) { const old = detailCache.keys().next().value!; detailCache.delete(old); overlaid.delete(old); }
   return det;
 }
+
 
 /** Re-applies the owner overlay to `sysId` if its detail is cached (war.ts calls this whenever control changes). */
 export function refreshOwnership(sysId: number): void { const hit = detailCache.get(sysId); if (hit) overlayOwner(hit); }
@@ -427,12 +431,15 @@ export function hubStart(sysId: number): { frame: string; pos: { x: number; z: n
   const orb = bodies[hub.parent], dx = orb ? orb.x - hub.x : 0, dz = orb ? orb.z - hub.z : 0, d = Math.hypot(dx, dz);
   return { frame: hub.id, pos: d > 0 ? { x: dx / d * 273, z: dz / d * 273 } : { x: 250, z: 110 } };
 }
-export function findBody(bodyId: string): Body | null {
-  const [s, i] = bodyId.split(':').map(Number);
-  if (!galaxy()[s]) return null;
-  const bodies = systemDetail(s).bodies;
-  // Legacy ids are `sys:index`; real-layout ids are structural (`sys:p2m1`, ISL-63).
+/** The body `bodyId` among a system's `bodies`. Legacy ids are `sys:index`; real-layout ids are structural (`sys:p2m1`, ISL-63). */
+export function bodyIn(bodies: Body[], bodyId: string): Body | null {
+  const i = Number(bodyId.split(':')[1]);
   return (Number.isInteger(i) ? bodies[i] : bodies.find(b => b.id === bodyId)) || null;
+}
+export function findBody(bodyId: string): Body | null {
+  const s = Number(bodyId.split(':')[0]);
+  if (!galaxy()[s]) return null;
+  return bodyIn(systemDetail(s).bodies, bodyId);
 }
 
 // ---------------------------------------------------------------- economy

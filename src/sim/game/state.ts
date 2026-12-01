@@ -14,6 +14,7 @@ import { StoryState, storyDefaults, repCeiling } from './storyState';
 import { startCodex } from './storyContent';
 import { ClockState, bindClock, newClock, gameDay } from '../clock';
 import { AssetsState, assetsDefaults, crewFx, FLAGSHIP } from './holdings';
+import { BasesState, basesDefaults } from './baseTypes';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -69,6 +70,8 @@ export interface Player extends LivingState {
   story: StoryState;
   /** Save v8 (ISL-55): station storage, owned ships and crews (sim/game/assets.ts). */
   assets: AssetsState;
+  /** Save v10 (ISL-27): player outposts and stations (sim/game/bases.ts). */
+  bases: BasesState;
   /** ISL-63 (optional, no version bump): 'real' for games started on the real star-system layout; absent = legacy layout. */
   layout?: 'real';
   /** ISL-63, real layout only: id of the body `pos` is measured from (orbits move bodies while docked, so `pos` is relative). */
@@ -131,7 +134,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
     clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
-    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(),
+    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(), bases: basesDefaults(1),
   };
   bindClock(P.gclock);
   P.story.codex = startCodex();
@@ -141,7 +144,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 9;
+export const SAVE_VERSION = 10;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {
