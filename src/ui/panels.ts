@@ -20,6 +20,8 @@ import { exploreWhere, startExpedition } from '../sim/game/expedition';
 import { activeMissions, campaignExpedition, expeditionChain, expeditionOpen, objectiveView } from '../sim/game/campaign';
 import type { GameEvent, Outcome } from '../content/schema';
 import { systemOwner, controlOf } from '../sim/game/war';
+import { securityOf, bandOf, secText, BAND_COLOUR, BAND_LABEL } from '../sim/game/security';
+import { SECURITY } from '../content/data/security';
 import { legalStatus, payFine, bribe, buyFakeTransponder, startCustomsScan, resolveCustomsScan, CustomsScan, ScanOption } from '../sim/game/law';
 import { newsFor } from '../sim/game/news';
 import { insureShip, deathPayout, settleInsurance } from '../sim/game/insurance';
@@ -418,7 +420,7 @@ function tBar(): string {
   }
   if (best.text) tips.push(best.text);
   const g = galaxy(); const near = g[s.sysId].links.map(l => g[l]);
-  const wild = near.find(x => x.danger > 0.6); if (wild) tips.push(`"Stay sharp around ${wild.name}. Ships go in and the transponders stop."`);
+  const wild = near.find(x => securityOf(x.id) < 0); if (wild) tips.push(`"Stay sharp around ${wild.name}. Ships go in and the transponders stop."`);
   const ruins = near.concat(g[s.sysId]).find(x => systemDetail(x.id).bodies.some(b => b.sites.some(z => z.kind === 'ruins')));
   if (ruins) tips.push(`"There are old ruins somewhere in ${ruins.name}. The Covenant pays for anything carried out of them."`);
   tips.push(r.pick(['"A survey scanner pays for itself. Scan every rock you orbit and sell the data to a cartographer."', '"Gas giants are free fuel if you fit a scoop. Bring thermal plating or it costs you hull."',
@@ -645,12 +647,21 @@ function controlRow(id: number): string {
   const col = FACTION[owner] ? hex(FACTION[owner].color) : '#566070';
   return `<div class="row"><span>Control</span>${bar(c / 100, col)}<b>${Math.round(c)}%</b></div>${orig !== owner ? `<div class="row"><span>Formerly held by</span>${facTag(orig)}</div>` : ''}`;
 }
+/** Security number in its band colour (high-sec green, low-sec amber, null-sec red), with the band as a tooltip. */
+function secTag(id: number): string { const v = securityOf(id), b = bandOf(v); return `<b class="sec sec-${b}" style="color:${BAND_COLOUR[b]}" title="${BAND_LABEL[b]} space">${secText(v)}</b>`; }
+/** Warning line when the plotted route enters low-sec or null-sec space. */
+function routeSecWarn(legs: { to: number }[]): string {
+  const risky = legs.filter(l => securityOf(l.to) <= SECURITY.warnBelow); if (!risky.length) return '';
+  const worst = risky.reduce((m, l) => securityOf(l.to) < securityOf(m.to) ? l : m);
+  const g = galaxy(), v = securityOf(worst.to), b = bandOf(v);
+  return `<div class="warn">Route enters ${b === 'null' ? 'null-security' : 'low-security'} space: ${risky.length} of ${legs.length} jumps (lowest ${esc(g[worst.to].name)}, ${secText(v)}). Pirates are likely.</div>`;
+}
 function systemRender(): string {
   const w = app.world, det = w.det, p = w.player, sys = det.sys;
   const dist = (b: Body) => Math.hypot(b.x - p.x, b.z - p.z);
   const kindName = (b: Body) => b.kind === 'star' ? sys.star.cls : b.kind === 'station' ? STATION_TYPES[b.sub].name : b.kind === 'field' ? `Asteroid cluster (${b.sub})` : b.kind === 'derelict' ? 'Derelict' : PLANET_TYPES[b.sub].name;
   const rowFor = (b: Body, indent: boolean) => `<div class="card site ${indent ? 'ind' : ''} ${w.nav === b ? 'sel' : ''}"><div><b>${b.name}</b> ${b.sites.some(s => s.faction !== 'none') ? facTag(b.faction) : ''}<div class="dim">${kindName(b)} · ${fmt(dist(b))} u${b.sites.length ? ' · ' + b.sites.filter(s => s.kind !== 'wild').map(s => SITE_KIND[s.kind]).filter((v, i, a) => a.indexOf(v) === i).join(', ') : ''}</div></div>${b.kind === 'star' ? '' : btn('Set course', 'course', b.idx, 'sm pri')}</div>`;
-  let h = `<div class="card"><div class="row"><span>Star</span><b>${sys.star.cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Threat</span>${bar(sys.danger, sys.danger > 0.6 ? '#e04040' : sys.danger > 0.3 ? '#e0a040' : '#50c070')}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div></div>`;
+  let h = `<div class="card"><div class="row"><span>Star</span><b>${sys.star.cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Security</span>${secTag(sys.id)}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div></div>`;
   const known = (b: Body) => w.arena.bodyKnown(b);
   for (const b of det.bodies) { if (b.parent >= 0) continue; if (b.kind === 'star' || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && known(c)) h += rowFor(c, true); }
   h += contactRows(w);
@@ -683,13 +694,14 @@ function galaxyRender(): string {
   const chain = plan.legs.length ? `<div class="gchain"><b>${t('map.chain')}</b>${plan.legs.map(l => `<div class="leg${l.left < -1e-9 ? ' out' : ''}">${t('map.leg', { from: esc(g[l.from].name), to: esc(g[l.to].name), fuel: fx(l.fuel), left: fx(Math.max(0, l.left)) })}</div>`).join('')}</div>` : '';
   const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.jumps} jump${plan.jumps === 1 ? '' : 's'} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
   const targets = campaignTargets().filter(x => x.sys === s.id).map(x => `<div class="dim pay">${esc(x.title)}: ${esc(x.text)}</div>`).join('');
+  const secWarn = routeSecWarn(plan.legs);
   const short = plan.short > 0 ? `<div class="warn">${t('map.short', { n: fx(plan.short) })}</div>` : '';
   const bm = gopt.trade ? bestMargin(P.sys, P.day, 3, new Set(reachable(P.sys, cost, P.fuel).keys())) : null;
   const trade = gopt.trade ? `<div class="dim">${bm ? t('map.bestTrade', { good: esc(COMMODITY[bm.commodity].name), dest: esc(g[bm.toSys].name), gain: Math.round(bm.gain) }) : t('map.noTrade')}</div>` : '';
   const tog = (k: keyof typeof gopt, label: string) => `<button class="tg${gopt[k] ? ' on' : ''}" data-a="gopt" data-v="${k}" aria-pressed="${gopt[k]}">${label}</button>`;
   const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(s.name)}</b> ${facTag(systemOwner(s.id))} ${s.capital ? '<span class="tag">Capital</span>' : ''}${known ? `<span class="tag">Control ${Math.round(controlOf(s.id, systemOwner(s.id)))}%</span>` : ''}</div>
-    <div class="dim">${known ? `${s.star.cls} · tech ${s.tech} · threat ${s.danger > 0.6 ? 'high' : s.danger > 0.3 ? 'moderate' : 'low'}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
-    <div class="dim">${fuelLine}</div>${targets}${short}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
+    <div class="dim">Security ${secTag(s.id)} · ${known ? `${s.star.cls} · tech ${s.tech}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
+    <div class="dim">${fuelLine}</div>${targets}${short}${secWarn}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
     <div class="col r">${btn(P.routeTo === s.id ? t('map.routeSet') : t('map.plot'), 'plot', s.id, 'sm pri', here || P.routeTo === s.id ? ' ' : '')}${btn(t('map.autopilot'), 'autoroute', s.id, 'sm pri', plan.jumps ? (P.fuel < cost ? t('route.noFuel') : '') : ' ')}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>
     <div class="gopts">${tog('range', t('map.range'))}${tog('trade', t('map.trade'))}${tog('terr', t('map.territory'))}</div>`;
   return `<div class="panel"><header><div><h1>${t('map.title')}</h1><div class="sub">${t('map.hint')}</div></div><div class="cred">Day ${P.day}<small>Fuel ${fx(P.fuel)}/${fx(stats().fuelMax)}</small></div></header><div class="mapwrap"><canvas id="gmap"></canvas></div>${info}<footer>${btn('Close', 'close', '', 'big')}</footer></div>`;

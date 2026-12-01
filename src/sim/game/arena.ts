@@ -21,7 +21,9 @@ import type { AI, AIRole, Combatant } from './types';
 import { isHostile, canHit, resolveDamage, reactToHit, damageMul } from './combat';
 import { addXp, perkFx } from '../progression';
 import { XP, REP_HOSTILE_MAX } from '../../content/data/progression';
-import { pickHull, pirateMaxSize, pickDestination, acquireTarget } from './ai';
+import { pickHull, pickDestination, acquireTarget, combatStrength, pirateGrade, PirateGrade } from './ai';
+import { securityOf, bandOf, BAND_INDEX, ambushChanceOf, preplacedMeanOf } from './security';
+import { SECURITY } from '../../content/data/security';
 import { nextHop as routeNextHop, jumpLimitFor } from './navigation';
 import { Body, FlightInput, ThrusterSpec } from '../body';
 import { bodyDeltaV, deltaV } from '../flight';
@@ -41,7 +43,7 @@ import { MASS_SCALE } from '../../content/scale';
 import { FIRE_PRESETS, FirePreset, PRESET_INFO, predictPath, CombatView, MountView, OrdnanceView, RingView, ShipStatusView, TRAJECTORY_SECONDS } from '../combat/view';
 import {
   CombatMount, HULL_MJ, MAX_SHOT_RATE, MAX_SHOT_RATE_LOW, MountDef, ShipCombat, ShipCombatOptions, Shot, WEAPON_FAMILIES as FAMILIES,
-  AMMO_SWAP_S, LASER_PD_RETARGET, MIN_BURN_MJ, ammoFor, applyMunition, beamEnergyPerS, beamMJps, buildShipCombat, burnThroughMJ, mountsForModules,
+  AMMO_SWAP_S, LASER_PD_RETARGET, MIN_BURN_MJ, ammoFor, applyMunition, beamEnergyPerS, beamMJps, armourFor, buildShipCombat, burnThroughMJ, mountsForModules,
 } from './arenaCombat';
 import { decide, chooseAmmo, engagementOf, fits, worthEngaging, IncomingThreat, TacticalSelf, TacticalTarget } from '../ai/tactics';
 import { detect, IR, RADAR, EM, SensorEvent } from '../ai/sensors';
@@ -227,7 +229,7 @@ export class Arena {
   /** First detections per observer and sensor (A5 beat 1), oldest dropped past MAX_SENSOR_EVENTS. */
   sensorEvents: SensorEvent[] = [];
   combatStats: ArenaCombatStats = newCombatStats();
-  private nextId = 1; private spawnT = 4; private ambushT = 30;
+  private nextId = 1; private spawnT = 4; private ambushT: number = SECURITY.graceS; private sinceArrival = 0;
   private fullToast = 0; private heatToast = 0; private roidHitT = 0; private stepNo = 0; private beamMining = false; private lastCruise = false; private jumpWasEngaged = false; private tractoring = false;
   private readonly entities = new Map<number, SimShip | SimRoid>();
   private readonly missileById = new Map<number, ArenaMissile>();
@@ -283,7 +285,8 @@ export class Arena {
     this.populate();
     this.spawnLaw();
     this.spawnMissionTargets();
-    this.spawnT = 4; this.ambushT = 30;
+    this.spawnT = 4; this.ambushT = SECURITY.graceS; this.sinceArrival = 0;
+    if (from >= 0) { const sec = securityOf(sys.id), b = bandOf(sec); this.on.toast(`${b === 'high' ? 'High' : b === 'low' ? 'Low' : 'Null'}-security space: ${sec.toFixed(1)}`); }
     this.sensors.reset(); this.wrecks = []; this.wreckN = 0; this.navContact = null; this.wp = null; this.senseNow();
     setContactDistance(id => { const o = gatherObjects(this).find(x => x.contactId === id); return o ? Math.hypot(o.x - this.player.x, o.z - this.player.z) : null; });
   }
@@ -415,15 +418,37 @@ export class Arena {
 
   spawn(role: AIRole, faction: string, x: number, z: number, hull?: ShipDef): SimShip {
     const sys = this.det.sys;
-    const maxSize = role === 'pirate' ? pirateMaxSize(shipValue()) : 3;
-    const def = hull || pickHull(faction, role, maxSize, shipValue(), this.rng);
-    const mods = autoFit(def, Math.max(1, role === 'pirate' ? Math.ceil(sys.danger * 3) : sys.tech), this.rng.int(1, 1e9));
+    const grade = role === 'pirate' ? this.pirateGrade() : null;
+    const def = hull || pickHull(faction, role, grade ? grade.maxSize : 3, shipValue(), this.rng, grade?.maxCost);
+    // Ambient and ambush pirates are graded against the player's fit; scripted hulls keep the band's old tier.
+    const tier = !grade ? sys.tech : hull ? Math.max(1, Math.ceil((1 - securityOf(sys.id)) * 1.5)) : grade.tier;
+    const mods = autoFit(def, Math.max(1, Math.min(3, tier)), this.rng.int(1, 1e9), { gunsOnly: !!grade && !hull && grade.tier <= 1 });
+    const armour = grade && !hull ? this.gradedArmour(def, mods, grade.tier) : undefined;
     const f = FACTION[faction];
-    const s = this.makeShip(def, mods, faction, `${f.short} ${def.name}`, { role, state: 'travel', tgt: null, dest: null, think: this.rng.next(), leaveA: this.rng.range(0, TAU) });
+    const shown = grade && !hull ? { ...def, hull: Math.round(def.hull * (SECURITY.hullScale[tier - 1] ?? 1)) } : def; // graded pirates: structure scales with the tier
+    const s = this.makeShip(shown, mods, faction, `${f.short} ${def.name}`, { role, state: 'travel', tgt: null, dest: null, think: this.rng.next(), leaveA: this.rng.range(0, TAU) }, undefined, { armour });
     s.x = x; s.z = z; s.rot = this.rng.range(0, TAU);
     if (f.pirate) s.bounty = Math.round(def.cost * 0.04 + 300);
     this.pickDest(s);
     return s;
+  }
+
+  /** Hull size, module tier, cost ceiling and group size pirates here may have: the band's cap, scaled to what the player flies. */
+  private pirateGrade(): PirateGrade {
+    return pirateGrade(combatStrength(SHIP[P.ship], P.mods), BAND_INDEX[bandOf(securityOf(this.det.sys.id))]);
+  }
+  /** Plating of a graded pirate: thinner (and plain steel at tier 1) the weaker the player's ship, so a starter's guns can hurt it. */
+  private gradedArmour(def: ShipDef, mods: string[], tier: number): ArmourSpec {
+    const a = armourFor(def, mods, computeStats(def, mods)), k = SECURITY.armourScale[tier - 1] ?? 1;
+    const t = a.thicknessMm as readonly number[];
+    return { ...a, slopeDeg: tier <= 1 ? 0 : a.slopeDeg, material: tier <= 1 ? 'steel' : a.material, thicknessMm: [t[0] * k, t[1] * k, t[2] * k, t[3] * k] };
+  }
+  /** Pushes a spawn point out of weapons range of the player's arrival point (nothing hostile is pre-placed on top of you). */
+  private clearOfArrival(x: number, z: number): [number, number] {
+    const p = this.player, R = SECURITY.arrivalClearance; let dx = x - p.x, dz = z - p.z; const d = Math.hypot(dx, dz);
+    if (d >= R) return [x, z];
+    if (d < 1) { dx = 1; dz = 0; } else { dx /= d; dz /= d; }
+    return [p.x + dx * R, p.z + dz * R];
   }
 
   private pickDest(s: SimShip): void {
@@ -442,14 +467,15 @@ export class Arena {
     if (f !== 'none' && !pirateSys) {
       const nT = Math.max(1, Math.round((3 + sys.tech + (sys.capital ? 4 : 0)) * (isScaled(galaxySize()) ? 0.4 + 1.2 * sectorTraffic(sectorOf(sys.id), P.day) : 1)));
       for (let i = 0; i < nT; i++) { const [x, z] = near(r.pick(bodies)); spawn('trader', r.chance(0.7) ? f : r.pick(['independent', 'combine', 'drift']), x, z); }
-      const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (sys.danger > 0.3 ? 1 : 0));
+      const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (securityOf(sys.id) < SECURITY.extraPatrolBelow ? 1 : 0));
       for (let i = 0; i < nP; i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', f, x, z); }
       const fields = bodies.filter(b => b.kind === 'field');
       for (let i = 0; i < Math.min(3, fields.length); i++) { const [x, z] = near(r.pick(fields)); spawn('miner', r.chance(0.5) ? f : 'drift', x, z); }
     }
-    const nPir = pirateSys ? r.int(5, 8) : Math.round(sys.danger * r.range(0, 4));
-    const pf = pirateSys ? f : sys.danger > 0.6 && r.chance(0.3) ? 'ashen' : 'redwake';
-    for (let i = 0; i < nPir; i++) { const [x, z] = near(r.pick(bodies)); spawn('pirate', pf, x, z); }
+    const mean = preplacedMeanOf(sys.id), sec = securityOf(sys.id);
+    const nPir = pirateSys ? r.int(5, 8) : Math.floor(mean) + (r.chance(mean - Math.floor(mean)) ? 1 : 0);
+    const pf = pirateSys ? f : sec < -0.4 && r.chance(0.3) ? 'ashen' : 'redwake';
+    for (let i = 0; i < nPir; i++) { const [nx, nz] = near(r.pick(bodies)); const [x, z] = this.clearOfArrival(nx, nz); spawn('pirate', pf, x, z); }
     // Border wars: enemy raiders show up next to hostile territory.
     const g = galaxy(); const fe = FACTION[f];
     if (fe && !fe.pirate) for (const l of sys.links) { const of = trafficFaction(l); if (fe.enemies.includes(of) && !FACTION[of].pirate && r.chance(0.6)) { for (let i = 0; i < r.int(1, 3); i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', of, x, z); } } }
@@ -622,7 +648,7 @@ export class Arena {
 
   private spawnTick(dt: number): void {
     const sys = this.det.sys, r = this.rng, p = this.player, tf = trafficFaction(sys.id);
-    this.spawnT -= dt;
+    this.spawnT -= dt; this.sinceArrival += dt;
     if (this.spawnT <= 0) {
       this.spawnT = r.range(10, 22);
       const cap = Math.min(this.budgets.maxShips, tf === 'none' ? 3 : 10 + sys.tech * 2);
@@ -630,7 +656,8 @@ export class Arena {
         const a = r.range(0, TAU), d = this.jumpLimit() + r.range(0, 3000);
         const pir = !!FACTION[tf].pirate;
         const role = pir ? 'pirate' : r.chance(0.65) ? 'trader' : r.chance(0.6) ? 'patrol' : 'miner';
-        const s = this.spawn(role, pir || r.chance(0.75) ? tf : 'independent', Math.cos(a) * d, Math.sin(a) * d);
+        const [sx, sz] = role === 'pirate' && this.sinceArrival < SECURITY.graceS ? this.clearOfArrival(Math.cos(a) * d, Math.sin(a) * d) : [Math.cos(a) * d, Math.sin(a) * d];
+        const s = this.spawn(role, pir || r.chance(0.75) ? tf : 'independent', sx, sz);
         this.flash(s.x, s.z, 0x9fd0ff, 120);
       }
     }
@@ -638,10 +665,10 @@ export class Arena {
     if (this.ambushT <= 0) {
       this.ambushT = r.range(35, 80);
       const lawNear = this.det.bodies.some(b => b.kind === 'station' && b.sub !== 'pirate' && (b.x - p.x) ** 2 + (b.z - p.z) ** 2 < 3000 ** 2);
-      if (!lawNear && !this.hostileNear(4000) && r.chance(sys.danger * 0.55) && rep('redwake') < 25) {
-        const n = r.int(1, sys.danger > 0.6 ? 3 : 2); const a = r.range(0, TAU);
-        const f = tf === 'ashen' || (sys.danger > 0.7 && r.chance(0.2)) ? 'ashen' : 'redwake';
-        for (let i = 0; i < n; i++) { if (this.ships.length >= this.budgets.maxShips) break; const s = this.spawn('pirate', f, p.x + Math.cos(a + i * 0.3) * 2600, p.z + Math.sin(a + i * 0.3) * 2600); this.flash(s.x, s.z, 0xff8080, 120); }
+      if (!lawNear && !this.hostileNear(4000) && r.chance(ambushChanceOf(sys.id)) && rep('redwake') < 25) {
+        const g = this.pirateGrade(), n = r.int(g.groupMin, g.group); const a = r.range(0, TAU);
+        const f = tf === 'ashen' || (securityOf(sys.id) < -0.5 && r.chance(0.2)) ? 'ashen' : 'redwake';
+        for (let i = 0; i < n; i++) { if (this.ships.length >= this.budgets.maxShips) break; const s = this.spawn('pirate', f, p.x + Math.cos(a + i * 0.3) * SECURITY.ambushRange, p.z + Math.sin(a + i * 0.3) * SECURITY.ambushRange); this.flash(s.x, s.z, 0xff8080, 120); }
         this.on.toast('Contacts dropping out of cruise nearby');
       }
     }
@@ -1529,6 +1556,7 @@ export class Arena {
       if (!ammo) return;
       const rvx = h.vx - target.vx, rvz = h.vy - target.vz;
       const u = munitionFromAmmo(ammo, realSpeed(Math.hypot(rvx, rvz)), cal);
+      if (shot && shot.mount.def.effect !== 1) { u.massKg *= shot.mount.def.effect; u.fillKg *= shot.mount.def.effect; }
       this.hitShip(target, u, shot?.packet ?? 1, shot?.shield ?? w?.shield ?? 1, h.x - target.x, h.y - target.z, rvx, rvz, by);
       if (shot?.mount.role === 'pd' && by) this.combatStats.pdAntiShipHits++;
       this.flash(h.x, h.y, w?.color ?? 0xffffff, w?.kind === 'missile' ? 60 : 16, 0.25);
