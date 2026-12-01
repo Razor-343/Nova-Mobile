@@ -84,54 +84,89 @@ export function biomeLut(bi: Biome, seed: number): THREE.DataTexture {
   return tex;
 }
 
-const VERT = /* glsl */`
+// The surface's unlit colour, shared by the per-pixel path and the per-vertex far LOD. GIANT is a compile-time define, so a rocky
+// world never runs the band code and a giant never runs the terrain (SwiftShader and some mobile GPUs pay for untaken branches).
+const SURF_PARS = /* glsl */`
+uniform sampler2D uLut; uniform vec3 uOff;
+uniform float uTime, uSea, uFreq, uIce, uCity, uSeed;
+${NOISE_GLSL}
+vec3 lut(float row, float t){ return texture2D(uLut, vec2(clamp(t, 0.0, 1.0), row * 0.5 + 0.25)).rgb; }
+// Colour at unit-sphere point p with detail k (0 = far LOD); also the land mask, the height and the city-cluster mask (the lights'
+// fine cells are added per pixel: they are far finer than the far LOD's vertices).
+vec3 albedo(vec3 p, float k, out float landMask, out float h, out float lights){
+  vec3 col; landMask = 1.0; h = 0.0; lights = 0.0;
+#ifdef GIANT
+  // Differential rotation: each latitude drifts at its own speed, so the bands visibly flow.
+  float lat = p.y, ang = atan(p.z, p.x + 1e-5) + uTime * (0.03 + 0.05 * sin(lat * 6.0 + uSeed)); // never atan(0, 0) at the poles: undefined, NaN on some GPUs
+  vec3 q = vec3(cos(ang) * 1.6, lat * 5.0, sin(ang) * 1.6) + uOff;
+  float turb = fbmLod(q * 1.3 + vec3(0.0, uTime * 0.01, 0.0), 3, 5, k);
+  float t = 0.5 + 0.5 * sin(lat * 9.0 + turb * 3.2 + uSeed);
+  col = lut(0.0, mix(t, turb, 0.35));
+  float storm = smoothstep(0.075, 0.0, length(vec2(ang - 1.0 + sin(uTime * 0.02), lat + 0.28)));
+  col = mix(col, col.bgr * 1.15 + 0.08, storm * 0.7);
+#else
+  h = fbmLod(p * uFreq + uOff, 4, 6, k);
+  if (uSea > 0.0 && h < uSea) { landMask = 0.0; col = lut(0.0, h / uSea); }
+  else col = lut(1.0, uSea > 0.0 ? (h - uSea) / (1.0 - uSea) : h);
+  float cap = uSea > 0.0 ? smoothstep(0.82 - 0.1 * vnoise(p * 6.0), 0.95, abs(p.y)) : 0.0, ice = max(cap, uIce * smoothstep(0.55, 0.75, h) * 0.6);
+  col = mix(col, vec3(0.92, 0.95, 0.98), ice * (uSea > 0.0 ? 0.9 : 0.6)); if (ice > 0.5) landMask = 1.0;
+  if (uCity > 0.0 && landMask > 0.5) lights = smoothstep(0.62, 0.8, fbmLod(p * 7.0 + uOff + 5.0, 2, 4, k)) * uCity;
+#endif
+  return col;
+}`;
+
+// FAR (far LOD): the noise runs per vertex and only the lighting per pixel. A large world seen from about a radius up fills half the
+// screen, and even the reduced octaves were a dozen 3D noises per pixel there (ISL-77); the sphere has about 1.5k vertices.
+const surfVert = (far: string) => /* glsl */`
 ${LOGDEPTH_VS_PARS}
 varying vec3 vObj; varying vec3 vNW; varying vec3 vPosW; varying vec3 vLo;
 uniform vec3 uSun;
+#ifdef FAR
+${far}
+#endif
 void main(){
   vLo = transpose(mat3(modelMatrix)) * normalize(uSun); // sun direction in object space, for relief shading
   vObj = position; vNW = normalize(mat3(modelMatrix) * normal);
   vec4 w = modelMatrix * vec4(position, 1.0); vPosW = w.xyz;
   gl_Position = projectionMatrix * viewMatrix * w;
   ${LOGDEPTH_VS_MAIN}
+#ifdef FAR
+  farVertex(normalize(position));
+#endif
 }`;
+const VERT = surfVert('');
+const SURF_VERT = surfVert(`${SURF_PARS}
+varying vec3 vCol; varying vec3 vMask;
+void farVertex(vec3 p){ float land, h, lights; vCol = albedo(p, 0.0, land, h, lights); vMask = vec3(land, h, lights); }`);
 
 const SURF_FRAG = /* glsl */`
 ${LOGDEPTH_FS_PARS}
 varying vec3 vObj; varying vec3 vNW; varying vec3 vPosW; varying vec3 vLo;
-uniform sampler2D uLut; uniform vec3 uSun, uOff, uAtmo, uLava;
-uniform float uTime, uSea, uGiant, uFreq, uIce, uCity, uAtmoK, uLavaK, uSeed, uDetail;
-${NOISE_GLSL}
-vec3 lut(float row, float t){ return texture2D(uLut, vec2(clamp(t, 0.0, 1.0), row * 0.5 + 0.25)).rgb; }
+uniform vec3 uSun, uAtmo, uLava;
+uniform float uAtmoK, uLavaK, uDetail;
+${SURF_PARS}
+#ifdef FAR
+varying vec3 vCol; varying vec3 vMask;
+#endif
 void main(){
   ${LOGDEPTH_FS_MAIN}
   vec3 p = normalize(vObj), N = normalize(vNW), V = normalize(cameraPosition - vPosW), L = normalize(uSun);
   float ndl = dot(N, L);
-  vec3 col; float landMask = 1.0, h = 0.0, relief = 0.0;
-  if (uGiant > 0.5) {
-    // Differential rotation: each latitude drifts at its own speed, so the bands visibly flow.
-    float lat = p.y, ang = atan(p.z, p.x + 1e-5) + uTime * (0.03 + 0.05 * sin(lat * 6.0 + uSeed)); // never atan(0, 0) at the poles: undefined, NaN on some GPUs
-    vec3 q = vec3(cos(ang) * 1.6, lat * 5.0, sin(ang) * 1.6) + uOff;
-    float turb = fbmLod(q * 1.3 + vec3(0.0, uTime * 0.01, 0.0), 3, 5, uDetail);
-    float t = 0.5 + 0.5 * sin(lat * 9.0 + turb * 3.2 + uSeed);
-    col = lut(0.0, mix(t, turb, 0.35));
-    float storm = smoothstep(0.075, 0.0, length(vec2(ang - 1.0 + sin(uTime * 0.02), lat + 0.28)));
-    col = mix(col, col.bgr * 1.15 + 0.08, storm * 0.7);
-  } else {
-    h = fbmLod(p * uFreq + uOff, 4, 6, uDetail);
-    float ice = 0.0;
-    if (uSea > 0.0 && h < uSea) { landMask = 0.0; col = lut(0.0, h / uSea); }
-    else { float k = uSea > 0.0 ? (h - uSea) / (1.0 - uSea) : h; col = lut(1.0, uSea > 0.0 ? k : k); }
-    float cap = smoothstep(0.82 - 0.1 * vnoise(p * 6.0), 0.95, abs(p.y)); ice = max(cap * (uSea > 0.0 ? 1.0 : 0.0), uIce * smoothstep(0.55, 0.75, h) * 0.6);
-    col = mix(col, vec3(0.92, 0.95, 0.98), ice * (uSea > 0.0 ? 0.9 : 0.6)); if (ice > 0.5) landMask = 1.0;
-    // fine detail and relief: a second, higher-frequency layer, and a height difference toward the sun. Near views only (far LOD).
-    if (uDetail > 0.0) {
-      float h2 = fbm(p * uFreq * 5.0 + uOff * 1.7, 4);
-      col *= 0.78 + 0.44 * mix(0.5, h2, uDetail);
-      float hs = fbm(p * uFreq + uOff + normalize(vLo) * 0.045, 4);
-      relief = clamp((h - hs) * 22.0, -0.55, 0.55) * landMask * uDetail;
-    }
+  float landMask, h, lights, relief = 0.0;
+#ifdef FAR
+  vec3 col = vCol; landMask = vMask.x; h = vMask.y; lights = vMask.z;
+#else
+  vec3 col = albedo(p, uDetail, landMask, h, lights);
+#ifndef GIANT
+  // fine detail and relief: a second, higher-frequency layer, and a height difference toward the sun. Near views only (far LOD).
+  if (uDetail > 0.0) {
+    float h2 = fbm(p * uFreq * 5.0 + uOff * 1.7, 4);
+    col *= 0.78 + 0.44 * mix(0.5, h2, uDetail);
+    float hs = fbm(p * uFreq + uOff + normalize(vLo) * 0.045, 4);
+    relief = clamp((h - hs) * 22.0, -0.55, 0.55) * landMask * uDetail;
   }
+#endif
+#endif
   float day = smoothstep(-0.06, 0.28, ndl);
   vec3 lit = col * (0.03 + day * (1.0 + relief));
   // Ocean sun glint
@@ -141,11 +176,7 @@ void main(){
   lit += uAtmo * term * 0.22;
   // Night side: city lights on land, lava glow
   float night = 1.0 - smoothstep(-0.12, 0.12, ndl);
-  if (uCity > 0.0 && landMask > 0.5) {
-    float cells = vnoise(p * 70.0 + uOff), clusters = smoothstep(0.62, 0.8, fbmLod(p * 7.0 + uOff + 5.0, 2, 4, uDetail));
-    float lights = smoothstep(0.78, 0.95, cells) * clusters * uCity;
-    lit += vec3(1.0, 0.82, 0.5) * lights * night * 1.6;
-  }
+  if (lights * night > 0.0) lit += vec3(1.0, 0.82, 0.5) * smoothstep(0.78, 0.95, vnoise(p * 70.0 + uOff)) * lights * night * 1.6; // the fine cells per pixel
   if (uLavaK > 0.0) {
     float crack = smoothstep(0.045, 0.0, abs(h - 0.55)) + smoothstep(0.03, 0.0, abs(h - 0.4));
     lit += uLava * crack * uLavaK * (0.5 + 0.5 * night);
@@ -159,15 +190,30 @@ void main(){
   #include <colorspace_fragment>
 }`;
 
+const CLOUD_PARS = /* glsl */`
+uniform vec3 uOff; uniform float uTime;
+${NOISE_GLSL}
+float cloudNoise(vec3 p, float k){ return fbmLod(p * 3.2 + uOff + vec3(uTime * 0.004, 0.0, 0.0), 4, 6, k); }`;
+const CLOUD_VERT = surfVert(`${CLOUD_PARS}
+varying float vCloud;
+void farVertex(vec3 p){ vCloud = cloudNoise(p, 0.0); }`);
+
 const CLOUD_FRAG = /* glsl */`
 ${LOGDEPTH_FS_PARS}
 varying vec3 vObj; varying vec3 vNW; varying vec3 vPosW;
-uniform vec3 uSun, uOff, uTint; uniform float uTime, uCover, uDetail;
-${NOISE_GLSL}
+uniform vec3 uSun, uTint; uniform float uCover, uDetail;
+${CLOUD_PARS}
+#ifdef FAR
+varying float vCloud;
+#endif
 void main(){
   ${LOGDEPTH_FS_MAIN}
   vec3 p = normalize(vObj), N = normalize(vNW), L = normalize(uSun);
-  float n = fbmLod(p * 3.2 + uOff + vec3(uTime * 0.004, 0.0, 0.0), 4, 6, uDetail);
+#ifdef FAR
+  float n = vCloud;
+#else
+  float n = cloudNoise(p, uDetail);
+#endif
   float a = smoothstep(1.0 - uCover - 0.02, 1.0 - uCover + 0.22, n);
   float day = smoothstep(-0.1, 0.3, dot(N, L));
   vec3 c = uTint * (0.04 + day);
@@ -237,27 +283,32 @@ export function planetMesh(b: Body): THREE.Group {
   const seg = Math.round(THREE.MathUtils.clamp(b.radius / 8, 28, 48));
   const mk = (frag: string, uniforms: Record<string, THREE.IUniform>, extra: Partial<THREE.ShaderMaterialParameters> = {}) =>
     new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, ...extra });
+  const lod: THREE.ShaderMaterial[] = []; let far = false; // materials with a per-vertex far path, and whether it is on
 
   const lutTex = biomeLut(bi, b.seed);
   const surf = mk(SURF_FRAG, {
     uLut: { value: lutTex }, uSun: sun, uOff: { value: off }, uAtmo: { value: atmoCol }, uLava: { value: hex3(0xff6a1a) }, uTime: time,
-    uSea: { value: bi.sea }, uGiant: { value: bi.giant ? 1 : 0 }, uFreq: { value: bi.freq }, uIce: { value: bi.ice ? 1 : 0 },
+    uSea: { value: bi.sea }, uFreq: { value: bi.freq }, uIce: { value: bi.ice ? 1 : 0 },
     uCity: { value: cityLevel(b) }, uAtmoK: { value: bi.atmoStrength }, uLavaK: { value: bi.lava ? 1 : 0 }, uSeed: { value: (hashStr(b.id) % 100) / 10 }, uDetail: detail,
-  });
+  }, { vertexShader: SURF_VERT, defines: bi.giant ? { GIANT: '' } : {} });
+  lod.push(surf);
   const sphere = new THREE.Mesh(new THREE.SphereGeometry(b.radius, seg, Math.round(seg * 0.65)), surf);
   sphere.rotation.x = -1.15; // tip the pole away from the camera so the texture seam is hidden
   g.add(sphere); g.userData.spin = sphere;
   // Far LOD, set per draw from the camera's height above the drawn surface (the group may be drawn larger than true scale at range).
+  // At zero detail the materials switch to their per-vertex path (a define: three.js picks the program after onBeforeRender).
   sphere.onBeforeRender = (_r, _s, cam) => {
     const m = sphere.matrixWorld.elements, c = cam.matrixWorld.elements, r = b.radius * Math.hypot(m[0], m[1], m[2]);
     detail.value = surfaceDetail(Math.hypot(c[12] - m[12], c[13] - m[13], c[14] - m[14]) - r, r);
+    if ((detail.value === 0) !== far) { far = !far; for (const x of lod) { if (far) x.defines.FAR = ''; else delete x.defines.FAR; x.needsUpdate = true; } }
   };
 
   let cloud: THREE.Mesh | null = null;
   if (bi.cloud > 0) {
     cloud = new THREE.Mesh(new THREE.SphereGeometry(b.radius * 1.012, seg, Math.round(seg * 0.65)), mk(CLOUD_FRAG, {
       uSun: sun, uOff: { value: off.clone().add(new THREE.Vector3(9, 4, 1)) }, uTint: { value: new THREE.Color(bi.cloudTint) }, uTime: time, uCover: { value: bi.cloud }, uDetail: detail,
-    }, { transparent: true, depthWrite: false }));
+    }, { vertexShader: CLOUD_VERT, transparent: true, depthWrite: false }));
+    lod.push(cloud.material as THREE.ShaderMaterial);
     cloud.rotation.x = -1.15; g.add(cloud);
   }
   if (bi.atmo) {
