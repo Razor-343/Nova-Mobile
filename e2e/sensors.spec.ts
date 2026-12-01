@@ -82,3 +82,49 @@ for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landsc
     expect(errors).toEqual([]);
   });
 }
+
+// ISL-69: marker positions come from live state every rendered frame (sensing stays at 4 Hz), and edge markers glide.
+// Max single-frame marker move allowed (px). The ships below move ~25 px/frame on screen at most, so a jump is a stale-snapshot step.
+const MAX_STEP_PX = 40;
+async function trackMarker(page: Page, id: string, frames: number, step: { dx: number; dz: number }) {
+  return page.evaluate(({ id, frames, step }) => new Promise<{ x: number; y: number; off: boolean }[]>(resolve => {
+    const out: { x: number; y: number; off: boolean }[] = [];
+    const a = (window as any).__game.world.arena, ship = a.ships.find((q: any) => `s:${q.id}` === id);
+    const tick = () => {
+      ship.x += step.dx; ship.z += step.dz; ship.vx = ship.vz = 0; // constant on-screen drift every rendered frame, whatever the sim tick does
+      const m = document.querySelector(`#cmarks .cm[data-id="${id}"]`) as HTMLElement | null;
+      const mt = m && /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(m.style.transform);
+      if (mt) out.push({ x: +mt[1], y: +mt[2], off: m!.classList.contains('off') });
+      if (out.length >= frames) resolve(out); else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }), { id, frames, step });
+}
+function stepsOf(s: { x: number; y: number }[]) { const d: number[] = []; for (let i = 1; i < s.length; i++) d.push(Math.hypot(s[i].x - s[i - 1].x, s[i].y - s[i - 1].y)); return d; }
+
+for (const where of [{ name: 'on-screen', ahead: 60, side: 0, vx: 0, vz: 0, off: false, step: { dx: 0, dz: 0.3 } }, { name: 'off-screen edge', ahead: 0, side: 3000, vx: 0, vz: 0, off: true, step: { dx: 25, dz: 0 } }]) {
+  test(`moving contact marker glides every frame (${where.name})`, async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+    await start(page);
+    const id = await page.evaluate((w) => {
+      const g = (window as any).__game; const a = g.world.arena; const p = a.player;
+      for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.ambient = false; p.vx = p.vz = 0;
+      const s = a.makeShip(p.def, [], 'independent', 'Mover', null);
+      const c = Math.cos(p.rot), n = Math.sin(p.rot);
+      s.x = p.x + c * w.ahead - n * w.side; s.z = p.z + n * w.ahead + c * w.side; s.vx = c * w.vx - n * w.vz; s.vz = n * w.vx + c * w.vz;
+      a.senseNow(); return `s:${s.id}`;
+    }, where);
+    await page.waitForSelector(`#cmarks .cm[data-id="${id}"]`, { state: 'attached', timeout: 10_000 });
+    await page.waitForTimeout(300);
+    const s = await trackMarker(page, id, 30, where.step);
+    if (process.env.DEBUG_MARKER) console.log(where.name, JSON.stringify(s.map(p => [p.x, p.y, p.off])), await page.evaluate(() => { const a = (window as any).__game.world.arena; return [a.player.x, a.player.z, a.player.rot, a.ships.map((q: any) => [q.name, q.x, q.z])]; }));
+    expect(s.length).toBe(30);
+    expect(s.every(p => p.off === where.off), 'marker is ' + (where.off ? 'on the edge' : 'in the view')).toBe(true);
+    const d = stepsOf(s);
+    // A frame-rate marker moves on (nearly) every frame; a 4 Hz snapshot would sit still for ~14 of every 15 frames.
+    expect(d.filter(v => v > 0.01).length, `moving frames of ${d.length}`).toBeGreaterThanOrEqual(d.length - 3);
+    expect(Math.max(...d), 'largest single-frame step').toBeLessThan(MAX_STEP_PX);
+    expect(errors).toEqual([]);
+  });
+}

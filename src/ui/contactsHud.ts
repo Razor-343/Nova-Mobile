@@ -4,9 +4,11 @@
 import { app } from './app';
 import type { World } from '../render/scene';
 import { FILTERS, FILTER_LABEL, MARKER_MIN_PX, type FilterId } from '../content/data/sensors';
-import { rangeText, type ContactView } from '../sim/game/sensors';
+import { rangeText, type ContactView, type LivePos } from '../sim/game/sensors';
+import { livePos } from '../sim/game/sensorObjects';
+import type { Arena } from '../sim/game/arena';
 import { P } from '../sim/game/state';
-import { edgePoint, offscreen, spreadOnEdge, type Rect } from '../render/hudmath';
+import { edgePoint, offscreen, spreadOnEdge, EdgeSmoother, type Rect } from '../render/hudmath';
 import { css, txt, cls, attr, el } from './dom';
 import { hudBlocks, registerWindow, requestLayout } from './layout/manager';
 
@@ -18,6 +20,12 @@ const rows: HTMLButtonElement[] = [];
 let pingBtn: HTMLElement, contBtn: HTMLElement, list: HTMLElement, listBody: HTMLElement, chips: HTMLButtonElement[] = [];
 let open = false, pulse: HTMLElement;
 let frameViews: ContactView[] = [];
+let liveFn: LivePos | null = null, liveFor: Arena | null = null;
+// Per-marker last placed point, so an edge marker that would jump (avoidRects snapping between HUD blocks) eases instead.
+const edgeSmooth = new EdgeSmoother(14);
+let lastT = 0;
+/** Edge-marker moves above this many px in one frame are treated as a discontinuity and eased; smaller ones follow exactly. */
+const EDGE_TAU_S = 0.07;
 
 const GLYPH: Record<string, string> = { stations: 'c-station', ships: 'c-ship', derelicts: 'c-derelict', anomalies: 'c-anomaly', resources: 'c-resource', mission: 'c-mission', unknown: 'c-unknown' };
 const icon = (g: string, c = 'ic') => `<svg class="${c}" aria-hidden="true" focusable="false"><use href="#i-${g}"/></svg>`;
@@ -99,7 +107,10 @@ function measure(): void { blocks = hudBlocks(17); }
 
 export function updateContactsHud(inset: { l: number; t: number; r: number; b: number }): void {
   const a = w.arena, p = w.player, s = a.sensors, W = window.innerWidth, H = window.innerHeight;
-  frameViews = s.view(p.x, p.z);
+  if (liveFor !== a) { liveFor = a; liveFn = livePos(a); }
+  frameViews = s.view(p.x, p.z, true, liveFn!);
+  const now = performance.now(), dt = Math.min(0.1, Math.max(0.001, (now - lastT) / 1000)); lastT = now;
+  const ease = 1 - Math.exp(-dt / EDGE_TAU_S);
   // buttons (cheap writes)
   const cd = s.cooldown > 0 ? s.cooldown / 8 : 0;
   css(pingBtn.querySelector('.cd') as HTMLElement, 'height', (Math.min(1, cd) * 100).toFixed(0) + '%');
@@ -110,6 +121,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
   const area: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
   const nav = a.nav, tgt = a.target;
   let used = 0; const edgeSpots: { x: number; y: number }[] = []; // off-screen markers already placed this frame
+  edgeSmooth.begin();
   for (const v of frameViews) {
     if (used >= MARKERS) break;
     const m = marks[used];
@@ -125,6 +137,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
       const e = edgePoint(dx, dy, W, H, inset); const tg = Math.abs(Math.cos(e.angle)) > Math.abs(Math.sin(e.angle)) ? { x: 0, y: 1 } : { x: 1, y: 0 };
       const f = spreadOnEdge(e, tg, edgeSpots, blocks, area); if (!f) continue; /* the whole edge is covered by HUD: leave this marker out rather than overlap */ x = f.x; y = f.y; ang = e.angle; edgeSpots.push(f); // fanned out along the edge, clear of the HUD
     }
+    const sm = edgeSmooth.apply(v.id, x, y, off, ease); x = sm.x; y = sm.y;
     // Labels: icon-only for system bodies (their own labels exist), for the crowd and for edge arrows; name and range for the nearest few on screen.
     const lab = m.lastElementChild as HTMLElement;
     const text = off ? '' : used < 6 || v.mission ? (v.resolved ? `${v.bodyIdx !== undefined && !v.mission ? '' : v.label + ' '}${rangeText(v)}` : `? ${rangeText(v)} ${v.signalPct}%`) : '';
@@ -140,6 +153,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
     attr(m, 'aria-label', `${v.label}, ${rangeText(v)}`);
     used++;
   }
+  edgeSmooth.end();
   for (let i = used; i < MARKERS; i++) css(marks[i], 'display', 'none');
   if (open) updateList();
 }

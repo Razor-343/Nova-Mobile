@@ -7,7 +7,8 @@ import { HULL_SETS, hullSetFor, missingHullSets } from '../src/render/materials'
 import { classifyImpact, particleCap } from '../src/render/vfx/effects';
 import { ParticlePool, DebrisPool } from '../src/render/vfx/particles';
 import { jumpPhase } from '../src/render/vfx/jump';
-import { postPlan, chromaOffset } from '../src/render/post';
+import { postPlan, chromaOffset, BLOOM_LUMINANCE_MARKER, guardBloomInput } from '../src/render/post';
+import { BloomEffect } from 'postprocessing';
 import { crackOf } from '../src/render/roids';
 import { boxProjectUVs } from '../src/render/hull';
 import { PROFILES } from '../src/core/quality';
@@ -102,4 +103,10 @@ describe('jump and post', () => {
     expect(postPlan('high')).toMatchObject({ composer: true, bloomScale: 1, smaa: true });
   });
   it('chromatic aberration is zero when idle and only appears on a hit pulse', () => { expect(chromaOffset(0)).toBe(0); expect(chromaOffset(1)).toBeGreaterThan(0); expect(chromaOffset(5)).toBe(chromaOffset(1)); });
+  it('the bloom NaN guard (ISL-76) still splices into the installed library luminance shader', () => {
+    const bloom = new BloomEffect({ mipmapBlur: true });
+    expect(bloom.luminanceMaterial.fragmentShader).toContain(BLOOM_LUMINANCE_MARKER);
+    expect(guardBloomInput(bloom)).toBe(true);
+    expect(bloom.luminanceMaterial.fragmentShader).toContain(BLOOM_LUMINANCE_MARKER + 'texel=min(max(texel,vec4(0.0)),vec4(65504.0));');
+  });
 });
