@@ -4,6 +4,9 @@ import * as THREE from 'three';
 import { SHIPS, SHIP } from '/src/content/tables';
 import { shipMesh, stationMesh, ShipKit } from '/src/render/meshes';
 import { STATION_KINDS } from '/src/render/stationGen';
+import { playerStationMesh } from '/src/render/playerStation';
+import { partsKey, playerStationParts, ModuleLike } from '/src/render/parts/playerParts';
+import type { BaseModuleId } from '/src/content/data/bases';
 
 interface Tile { label: string; make: () => THREE.Object3D; yaw: number }
 const TW = 300, TH = 220;
@@ -20,6 +23,21 @@ function sheet(name: string): { tiles: Tile[]; cols: number } {
     const tiles: Tile[] = [];
     for (const f of ['concord', 'hegemony', 'redwake']) for (const t of STATION_KINDS) tiles.push({ label: `${t} · ${f}`, yaw: 0.5, make: () => stationMesh(t, 0x88aaff, 100, f, 7) });
     return { cols: 9, tiles };
+  }
+  if (name === 'player-stations') {
+    // ISL-120: one player station growing from its modules (same seed throughout), then the states a module can be in.
+    const m = (id: BaseModuleId, state: 'building' | 'built' = 'built', level = 1, downUntil = 0): ModuleLike => ({ id, level, state, downUntil });
+    const order: BaseModuleId[] = ['core', 'dock', 'habitat', 'storage', 'reactor', 'market', 'factory', 'turret', 'sensor', 'shipyard', 'rig', 'refinery'];
+    const upto = (n: number) => order.slice(0, n).map(id => m(id));
+    const player = (label: string, mods: ModuleLike[]): Tile => {
+      const parts = playerStationParts(mods, 10);
+      return { label, yaw: 0.5, make: () => playerStationMesh(parts, partsKey(parts), 120, 110, 0x6fe08a) };
+    };
+    return { cols: 4, tiles: [
+      player('0 modules · claimed slot', []), player('core ordered · scaffolding', [m('core', 'building')]), player('1 module · core', upto(1)), player('4 modules', upto(4)),
+      player('12 modules', upto(12)), player('12 · upgraded factory + rig', [...upto(6), m('factory', 'built', 3), ...order.slice(7, 10).map(id => m(id)), m('rig', 'built', 3), m('refinery', 'built', 3)]),
+      player('4 + dock building', [...upto(1), m('habitat'), m('storage'), m('dock', 'building')]), player('4 · raid hit the market', [...upto(3), m('market', 'built', 1, 99)]),
+    ] };
   }
   if (name === 'factions') {
     const facs = ['concord', 'hegemony', 'combine', 'freehold', 'covenant', 'drift', 'redwake', 'ashen', 'korvane', 'helix', 'ironvein', 'thalassa', 'kestrel', 'sable', 'stellan', 'orison'];

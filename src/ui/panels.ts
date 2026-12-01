@@ -249,7 +249,12 @@ acts.drill = () => {
   P.depleted['d' + key] = runs + 1; syncWorld();
   msgs = [got.length ? `Drilling yields ${got.join(', ')}.${eff < 0.5 ? ' The deposit is thinning out.' : ''}` : 'The bore comes up empty.'];
 };
-acts.land = (id: string) => { const s = body.sites.find(x => x.id === id)!; land(s); };
+acts.land = (id: string) => {
+  const s = body.sites.find(x => x.id === id); if (s) { land(s); return; }
+  // An orbit holding is a station in space (ISL-120), not a site on this body: set course for it instead.
+  const w = app.world, st = w.det.bodies.find(b => b.sites.some(x => x.id === id && x.holding));
+  if (st) { w.nav = st; w.autopilot = true; close(); app.toast(`Autopilot: ${st.name}`); }
+};
 
 function land(s: Site) {
   site = s; tab = 'overview'; msgs = [];
