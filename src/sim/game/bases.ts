@@ -27,6 +27,8 @@ import { applyWarEffort, claimants, systemOwner } from './war';
 import { storageCapOf, storageUsed, storeAt } from './assets';
 
 export type Result = { ok: boolean; msg: string };
+/** Why a credit price cannot be paid: how much is missing and what the price is, or '' when `credits` covers it (ISL-119). */
+export const shortfallText = (cost: number, credits: number): string => credits >= cost ? '' : `Need ${Math.ceil(cost - credits).toLocaleString()} more cr (costs ${cost.toLocaleString()})`;
 const fail = (msg: string): Result => ({ ok: false, msg });
 const ok = (msg: string): Result => ({ ok: true, msg });
 
@@ -170,7 +172,7 @@ export function claimBlock(b: Body, mode: 'ground' | 'orbit'): string {
   }
   const owner = systemOwner(b.sysId);
   if (FACTION[owner]?.pirate) return 'Pirates hold this system.';
-  const cost = claimCost(b); if (P.credits < cost && !kitOf(mode)) return `A claim here costs ${cost.toLocaleString()} cr.`;
+  const cost = claimCost(b); if (!kitOf(mode)) { const short = shortfallText(cost, P.credits); if (short) return short; }
   return '';
 }
 const holdingName = (b: Body, n: number, kind: Holding['kind']): string => `${STATION_NAMES[(hashStr(b.id) + n) % STATION_NAMES.length]} ${kind === 'station' ? 'Station' : 'Outpost'}`;
@@ -202,8 +204,7 @@ export function orderBlock(h: Holding, id: BaseModuleId): string {
   if (h.modules.length >= moduleLimit(h)) return `A ${h.kind} holds at most ${moduleLimit(h)} modules.`;
   if (d.limit && h.modules.filter(m => m.id === id).length >= d.limit) return `${d.name}: only ${d.limit} per ${h.kind}.`;
   if (h.kind === 'station' && id !== 'core' && !hasModule(h, 'core')) return 'Build the station core first.';
-  if (P.credits < d.cost) return `Costs ${d.cost.toLocaleString()} cr.`;
-  return '';
+  return shortfallText(d.cost, P.credits);
 }
 export function orderModule(h: Holding, id: BaseModuleId): Result {
   const why = orderBlock(h, id); if (why) return fail(why);
@@ -217,7 +218,7 @@ export function upgradeBlock(h: Holding, idx: number): string {
   const m = h.modules[idx]; if (!m) return 'No such module.';
   if (m.state !== 'built') return 'Not built yet.';
   if (m.level >= def(m).maxLevel) return 'Fully upgraded.';
-  return P.credits < upgradeCostOf(m) ? `Costs ${upgradeCostOf(m).toLocaleString()} cr.` : '';
+  return shortfallText(upgradeCostOf(m), P.credits);
 }
 export function upgradeModule(h: Holding, idx: number): Result {
   const why = upgradeBlock(h, idx); if (why) return fail(why);
@@ -229,7 +230,7 @@ export function convertBlock(h: Holding): string {
   if (h.kind !== 'outpost') return 'Already a station.';
   if (stationCount() >= BASE_LIMITS.stations) return `You already hold ${BASE_LIMITS.stations} stations.`;
   if (h.modules.filter(m => m.state === 'built').length < BASE_RULES.upgradeNeeds) return `Build ${BASE_RULES.upgradeNeeds} structures first.`;
-  return P.credits < BASE_RULES.upgradeCost2 && !kitOf('orbit') ? `Costs ${BASE_RULES.upgradeCost2.toLocaleString()} cr.` : '';
+  return kitOf('orbit') ? '' : shortfallText(BASE_RULES.upgradeCost2, P.credits);
 }
 export function convertToStation(h: Holding): Result {
   const why = convertBlock(h); if (why) return fail(why);

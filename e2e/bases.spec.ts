@@ -39,18 +39,39 @@ test('claim, build, haul, staff, produce and sell: the station loop through the 
   await page.screenshot({ path: info.outputPath('claim.png') });
   await card(page, 'bclaim', 'orbit').click();
   expect(await P(page, 'P.bases.list.length')).toBe(1);
-  // The station is in orbit, not a landing site (ISL-120): break orbit, come alongside it, dock, and open the Holding tab.
-  await card(page, 'close').click();
-  await page.waitForFunction(() => (window as any).__game.world.det.bodies.some((b: any) => b.holding));
+  // The claim card turned into "Your station" with Set course: the station is in orbit (ISL-120), not on the host's landing list.
+  await expect(card(page, 'bclaim')).toHaveCount(0);
+  await expect(page.locator('#overlay .card.yours')).toContainText('Your station:');
+  await expect(page.locator('#overlay .site .tag', { hasText: 'Yours' })).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('claimed.png') });
+  await page.locator('#overlay .card.yours button[data-a="land"]', { hasText: 'Set course' }).click();
+  await page.waitForFunction(() => { const w = (window as any).__game.world; return w.autopilot && !!w.nav?.holding; });
+  // Come alongside it and dock.
   await page.evaluate(() => {
     const w = (window as any).__game.world, b = w.det.bodies.find((x: any) => x.holding), p = w.player;
     p.x = b.x + b.radius + 80; p.z = b.z; p.vx = p.vz = 0; w.autopilot = false; w.cruise = false;
   });
   await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.label === 'DOCK' && !!c.body?.holding; });
   await page.locator('#k-ctx').click();
+  // Overview: you own it, nothing built yet.
+  await expect(page.locator('#overlay')).toContainText('Owner'); await expect(page.locator('#overlay .tag', { hasText: /^You$/ })).toBeVisible();
+  await expect(page.locator('#overlay')).toContainText('None yet: build the station core on the Holding tab');
+  // Holding tab: the checklist, the core first, and a readable reason when it cannot be afforded yet.
+  await page.evaluate(() => { (window as any).__game.P().credits = 39_265; });
   await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
-  await expect(card(page, 'border', 'core')).toBeEnabled(); await expect(card(page, 'border', 'dock')).toBeDisabled();
-  for (const m of ['core', 'rig', 'market']) { await card(page, 'border', m).click(); }
+  await expect(page.locator('#overlay .steps li')).toHaveCount(4);
+  await expect(page.locator('#overlay .steps li[data-step="1"]')).toHaveAttribute('data-state', 'current');
+  await expect(page.locator('#overlay .first-step')).toContainText('Station core');
+  await expect(page.locator('#overlay .first-step')).toContainText('Need 20,735 more cr (costs 60,000)');
+  await expect(card(page, 'border', 'core')).toBeDisabled();
+  await page.screenshot({ path: info.outputPath('holding-steps.png') });
+  await page.evaluate(() => { (window as any).__game.P().credits = 2_000_000; });
+  await page.locator('#overlay [data-a="tab"][data-v="storage"]').click(); await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
+  await expect(card(page, 'border', 'core')).toBeEnabled(); await expect(card(page, 'border', 'dock')).toBeDisabled(); // the dock needs the core ordered first
+  await card(page, 'border', 'core').click();
+  await expect(page.locator('#overlay .steps li[data-step="1"]')).toHaveAttribute('data-state', 'done');
+  await expect(page.locator('#overlay .steps li[data-step="2"]')).toHaveAttribute('data-state', 'current');
+  for (const m of ['rig', 'market']) { await card(page, 'border', m).click(); }
   await expect(page.locator('#overlay')).toContainText('Materials needed');
   await page.screenshot({ path: info.outputPath('holding-building.png') });
   // Haul: put each needed material in the hold (hauling trips are scripted), press Deliver, let a day pass.
@@ -119,7 +140,9 @@ for (const size of [180, 600, 2000, 10000]) {
       await page.waitForFunction(id => (window as any).__game.world.context.body?.id === id, id);
       for (let i = 0; i < 6; i++) { const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click(); try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; } }
     };
-    const land = (siteId: string) => page.locator(`#overlay button[data-a="land"][data-v="${siteId}"]`);
+    // Landing-list button only: after a claim the "Your station" card has a second land button for the same site.
+    const land = (siteId: string) => page.locator(`#overlay .card.site:not(.yours) button[data-a="land"][data-v="${siteId}"]`);
+    const goTo = (siteId: string) => page.locator(`#overlay .card.yours button[data-a="land"][data-v="${siteId}"]`);
     // Ground claims are made from the wild site's own screen, which a hot or heavy host would block: stake the outpost first, then heat the hosts.
     await open(found!.ground);
     await land(found!.wild).click();
@@ -133,6 +156,7 @@ for (const size of [180, 600, 2000, 10000]) {
     await card(page, 'bclaim', 'orbit').click();
     const st = await P(page, 'P.bases.list.find(h => h.mode === "orbit").body + "/" + P.bases.list.find(h => h.mode === "orbit").id') as string;
     await expect(land(st)).toHaveCount(0); // the station is in orbit now (ISL-120), not on the host's landing list
+    await expect(goTo(st)).toBeEnabled(); await expect(goTo(st)).toContainText('Set course');
     await page.locator('#overlay button[data-a="close"]').first().click();
     // Docking at it works although the host is hot and heavy.
     const stBody = await P(page, '(() => { const h = P.bases.list.find(h => h.mode === "orbit"); return h.sys + ":" + h.id; })()') as string;
@@ -142,10 +166,10 @@ for (const size of [180, 600, 2000, 10000]) {
     // Ground outpost: heat is checked first, then gravity.
     await open(found!.ground);
     const og = await P(page, 'P.bases.list.find(h => h.mode === "ground").body + "/" + P.bases.list.find(h => h.mode === "ground").id') as string;
-    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Thermal Plating');
+    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Thermal Plating'); await expect(goTo(og)).toBeDisabled();
     await page.evaluate(id => { (window as any).__game.world.det.bodies.find((x: any) => x.id === id).hot = false; }, found!.ground);
     await page.locator('#overlay button[data-a="close"]').first().click(); await open(found!.ground);
-    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Lift Compensator');
+    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Lift Compensator'); await expect(goTo(og)).toBeDisabled();
     expect(errors).toEqual([]);
   });
 }

@@ -102,7 +102,8 @@ export const AMMO_COST = { mult: 0.017 };
 export const WAGES = { dismissAfter: 3 };
 
 /** World tick. */
-export const TICK = { catchUpCap: 60 };
+/** `catchUpCap`: days ticked in full after an absence. Days beyond it were dropped; since ISL-64 they are skimmed in summary: at most `summarySteps` war ticks, evenly spaced, so a multi-year skip costs a bounded amount. */
+export const TICK = { catchUpCap: 60, summarySteps: 90 };
 
 /**
  * While the app is closed (Addendum D1): the galaxy keeps running on the wall clock, but docked crew are on leave and nothing

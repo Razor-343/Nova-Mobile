@@ -67,7 +67,7 @@ describe('construction uses hauled materials and takes days', () => {
     const c = newGame(); const h = claimGround(c);
     expect(orderBlock(h, 'market')).toMatch(/need a station/); expect(orderBlock(h, 'core')).toMatch(/station/);
     const before = P.credits; orderModule(h, 'rig'); expect(before - P.credits).toBe(BASE_MODULE.rig.cost);
-    P.credits = 5; expect(orderBlock(h, 'depot')).toMatch(/Costs/);
+    P.credits = 5; expect(orderBlock(h, 'depot')).toMatch(/Need .* more cr \(costs/);
   });
   it('an outpost holds four structures', () => {
     const c = newGame(); const h = claimGround(c);
