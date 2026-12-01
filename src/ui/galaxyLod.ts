@@ -186,7 +186,7 @@ class TintMap {
       if (!this.cv) this.cv = document.createElement('canvas');
       if (this.cv.width !== gw + 2 || this.cv.height !== gh + 2) { this.cv.width = gw + 2; this.cv.height = gh + 2; this.img = null; }
       if (!this.img) this.img = new ImageData(gw + 2, gh + 2); else this.img.data.fill(0);
-      if (this.filled.length !== sectorCount()) this.filled = new Uint8Array(sectorCount()); else this.filled.fill(0);
+      if (this.filled.length !== gw * gh) this.filled = new Uint8Array(gw * gh); else this.filled.fill(0);
       this.key = key; this.dirty = true;
     }
     let more = false; const d = this.img!.data;

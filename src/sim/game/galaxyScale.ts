@@ -36,8 +36,8 @@ const LANE = 230;                    // legacy natural lane length
 const CROSS_LANE = 110;              // natural lane across a sector border
 /** Longest lane the generator can make (measured 377 at every size; a test sweeps every lane against it). Dividing straight-line distance by it never overestimates the jumps left, so A* stays exact. */
 export const MAX_LANE = 400;
-/** The same bound for real-shaped galaxies (the arms clump stars, so its longest lane is measured separately; a test sweeps the lanes of sampled sectors against it). */
-export const MAX_LANE_REAL = 400;
+/** The same bound for real-shaped galaxies (the arms clump stars, so its longest lane is measured separately (409 over a third of the sectors at 100k, 399 at 1M, so 450 leaves a margin); a test sweeps the lanes of sampled sectors against it). */
+export const MAX_LANE_REAL = 450;
 
 export const isGalaxySize = (n: unknown): n is GalaxySize => GALAXY_SIZES.includes(n as GalaxySize);
 /** Sizes above the legacy one use the sector generator. */
@@ -62,16 +62,17 @@ export function setGalaxySize(n: unknown): boolean {
 /**
  * Where the sectors are. Two layouts behind one set of lookups (cellX, cellY, cellAt):
  *  - the original disc (10,000 systems and below): a table of every sector, as before (at most 100 sectors);
- *  - real-shaped galaxies: no table of sectors at all. A small table of per-row sector counts (one entry per grid row, so it grows with
- *    the square root of the galaxy) fixes where each row's sectors start in the id order, and a row's own layout is computed the first
- *    time something looks at that row and kept in a bounded cache. Nothing is built for a row nobody visits.
+ *  - real-shaped galaxies: no table of anything. A sector's index is its grid cell (`gy * gw + gx`), so the index says where the sector
+ *    is, and whether a cell holds a sector at all is a pure function of the density model at that cell (`isMember`). Start-up is a
+ *    fixed amount of work (the grid size, the home point, the map window), and storage grows only with the cells that have been looked
+ *    at, in a bounded cache. The indexes are therefore sparse: ids run to `idLimit()` and some in the range belong to no sector.
  */
 interface Grid {
   sectors: number; gw: number; gh: number; extent: number; shape: GalaxyShape | null; home: { x: number; y: number }; rmax: number;
   // legacy disc
   cells: [number, number][]; at: Int32Array; region: number[]; regions: number; members: number[][]; rcx: Float64Array; rcy: Float64Array;
   // real-shaped
-  table: RowTable | null; bw: number; bh: number; arm: { x: Float64Array; y: Float64Array; n: Float64Array } | null;
+  bw: number; bh: number; arm: { x: Float64Array; y: Float64Array; n: Float64Array } | null; member: Map<number, boolean>;
 }
 let grid: Grid | null = null;
 
@@ -84,99 +85,67 @@ function discCells(sectors: number, gw: number, gh: number): [number, number][] 
   return pick.map(p => [p[1], p[2]] as [number, number]);
 }
 
-/** Nominal disc radius in map units: the disc a galaxy of this many sectors would fill, a little tightened because the arms reach beyond it. */
-const discRadius = (sectors: number) => CELL * Math.sqrt(sectors / Math.PI) * DISC_FIT;
-/** Calibrates the disc radius so that the cut yields about `sectors` sectors before the exact adjustment. */
-const DISC_FIT = 0.8;
+/**
+ * Disc radius in map units for a galaxy of `sectors` sectors. The sectors are the cells where the density model reaches the cut, so their
+ * number is about (2.16 R + 7.7)^2 for a disc radius of R cells (fitted to the model, measured at 100k and 1M and checked to 100M in the tests):
+ * inverting that sizes the disc so the count lands within a few percent of the nominal one at every size. No count is ever taken at run time.
+ */
+const discRadius = (sectors: number) => CELL * Math.max(4, (Math.sqrt(sectors) - 7.7) / 2.16);
 const REGION_CACHE = 2048;
 const cellCentre = (g: Grid, gx: number, gy: number) => ({ x: (gx - g.gw / 2 + 0.5) * CELL, y: (gy - g.gh / 2 + 0.5) * CELL });
 
 /** Density a position needs to be inside a real-shaped galaxy. The model is scale free (everything is a fraction of the disc radius), so one cut serves every size. */
 export const SHAPE_CUT = 0.0006;
-const ROW_SCAN = 96;            // points tested along a row to find where it crosses the cut: the arms are a fixed fraction of the galaxy, so this does not grow with it
-const DILATE = 1;                // cells added each side of a run, so a thin arm never drops below one cell
+const DILATE = 1;                // cells added each side of the dense cells, so a thin arm never drops below a few cells wide (and stays 4-connected)
+const MEMBER_CACHE = 1 << 16;
 
-/** The rows of a real-shaped galaxy: per row, the runs of grid columns it holds, and where each row's sectors start in the id order. */
-export interface RowTable { runs: Int32Array[]; start: Int32Array; minCol: number; maxCol: number; natural: number }
-
-/**
- * Builds the rows of a galaxy of `sectors` sectors in a gw x gh grid. Each row is scanned at ROW_SCAN points for where the density
- * crosses SHAPE_CUT, the crossings are refined by bisection, and the run of cells between them is the row's sectors (arms are separate
- * runs). Then the total is made exactly `sectors` by widening or trimming the outer ends of rows. The work is proportional to the number
- * of rows (the square root of the galaxy), and nothing is stored per sector.
- */
-export function buildRows(sectors: number, gw: number, gh: number, shape: GalaxyShape, home: { x: number; y: number }, cut = SHAPE_CUT): RowTable {
-  // the exact fit only grows rows, so the natural count must not exceed the target: raise the cut until it does not (a constant number of rounds)
-  for (let round = 0; ; round++) { const t = rowsAtCut(sectors, gw, gh, shape, home, cut); if (t.natural <= sectors || round >= 24) return t; cut *= 1.25; }
+/** Whether the density model is at or above the cut anywhere in a cell (its centre and four points a third of the way to its corners). */
+function denseCell(g: Grid, gx: number, gy: number): boolean {
+  const c = cellCentre(g, gx, gy), o = CELL * 0.33, sh = g.shape!;
+  return densityAt(sh, c.x, c.y) >= SHAPE_CUT || densityAt(sh, c.x - o, c.y - o) >= SHAPE_CUT || densityAt(sh, c.x + o, c.y - o) >= SHAPE_CUT
+    || densityAt(sh, c.x - o, c.y + o) >= SHAPE_CUT || densityAt(sh, c.x + o, c.y + o) >= SHAPE_CUT;
 }
-function rowsAtCut(sectors: number, gw: number, gh: number, shape: GalaxyShape, home: { x: number; y: number }, cut: number): RowTable {
-  const half = gw / 2, runs: Int32Array[] = new Array(gh);
-  const colOf = (x: number) => x / CELL + half - 0.5;      // fractional column whose centre is at map x
-  const homeCol = Math.floor(home.x / CELL + half), homeRow = Math.floor(home.y / CELL + gh / 2);
-  for (let gy = 0; gy < gh; gy++) {
-    const y = (gy - gh / 2 + 0.5) * CELL; const f = (x: number) => densityAt(shape, x, y) >= cut;
-    const xs = (i: number) => ((i + 0.5) / ROW_SCAN - 0.5) * gw * CELL;
-    const list: [number, number][] = []; let open = -1, prev = f(xs(0)); if (prev) open = colOf(xs(0));
-    for (let i = 1; i < ROW_SCAN; i++) {
-      const cur = f(xs(i)); if (cur === prev) continue;
-      let lo = xs(i - 1), hi = xs(i); for (let k = 0; k < 8; k++) { const m = (lo + hi) / 2; if (f(m) === prev) lo = m; else hi = m; }
-      const edge = colOf((lo + hi) / 2);
-      if (cur) open = edge; else { list.push([open, edge]); open = -1; }
-      prev = cur;
-    }
-    if (prev && open >= 0) list.push([open, colOf(xs(ROW_SCAN - 1))]);
-    const cols: [number, number][] = [];
-    for (const [l, r] of list) { const a = Math.max(0, Math.ceil(l) - DILATE), b = Math.min(gw - 1, Math.floor(r) + DILATE); if (a <= b) cols.push([a, b]); }
-    if (gy === homeRow) cols.push([homeCol, homeCol]);
-    cols.sort((p, q) => p[0] - q[0]); const merged: [number, number][] = [];
-    for (const c of cols) { const last = merged[merged.length - 1]; if (last && c[0] <= last[1] + 1) last[1] = Math.max(last[1], c[1]); else merged.push([c[0], c[1]]); }
-    runs[gy] = Int32Array.from(merged.flat());
+/** Whether a grid cell of a real-shaped galaxy holds a sector: a dense cell within DILATE cells. A pure function of the cell, cached in a bounded map. */
+function isMember(g: Grid, gx: number, gy: number): boolean {
+  if (gx < 0 || gy < 0 || gx >= g.gw || gy >= g.gh) return false;
+  const key = gy * g.gw + gx; const hit = g.member.get(key); if (hit !== undefined) return hit;
+  let yes = false;
+  for (let dy = -DILATE; dy <= DILATE && !yes; dy++) for (let dx = -DILATE; dx <= DILATE && !yes; dx++) yes = denseCell(g, gx + dx, gy + dy);
+  if (g.member.size >= MEMBER_CACHE) g.member.clear();
+  g.member.set(key, yes); return yes;
+}
+/** Half-width of the square window around the centre that holds every sector, found from a fixed number of rays (so it costs the same at any size). */
+function windowExtent(g: Grid): number {
+  const R = g.shape!.rDisc; let ext = 0;
+  for (let i = 0; i < 180; i++) {
+    const a = i / 180 * 2 * Math.PI, ca = Math.cos(a), sa = Math.sin(a);
+    for (let r = g.gw / 2 * CELL; r > 0; r -= R / 40) { const x = ca * r, y = sa * r; if (densityAt(g.shape!, x, y) >= SHAPE_CUT) { ext = Math.max(ext, Math.abs(x), Math.abs(y)); break; } }
   }
-  // keep only runs that touch a kept run in the row nearer the centre, so every sector is joined to the middle by a chain of 4-neighbours
-  const mid = (gh - 1) >> 1, midCol = (gw - 1) >> 1, overlaps = (r: Int32Array, a: number, b: number) => { for (let k = 0; k < r.length; k += 2) if (r[k] <= b && r[k + 1] >= a) return true; return false; };
-  { const r = runs[mid]; let keep: number[] = []; for (let k = 0; k < r.length; k += 2) if (r[k] <= midCol && r[k + 1] >= midCol) keep = [r[k], r[k + 1]]; runs[mid] = Int32Array.from(keep); }
-  for (const dir of [-1, 1]) for (let gy = mid + dir; gy >= 0 && gy < gh; gy += dir) {
-    const r = runs[gy], near = runs[gy - dir], keep: number[] = [];
-    for (let k = 0; k < r.length; k += 2) if (overlaps(near, r[k], r[k + 1])) keep.push(r[k], r[k + 1]);
-    runs[gy] = Int32Array.from(keep);
-  }
-  // make the total exactly `sectors`: the outer ends of rows grow by one cell per pass, in a seeded order, until it matches
-  const total = () => { let t = 0; for (const r of runs) for (let k = 0; k < r.length; k += 2) t += r[k + 1] - r[k] + 1; return t; };
-  let have = total(); const natural = have;
-  const order = Array.from({ length: gh }, (_, i) => i).sort((p, q) => (hashStr(`${GALAXY_SEED}|${sectors}|rowadj|${p}`) - hashStr(`${GALAXY_SEED}|${sectors}|rowadj|${q}`)) || p - q);
-  for (let pass = 0; have !== sectors && pass < 4000; pass++) {
-    let changed = false;
-    for (const gy of order) {
-      if (have === sectors) break; const r = runs[gy]; if (!r.length) continue;
-      const left = (pass + gy) % 2 === 0;
-      if (have < sectors) {
-        if (left && r[0] > 0) { r[0]--; have++; changed = true; } else if (!left && r[r.length - 1] < gw - 1) { r[r.length - 1]++; have++; changed = true; }
-      }
-    }
-    if (!changed) break;
-  }
-  const start = new Int32Array(gh + 1); let minCol = gw, maxCol = -1;
-  for (let gy = 0; gy < gh; gy++) {
-    let n = 0; const r = runs[gy]; for (let k = 0; k < r.length; k += 2) n += r[k + 1] - r[k] + 1; start[gy + 1] = start[gy] + n;
-    if (r.length) { minCol = Math.min(minCol, r[0]); maxCol = Math.max(maxCol, r[r.length - 1]); }
-  }
-  return { runs, start, minCol, maxCol, natural };
+  return Math.min(g.gw / 2 * CELL, ext + (DILATE + 1) * CELL);
+}
+
+/** A real-shaped galaxy's grid: closed-form sizes, the home point and the map window, and an empty cache. Fixed work whatever the size. */
+function realGrid(sectors: number): Grid {
+  const gw = 2 * (Math.ceil(Math.sqrt(sectors / Math.PI) * 1.9) + 2) + 1, gh = gw; const shape = shapeFor(discRadius(sectors));
+  const g: Grid = { sectors, gw, gh, extent: 0, shape, home: homePoint(shape), rmax: shape.rDisc,
+    cells: [], at: new Int32Array(0), region: [], regions: 0, members: [], rcx: new Float64Array(0), rcy: new Float64Array(0),
+    bw: Math.ceil(gw / REGION_COLS), bh: Math.ceil(gh / REGION_ROWS), arm: null, member: new Map() };
+  g.extent = windowExtent(g); return g;
+}
+/** Start-up of a real-shaped galaxy of any size, without making it the active one (tests measure that it is the same work at every size). */
+export function probeRealGrid(systems: number): { gw: number; extent: number; stored: number; home: { x: number; y: number }; cellAt: (gx: number, gy: number) => boolean } {
+  const g = realGrid(systems / SECTOR_SYSTEMS);
+  return { gw: g.gw, extent: g.extent, stored: g.member.size, home: g.home, cellAt: (gx, gy) => isMember(g, gx, gy) };
 }
 
 function theGrid(): Grid {
   if (grid) return grid;
-  const sectors = size / SECTOR_SYSTEMS; const real = isRealShape(size);
-  const gw = real ? 2 * (Math.ceil(Math.sqrt(sectors / Math.PI) * 1.9) + 2) + 1 : Math.max(2, Math.ceil(Math.sqrt(sectors * 4 / Math.PI)) + 1), gh = gw;
-  const shape = real ? shapeFor(discRadius(sectors)) : null;
-  const base: Grid = { sectors, gw, gh, extent: 0, shape, home: shape ? homePoint(shape) : { x: 0, y: 0 }, rmax: shape ? shape.rDisc : Math.max(gw, gh) * CELL / 2,
+  if (isRealShape(size)) return grid = realGrid(size / SECTOR_SYSTEMS);
+  const sectors = size / SECTOR_SYSTEMS;
+  const gw = Math.max(2, Math.ceil(Math.sqrt(sectors * 4 / Math.PI)) + 1), gh = gw;
+  const base: Grid = { sectors, gw, gh, extent: 0, shape: null, home: { x: 0, y: 0 }, rmax: Math.max(gw, gh) * CELL / 2,
     cells: [], at: new Int32Array(0), region: [], regions: 0, members: [], rcx: new Float64Array(0), rcy: new Float64Array(0),
-    table: null, bw: Math.ceil(gw / REGION_COLS), bh: Math.ceil(gh / REGION_ROWS), arm: null };
-  if (shape) {
-    const table = buildRows(sectors, gw, gh, shape, base.home); let y0 = 0, y1 = gh - 1; while (table.start[y0 + 1] === 0) y0++; while (table.start[y1 + 1] === table.start[y1]) y1--;
-    // the outermost sectors set the square window the map fits, read off the row table (no scan of the sectors)
-    const ext = Math.max(Math.abs((y0 - gh / 2) * CELL), Math.abs((y1 + 1 - gh / 2) * CELL), Math.abs((table.minCol - gw / 2) * CELL), Math.abs((table.maxCol + 1 - gw / 2) * CELL));
-    return grid = Object.assign(base, { table, extent: ext });
-  }
+    bw: 0, bh: 0, arm: null, member: new Map() };
   const cells = discCells(sectors, gw, gh);
   const at = new Int32Array(gw * gh).fill(-1); cells.forEach(([gx, gy], i) => { at[gy * gw + gx] = i; });
   let extent = 0; for (const [gx, gy] of cells) extent = Math.max(extent, Math.abs((gx - gw / 2) * CELL), Math.abs((gx + 1 - gw / 2) * CELL), Math.abs((gy - gh / 2) * CELL), Math.abs((gy + 1 - gh / 2) * CELL));
@@ -191,29 +160,20 @@ function theGrid(): Grid {
   return grid = Object.assign(base, { cells, at, extent, region, regions: rids.size, members, rcx, rcy });
 }
 
-/** The row a sector index falls in (binary search over the row table). */
-function rowOfSector(t: RowTable, si: number): number {
-  let lo = 0, hi = t.start.length - 2;
-  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (t.start[mid] <= si) lo = mid; else hi = mid - 1; }
-  while (t.start[lo + 1] <= si) lo++;                                   // empty rows share a start
-  return lo;
-}
-/** Grid column and row of a sector, and the sector at a grid cell (-1 where there is none). Real-shaped galaxies walk the row's few runs. */
-export function cellX(si: number): number {
-  const g = theGrid(); if (!g.table) return g.cells[si][0];
-  const gy = rowOfSector(g.table, si); const r = g.table.runs[gy]; let off = si - g.table.start[gy];
-  for (let k = 0; k < r.length; k += 2) { const n = r[k + 1] - r[k] + 1; if (off < n) return r[k] + off; off -= n; }
-  return -1;
-}
-export function cellY(si: number): number { const g = theGrid(); return g.table ? rowOfSector(g.table, si) : g.cells[si][1]; }
+/** Grid column and row of a sector, and the sector at a grid cell (-1 where there is none). A real-shaped galaxy's sector index is `gy * gw + gx`. */
+export function cellX(si: number): number { const g = theGrid(); return g.shape ? si % g.gw : g.cells[si][0]; }
+export function cellY(si: number): number { const g = theGrid(); return g.shape ? Math.floor(si / g.gw) : g.cells[si][1]; }
 export function cellAt(gx: number, gy: number): number {
   const g = theGrid(); if (gx < 0 || gy < 0 || gx >= g.gw || gy >= g.gh) return -1;
-  if (!g.table) return g.at[gy * g.gw + gx];
-  const r = g.table.runs[gy]; let acc = g.table.start[gy];
-  for (let k = 0; k < r.length; k += 2) { if (gx < r[k]) return -1; if (gx <= r[k + 1]) return acc + gx - r[k]; acc += r[k + 1] - r[k] + 1; }
-  return -1;
+  if (g.shape) return isMember(g, gx, gy) ? gy * g.gw + gx : -1;
+  return g.at[gy * g.gw + gx];
 }
+/** Whether `si` is a sector of this galaxy (real-shaped galaxies number their cells, and only the dense ones are sectors). */
+export const isSector = (si: number): boolean => Number.isInteger(si) && si >= 0 && (isRealShape(size) ? si < theGrid().gw * theGrid().gh && cellAt(si % theGrid().gw, Math.floor(si / theGrid().gw)) === si : si < sectorCount());
+/** Exclusive upper bound of system ids. Equal to the size for the original galaxies; for real-shaped ones the ids of the (sparse) sector indexes run past it. */
+export const idLimit = (): number => isRealShape(size) ? theGrid().gw * theGrid().gh * SECTOR_SYSTEMS : size;
 
+/** Sectors in the original galaxies. For real-shaped ones, the nominal number (size / 100): the exact count follows the density cut and is never computed. */
 export const sectorCount = () => size / SECTOR_SYSTEMS;
 /** Half-width of the smallest square around the galaxy centre that holds every sector, in map units (the zoomed-out map fits this). */
 export const mapExtent = () => theGrid().extent;
@@ -224,7 +184,7 @@ export const mapExtent = () => theGrid().extent;
 export const regionCount = () => { const g = theGrid(); return g.shape ? g.bw * g.bh : g.regions; };
 export const sectorOf = (sysId: number) => Math.floor(sysId / SECTOR_SYSTEMS);
 const regionKeyOf = (g: Grid, gx: number, gy: number) => Math.floor(gy / REGION_ROWS) * g.bw + Math.floor(gx / REGION_COLS);
-export const regionOfSector = (si: number) => { const g = theGrid(); return g.table ? regionKeyOf(g, cellX(si), cellY(si)) : g.region[si] ?? 0; };
+export const regionOfSector = (si: number) => { const g = theGrid(); return g.shape ? regionKeyOf(g, cellX(si), cellY(si)) : g.region[si] ?? 0; };
 const regionMembers = new Map<number, readonly number[]>();
 /** Sector indexes of a region, ascending. Shared: do not mutate. */
 export const sectorsOfRegion = (ri: number): readonly number[] => {
@@ -636,7 +596,7 @@ export function sectorSystems(si: number): Sys[] {
   return s;
 }
 export function systemAt(id: number): Sys | undefined {
-  if (!Number.isInteger(id) || id < 0 || id >= size) return undefined;
+  if (!validId(id)) return undefined;
   return sectorSystems(sectorOf(id))[id % SECTOR_SYSTEMS];
 }
 export const generatedSectors = () => sectors.size;
@@ -657,21 +617,21 @@ let proxy: Sys[] | null = null;
  */
 export function lazyGalaxy(): Sys[] {
   if (proxy) return proxy;
-  const n = size;
+  const n = idLimit();
   return proxy = new Proxy([] as Sys[], {
     get(t, k, r) {
       if (k === 'length') return n;
       if (typeof k === 'string' && k !== '' && k.charCodeAt(0) <= 57 && k.charCodeAt(0) >= 48) return systemAt(+k);
       return Reflect.get(t, k, r);
     },
-    has(t, k) { return typeof k === 'string' && /^\d+$/.test(k) ? +k < n : Reflect.has(t, k); },
+    has(t, k) { return typeof k === 'string' && /^\d+$/.test(k) ? validId(+k) : Reflect.has(t, k); },
   });
 }
 
 /** Systems that matter for per-day simulation: the whole galaxy up to 2,000 systems, the player's sector and its neighbours at Galaxy size. */
 export function activeSectors(centreSys: number): number[] {
   if (size <= 2000) return Array.from({ length: sectorCount() }, (_, i) => i);
-  const si = sectorOf(Math.max(0, Math.min(size - 1, centreSys)));
+  const si = sectorOf(Math.max(0, Math.min(idLimit() - 1, centreSys)));
   return [si, ...neighbourSectors(si)].sort((a, b) => a - b);
 }
 export function activeSystems(centreSys: number): Sys[] {
@@ -693,7 +653,7 @@ class MinHeap {
   }
 }
 
-const validId = (id: number) => Number.isInteger(id) && id >= 0 && id < size;
+const validId = (id: number) => Number.isInteger(id) && id >= 0 && id < idLimit() && (!isRealShape(size) || isSector(sectorOf(id)));
 const px = (id: number) => layoutOf(sectorOf(id)).x[id % SECTOR_SYSTEMS], py = (id: number) => layoutOf(sectorOf(id)).y[id % SECTOR_SYSTEMS];
 const maxLane = () => isRealShape(size) ? MAX_LANE_REAL : MAX_LANE;
 /** Chebyshev distance in sector cells. */
@@ -748,7 +708,7 @@ function routeHierarchical(from: number, to: number): number[] {
   }
   return best ?? aStar(from, to) ?? [];
 }
-const CORRIDOR_RING = 2, CORRIDOR_ROUNDS = 6;
+const CORRIDOR_RING = 3, CORRIDOR_ROUNDS = 6;
 
 function aStar(from: number, to: number, corridor?: ReadonlySet<number>): number[] | null {
   const gx = px(to), gy = py(to), lane = maxLane(); const h = (id: number) => Math.hypot(px(id) - gx, py(id) - gy) / lane;

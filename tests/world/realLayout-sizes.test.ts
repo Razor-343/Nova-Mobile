@@ -7,7 +7,7 @@ import { newPlayer, P } from '../../src/sim/game/state';
 import { allSites, findBody, findSite, galaxy, hubStart, systemDetail } from '../../src/sim/game/galaxy';
 import { offers } from '../../src/sim/game/missions';
 import { setGameDay } from '../../src/sim/clock';
-import { GALAXY_SIZES, LEGACY_SIZE, homeSystemId, isScaled, setGalaxySize } from '../../src/sim/game/galaxyScale';
+import { GALAXY_SIZES, LEGACY_SIZE, SECTOR_SYSTEMS, cellAt, homeSystemId, idLimit, isRealShape, isScaled, sectorGrid, setGalaxySize } from '../../src/sim/game/galaxyScale';
 import { isReal, setLayout } from '../../src/sim/game/layout';
 import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
 import { migrateSave } from '../../src/save/migrate';
@@ -29,13 +29,19 @@ function start(size: number): number {
   return home.id;
 }
 /** The home system, the galaxy's ends and a spread between them. */
-const sample = (n: number, home: number) => [...new Set([home, 0, 1, n >> 2, n >> 1, (3 * n) >> 2, n - 1])];
+const sample = (n: number, home: number) => {
+  if (!isRealShape(n)) return [...new Set([home, 0, 1, n >> 2, n >> 1, (3 * n) >> 2, n - 1])];
+  // real-shaped galaxies number their sectors by grid cell, so a sample is the first sector at or after each point of a scan of the grid
+  const { gw, gh } = sectorGrid(); const out = [home];
+  for (const f of [0, 0.25, 0.5, 0.75, 1]) for (let k = Math.min(gw * gh - 1, Math.floor(f * gw * gh)); k >= 0; k--) { const si = cellAt(k % gw, Math.floor(k / gw)); if (si >= 0) { out.push(si * SECTOR_SYSTEMS + (k % SECTOR_SYSTEMS)); break; } }
+  return [...new Set(out)];
+};
 
 describe('real star systems at every galaxy size', () => {
   for (const size of GALAXY_SIZES) {
     it(`${size} systems: start and sampled systems are real, with structural ids that resolve`, () => {
       const home = start(size);
-      expect(galaxy().length).toBe(size); expect(isReal()).toBe(true); expect(P.layout).toBe('real');
+      expect(galaxy().length).toBe(isRealShape(size) ? idLimit() : size); expect(isReal()).toBe(true); expect(P.layout).toBe('real');
       for (const id of sample(size, home)) {
         const det = systemDetail(id) as RealDetail;
         expect(det.real, `system ${id}`).toBeTruthy();

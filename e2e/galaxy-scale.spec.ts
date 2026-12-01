@@ -110,7 +110,9 @@ for (const size of SIZES) {
     const homeSys = await page.evaluate(() => (window as any).__game.P().sys as number);
     const plan = await page.evaluate(JUMPS => {
       const g = (window as any).__game; const n = g.galaxy().length; const P = g.P();
-      const targets = [n - 1, 0, Math.floor(n / 2), 1]; const path: number[] = []; let at = P.sys;
+      // real-shaped galaxies number sectors by grid cell, so some ids hold no system: aim at the nearest system at or below each point
+      const live = (i: number) => { let k = i; while (k > 0 && !g.galaxy()[k]) k -= 100; while (k < n && !g.galaxy()[k]) k++; return k; };
+      const targets = [live(n - 1), live(0), live(Math.floor(n / 2)), live(1)]; const path: number[] = []; let at = P.sys;
       for (let k = 0; path.length < JUMPS; k++) { const r = g.route(at, targets[k % targets.length]); path.push(...r); if (r.length) at = r[r.length - 1]; }
       return path.slice(0, JUMPS);
     }, JUMPS);
