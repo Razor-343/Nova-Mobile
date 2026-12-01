@@ -641,12 +641,16 @@ export function activeSystems(centreSys: number): Sys[] {
 // ---------------------------------------------------------------- routing
 
 /** A binary min-heap of [priority, id] pairs, ties to the lower id (so routes never depend on insertion order). */
+let heapPopCount = 0;
+/** Heap pops so far, duplicates included (tests compare it with the work a call reports). */
+export const heapPops = () => heapPopCount;
 class MinHeap {
   private h: [number, number][] = [];
   get size() { return this.h.length; }
   private less(a: [number, number], b: [number, number]) { return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]); }
   push(e: [number, number]): void { const h = this.h; let i = h.length; h.push(e); while (i > 0) { const p = (i - 1) >> 1; if (!this.less(e, h[p])) break; h[i] = h[p]; i = p; } h[i] = e; }
   pop(): [number, number] {
+    heapPopCount++;
     const h = this.h, top = h[0], last = h.pop()!;
     if (h.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= h.length) break; if (c + 1 < h.length && this.less(h[c + 1], h[c])) c++; if (!this.less(h[c], last)) break; h[i] = h[c]; i = c; } h[i] = last; }
     return top;
@@ -717,7 +721,7 @@ export function extendRoute(plan: RoutePlan): number {
   plan.lastExpanded = 0;
   let n = 0;
   if (plan.coarse) { // level one: the chain of sectors
-    const c = plan.coarse, before = c.done.size, chain = coarseStep(c, SLICE_NODES); n = c.done.size - before; plan.chainExpanded += n;
+    const c = plan.coarse, chain = coarseStep(c, SLICE_NODES); n = c.work; plan.chainExpanded += n;
     if (chain) { plan.coarse = null; plan.chain = chain; if (chain.length) plan.build = { corridor: new Set<number>(), at: 0 }; else beginExact(plan, undefined); }
     plan.lastExpanded = n; plan.expanded += n; return n;
   }
@@ -740,7 +744,7 @@ export function extendRoute(plan: RoutePlan): number {
   if (!s) return 0;
   const to = plan.to;
   while (s.heap.size && n < SLICE_NODES) {
-    const [, c] = s.heap.pop(); if (s.done.has(c)) continue; s.done.add(c); n++;
+    const [, c] = s.heap.pop(); n++; if (s.done.has(c)) continue; s.done.add(c);
     if (c === to) { const len = s.g.get(to)!; plan.trace = { path: new Array<number>(len), at: len - 1, x: to }; break; }
     if (hOf(c, to) < hOf(s.best, to)) s.best = c;
     const gc = s.g.get(c)!;
@@ -831,20 +835,30 @@ function coarseSearch(a: number, b: number): Coarse {
   const ax = cellX(a), ay = cellY(a), bx = cellX(b), by = cellY(b), len = Math.hypot(bx - ax, by - ay) || 1;
   const stray = (si: number) => Math.abs((bx - ax) * (cellY(si) - ay) - (by - ay) * (cellX(si) - ax)) / len;
   const h = (si: number) => COARSE_WEIGHT * (Math.abs(cellX(si) - bx) + Math.abs(cellY(si) - by));
-  const c: Coarse = { cost: new Map([[a, 0]]), prev: new Map([[a, -1]]), heap: new MinHeap(), done: new Set(), goal: b, stray, h };
+  const c: Coarse = { work: 0, out: null, x: -1, flip: -1, cost: new Map([[a, 0]]), prev: new Map([[a, -1]]), heap: new MinHeap(), done: new Set(), goal: b, stray, h };
   c.heap.push([h(a), a]); return c;
 }
-/** Runs up to `budget` sector pops; returns the chain when the goal is reached, [] when the sectors run out, null when it needs another slice. */
+/**
+ * Runs up to `budget` units of coarse work and records them in `c.work`: every heap pop (duplicates included), every step of reading the chain
+ * back from the goal, and every swap of reversing it. Returns the chain when it is complete, [] when the sectors run out, null when it needs another slice.
+ */
 function coarseStep(c: Coarse, budget: number): number[] | null {
-  for (let n = 0; c.heap.size; ) {
-    const [, s] = c.heap.pop(); if (c.done.has(s)) continue; c.done.add(s);
-    if (s === c.goal) { const path: number[] = []; for (let x = s; x !== -1; x = c.prev.get(x)!) path.push(x); return path.reverse(); }
+  let n = 0; c.work = 0;
+  const done = (r: number[] | null) => { c.work = n; return r; };
+  while (!c.out) {
+    if (!c.heap.size) return done([]);
+    if (n >= budget) return done(null);
+    const [, s] = c.heap.pop(); n++; if (c.done.has(s)) continue; c.done.add(s);
+    if (s === c.goal) { c.out = []; c.x = s; break; }
     for (const m of neighbourSectors(s, false)) { const gn = c.cost.get(s)! + 1 + 0.02 * c.stray(m); if (gn >= (c.cost.get(m) ?? Infinity)) continue; c.cost.set(m, gn); c.prev.set(m, s); c.heap.push([gn + c.h(m), m]); }
-    if (++n >= budget) return null;
   }
-  return [];
+  const out = c.out!;
+  while (c.x !== -1) { if (n >= budget) return done(null); out.push(c.x); c.x = c.prev.get(c.x)!; n++; }
+  if (c.flip < 0) c.flip = 0;
+  while (c.flip < out.length >> 1) { if (n >= budget) return done(null); const i = c.flip++, j = out.length - 1 - i, t = out[i]; out[i] = out[j]; out[j] = t; n++; }
+  return done(out);
 }
-interface Coarse { cost: Map<number, number>; prev: Map<number, number>; heap: MinHeap; done: Set<number>; goal: number; stray: (si: number) => number; h: (si: number) => number }
+interface Coarse { work: number; out: number[] | null; x: number; flip: number; cost: Map<number, number>; prev: Map<number, number>; heap: MinHeap; done: Set<number>; goal: number; stray: (si: number) => number; h: (si: number) => number }
 /** A slight weight on the sector heuristic keeps the coarse search to the line between the ends instead of the whole rectangle of equal staircases. */
 const COARSE_WEIGHT = 1.02;
 function sectorChain(a: number, b: number): { chain: number[]; expanded: number } {

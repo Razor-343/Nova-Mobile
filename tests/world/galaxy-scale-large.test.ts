@@ -6,7 +6,7 @@ import { hashStr, RNG } from '../../src/core/util';
 import { galaxy, route, routeJumps, systemDetail } from '../../src/sim/game/galaxy';
 import {
   GALAXY_SIZES, LEGACY_SIZE, MAX_LANE_REAL, SECTOR_SYSTEMS, armCount, armName, armOfRegion, armOfSector, armSectorCount, coarseOwner, generatedSectors, homeSystemId, isRealShape,
-  linksOf, mapExtent, neighbourSectors, regionCount, regionName, regionOfSector, sectorBounds, sectorCount, sectorName, sectorOf, sectorRoute, sectorSummary, sectorSystems, SLICE_NODES, plotRoute, extendRoute, routeScaled, sampleRoute, routeEstimate, planFor, isFarRoute, HIERARCHICAL_GAP,
+  linksOf, mapExtent, neighbourSectors, regionCount, regionName, regionOfSector, sectorBounds, sectorCount, sectorName, sectorOf, sectorRoute, sectorSummary, sectorSystems, SLICE_NODES, heapPops, plotRoute, extendRoute, routeScaled, sampleRoute, routeEstimate, planFor, isFarRoute, HIERARCHICAL_GAP,
   sectorsOfRegion, setGalaxySize, probeRealGrid, idLimit, isSector, sectorsInRect, sectorGrid, cellAt, cellX, cellY, storyPool, systemAt, systemName, regionSummary, regionCentreX, regionCentreY, sectorAtPoint, LY_PER_UNIT, unitsToLy, discRadiusUnits, storyCentre,
 } from '../../src/sim/game/galaxyScale';
 import { BASE_NAMES, NAME_SPACE, uniqueBaseName, uniqueSystemName } from '../../src/sim/game/galaxyNames';
@@ -208,6 +208,14 @@ describe('routes at 100,000 and 1,000,000 systems: bounded work per call (ISL-11
       console.log(`ROUTE ${size}: ${rt.length} jumps (estimate ${routeEstimate(plotRoute(home, far))}) in ${calls} calls, ${plan.expanded} nodes in all, largest call ${worstCall} nodes, plotting call ${first.lastExpanded} nodes`);
     }, 300_000);
   }
+  it('counts real operations: heap pops (duplicates included) and read-back steps in every call stay within the budget, and the reported work covers the pops', () => {
+    for (const size of [100_000, 1_000_000]) {
+      setGalaxySize(size); const home = homeSystemId(), far = farthestSector() * SECTOR_SYSTEMS + 5;
+      let p0 = heapPops(); const plan = plotRoute(home, far); let worst = heapPops() - p0; expect(plan.lastExpanded).toBeGreaterThanOrEqual(heapPops() - p0);
+      while (plan.plotting) { p0 = heapPops(); extendRoute(plan); const pops = heapPops() - p0; worst = Math.max(worst, pops); expect(pops, 'pops in one call').toBeLessThanOrEqual(plan.lastExpanded); expect(plan.lastExpanded).toBeLessThanOrEqual(SLICE_NODES); }
+      expect(worst).toBeLessThanOrEqual(SLICE_NODES);
+    }
+  }, 300_000);
   it('a far crossing keeps a bounded, non-empty set of systems to take danger from (fleet hauling), all of them real systems', () => {
     setGalaxySize(1_000_000); const home = homeSystemId(), far = farthestSector() * SECTOR_SYSTEMS + 5;
     const s = sampleRoute(home, far); expect(s.length).toBeGreaterThan(3); expect(s.length).toBeLessThanOrEqual(10); expect(s).toContain(home); expect(s).toContain(far);
