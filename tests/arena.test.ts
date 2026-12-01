@@ -103,3 +103,22 @@ describe('quality budgets reach the simulation', () => {
     for (let i = 0; i < 50; i++) a.flash(0, 0, 0xffffff, 10); expect(a.fx.length).toBe(5);
   });
 });
+
+describe('face-target assist (ISL-71)', () => {
+  it('turns the nose onto the target without ever exceeding the hull turn rate, and leaves thrust alone', () => {
+    const a = fresh(); clear(a); const t = addTarget(a, -600, 500); a.target = t;
+    a.player.rot = 0; a.input.face = true; const rate = a.player.st.turn;
+    let peak = 0, thrust = 0;
+    for (let i = 0; i < 600; i++) { a.step(SIM_DT); peak = Math.max(peak, Math.abs(a.player.body.angVel)); thrust = Math.max(thrust, a.player.thrust); }
+    expect(peak).toBeGreaterThan(0.2); expect(peak).toBeLessThanOrEqual(rate * 1.001); expect(thrust).toBe(0);
+    const lp = a.leadPoint() ?? t, want = Math.atan2(lp.z - a.player.z, lp.x - a.player.x), d = Math.atan2(Math.sin(want - a.player.rot), Math.cos(want - a.player.rot));
+    expect(Math.abs(d)).toBeLessThan(0.1);
+  });
+  it('does nothing when off, and manual steering overrides it', () => {
+    const a = fresh(); clear(a); a.target = addTarget(a, -600, 500); a.player.rot = 0;
+    for (let i = 0; i < 120; i++) a.step(SIM_DT);
+    expect(a.player.rot).toBeCloseTo(0, 3);
+    a.input.face = true; a.input.left = true; for (let i = 0; i < 30; i++) a.step(SIM_DT);
+    expect(a.player.body.angVel).toBeLessThan(0); // left key wins over the assist
+  });
+});
