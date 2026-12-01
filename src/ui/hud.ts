@@ -66,7 +66,7 @@ export function initHud(world: World) {
     <canvas id="radar" width="240" height="240"></canvas>
     <div id="tgt"><button id="t-x" class="tx" data-h="untarget" aria-label="${i18n('hud.untarget')}">✕</button><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
     <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
-    <svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-hull" d="M0 -.5L.36 .5L0 .28L-.36 .5Z"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
+    <div id="wclip"><svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-hull" d="M0 -.5L.36 .5L0 .28L-.36 .5Z"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg></div><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>

@@ -130,7 +130,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
     const keep = !off || v.mission || (nav && nav.x === v.x && nav.z === v.z) || (tgt && 'id' in tgt && v.shipId === (tgt as { id: number }).id) || used < 5;
     if (!keep) continue;
     let x: number, y: number, ang = 0;
-    if (!off && s2) { x = s2.x; y = s2.y; }
+    if (!off && s2) { x = s2.x; y = s2.y; if (blocks.some(b => x >= b.l && x <= b.r && y >= b.t && y <= b.b)) continue; /* behind a HUD panel: the list shows it; a marker over a panel would overlap it */ }
     else {
       const c = w.project(p.x, 0, p.z); const q = w.project(p.x + (v.x - p.x) * 1e-3, 0, p.z + (v.z - p.z) * 1e-3);
       const dx = s2 ? s2.x - W / 2 : q && c ? q.x - c.x : v.x - p.x, dy = s2 ? s2.y - H / 2 : q && c ? q.y - c.y : v.z - p.z;

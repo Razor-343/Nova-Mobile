@@ -78,6 +78,8 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 #hud.combat #btns .zb { min-width:44px; padding:0 6px; }
 #btns .fc.on { background:rgba(30,110,140,.8); }
 /* player-ship reticle: fixed pixel size, whatever the camera zoom */
+/* The reticle follows the ship, which can sit near a screen edge: its cone must be clipped, not scroll the HUD sideways. */
+#wclip { position:absolute; inset:0; overflow:hidden; pointer-events:none; }
 #reticle { position:absolute; left:0; top:0; width:120px; height:120px; pointer-events:none; display:none; overflow:visible; fill:none; stroke-linecap:round; }
 #rt-ring { stroke:rgba(190,225,255,.45); stroke-width:1.5; } #rt-cone { fill:rgba(125,200,255,.10); stroke:rgba(125,200,255,.28); stroke-width:1; }
 #rt-hull { fill:rgba(255,255,255,.85); stroke:#000; stroke-width:1; vector-effect:non-scaling-stroke; } #rt-nose { fill:#fff; stroke:#000; stroke-width:.8; } #rt-pro { stroke:#7de0c0; stroke-width:2; } #rt-retro { stroke:#ffb35a; stroke-width:2; }

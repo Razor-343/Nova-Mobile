@@ -84,10 +84,10 @@ for (const vp of VIEWPORTS) for (const st of STATES) {
     // Let transitions (radial menu, toasts, panel slides) finish: wait for two animation frames after styles settle, not a fixed sleep.
     await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     await page.screenshot({ path: info.outputPath(`${st.name}-${vp.name}.png`) });
-    // World-anchored overlays (reticle ring, target bracket) reach their place as the combat camera glides the ship into the free area, and a slow
-    // machine takes longer than two frames. Poll until the layout is clean; a real overlap persists and fails with the last report.
+    // World-anchored overlays (reticle ring, target bracket) reach their place as the combat camera glides the ship into the free area, and off-screen
+    // contact markers ease toward their slots; a slow machine takes longer than two frames. Poll until the layout is clean; a real overlap persists and fails with the last report.
     let problems = await hudProblems(page, `${st.name} @ ${vp.name}`, st.selectors ?? HUD_SELECTORS);
-    for (let i = 0; i < 40 && problems.length && st.name.startsWith('combat'); i++) { await page.waitForTimeout(250); problems = await hudProblems(page, `${st.name} @ ${vp.name}`, st.selectors ?? HUD_SELECTORS); }
+    for (let i = 0; i < 40 && problems.length; i++) { await page.waitForTimeout(250); problems = await hudProblems(page, `${st.name} @ ${vp.name}`, st.selectors ?? HUD_SELECTORS); }
     expect(problems, problems.join('\n')).toEqual([]);
     expect(errors).toEqual([]);
   });
