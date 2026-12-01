@@ -8,6 +8,8 @@ import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, comput
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, Impound } from '../sim/game/holdings';
 import { BasesState, Holding, BaseModuleState, basesDefaults } from '../sim/game/baseTypes';
 import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
+import { GATE, isGateModule } from '../content/data/gateways';
+import { GatesState, Gate, GateAccess, gatesDefaults, newGate, openAccess } from '../sim/game/gateTypes';
 import { JOB_ITEM, JOB_RECIPE, JOB_RULES } from '../content/jobs';
 import { JobsState, JobEntry, jobsDefaults, emptyPaid } from '../sim/jobs';
 import { CREW_ROLES, CREW_TRAITS, FLEET_LIMITS } from '../content/data/crew';
@@ -363,6 +365,42 @@ function cleanBases(v: unknown, nSys: number, day: number): BasesState {
   return out;
 }
 
+// ---- gates section (ISL-67, optional: no version bump). Anything unreadable is dropped, never trusted.
+function cleanAccess(v: unknown): GateAccess {
+  const a = openAccess(); if (!isObj(v)) return a;
+  a.toll = Math.floor(num(v.toll, 0, 0, GATE.maxToll)); a.scan = v.scan === true;
+  if (isObj(v.standing) && typeof v.standing.faction === 'string' && FACTION[v.standing.faction]) a.standing = { faction: v.standing.faction, min: Math.round(num(v.standing.min, 0, -100, 100)) };
+  if (Array.isArray(v.allow)) { const ids = [...new Set(v.allow.filter((f: unknown): f is string => typeof f === 'string' && (f === 'player' || !!FACTION[f])))].slice(0, 20); if (ids.length) a.allow = ids; }
+  if (isObj(v.days) && Number.isInteger(v.days.from) && Number.isInteger(v.days.to) && v.days.from >= 0 && v.days.from < GATE.weekDays && v.days.to >= 0 && v.days.to < GATE.weekDays) a.days = { from: v.days.from, to: v.days.to };
+  return a;
+}
+function cleanGates(v: unknown, bases: BasesState, day: number): GatesState | undefined {
+  if (!isObj(v)) return undefined;
+  const out = gatesDefaults(Math.floor(num(v.day, day, 0, 1e7)));
+  if (isObj(v.ledger)) out.ledger = { tolls: Math.floor(num(v.ledger.tolls, 0, 0, 1e13)), fuel: num(v.ledger.fuel, 0, 0, 1e9) };
+  const seen = new Set<string>();
+  if (Array.isArray(v.list)) for (const g of v.list.slice(0, BASE_LIMITS.stations)) {
+    const h = isObj(g) && typeof g.holding === 'string' ? bases.list.find(x => x.id === g.holding) : undefined;
+    if (!isObj(g) || !h || seen.has(h.id) || !h.modules.some(m => isGateModule(m.id))) continue;
+    seen.add(h.id);
+    const n: Gate = newGate(h.id);
+    n.access = cleanAccess(g.access); n.licensed = g.licensed === true; n.warned = g.warned === true; n.dark = g.dark === true;
+    n.till = Math.floor(num(g.till, 0, 0, 1e12)); n.jumps = Math.floor(num(g.jumps, 0, 0, 1e9));
+    if (isObj(g.load)) n.load = { day: Math.floor(num(g.load.day, 0, 0, 1e7)), mass: num(g.load.mass, 0, 0, 1e9) };
+    if (isObj(g.cool)) for (const k of Object.keys(g.cool).slice(0, 40)) if (/^[\w:.|-]{1,40}$/.test(k)) n.cool[k] = num(g.cool[k], 0, 0, 1e14);
+    n.last = String(g.last ?? '').replace(/[<>&"'`]/g, '').slice(0, 200);
+    n.link = typeof g.link === 'string' ? g.link : null;
+    out.list.push(n);
+  }
+  // A link must be to a real gate at another star that links back; anything else is dropped.
+  for (const g of out.list) {
+    const far = g.link ? out.list.find(x => x.id === g.link) : undefined;
+    const a = bases.list.find(x => x.id === g.holding), b = far ? bases.list.find(x => x.id === far.holding) : undefined;
+    if (!far || far.link !== g.id || !a || !b || a.sys === b.sys) g.link = null;
+  }
+  return out;
+}
+
 // ---- jobs section (v11)
 const HOST = /^(ship:(flag|[\w|:./-]{1,40})|base:[\w|:./-]{1,40})$/;
 function cleanJobs(v: unknown): JobsState {
@@ -429,6 +467,7 @@ export function migrateSave(raw: unknown): Player | null {
     ...cleanInterstellar(o),
     ...(o.layout === 'real' ? { layout: 'real' as const, ...(typeof o.frame === 'string' && o.frame.startsWith(`${o.sys}:`) ? { frame: o.frame } : {}) } : {}),
   };
+  const gates = cleanGates(o.gates, p.bases, dayOfClock(gclock)); if (gates) p.gates = gates;
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);
   for (const k in p.bounty) if (p.bounty[k] <= 0) delete p.bounty[k];
