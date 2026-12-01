@@ -96,7 +96,10 @@ test('fly, dock, save, reload and continue restores the same game', async ({ pag
   const state = () => page.evaluate(() => { const g = (window as any).__game; const p = g.world.player; return { speed: Math.hypot(p.vx, p.vz), x: p.x, z: p.z, dv: g.world.deltaV(), tick: g.world.arena.sim.tick, assist: g.world.assist }; });
   // Fly: hold forward thrust; the fixed-step sim advances, the ship accelerates and spends reaction mass.
   const s0 = await state();
-  await page.keyboard.down('ArrowUp'); await page.waitForTimeout(1500); await page.keyboard.up('ArrowUp');
+  // Hold thrust for sim time, not wall time: on a slow software-GL runner frames exceed the 0.25 s step clamp and the sim runs slower than real time.
+  await page.keyboard.down('ArrowUp');
+  await page.waitForFunction(t => (window as any).__game.world.arena.sim.tick > t + 40, s0.tick, { timeout: 60000 });
+  await page.keyboard.up('ArrowUp');
   const s1 = await state();
   expect(s1.tick).toBeGreaterThan(s0.tick + 30); expect(s1.speed).toBeGreaterThan(s0.speed); expect(s1.dv).toBeLessThan(s0.dv);
   // Flight assist toggle.
