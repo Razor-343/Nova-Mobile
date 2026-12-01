@@ -151,7 +151,7 @@ export function tickInterstellar(reopen: () => void, isOpenNow: () => boolean, s
   const events = P.trip ? settleTrip() : [];
   const charted = collectProbes(); for (const id of charted) say(`Probe report: ${galaxy()[id]?.name ?? 'a dark system'} is charted.`);
   for (const e of events) {
-    if (e.type === 'contact') { say(`Safe hold: ${e.contact.name}`); bus.emit('tripContact', { kind: e.contact.kind }); }
+    if (e.type === 'contact') { say(`Safe hold: ${e.contact.name}`); }
     else {
       if (e.to.k === 'sys') { app.world?.load(P.sys, e.origin); say(`Arrived: ${nameOf(e.to)}`); } else say(`Adrift at ${nameOf(e.to)}`);
       sel = null; msg = ''; result = null;
