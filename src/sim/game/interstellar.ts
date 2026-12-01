@@ -18,6 +18,7 @@ import { addXp } from '../progression';
 import { P, addCredits, computeStats, logLine, paxUsed, removeCargo, stats, type Stats } from './state';
 import { galaxy, systemDetail, type Sys } from './galaxy';
 import { darkSystem, darkSystemsNear, isDarkId } from './darkSystems';
+import { isScaled, galaxySize, neighbourSectors, sectorAtPoint, sectorSystems } from './galaxyScale';
 import { siteById, sitesAlong, detects, type DeepSite } from './deepSpace';
 import { FLAGSHIP } from './holdings';
 import { applyOutcome, chainChoiceBlock, chainView, onChainGate, startChain, type ChainView, type OutcomeReport } from './chains';
@@ -233,7 +234,7 @@ export function depart(asked: Quote): Result {
 
 // ---------------------------------------------------------------- settling a trip
 
-export type TripEvent = { type: 'contact'; contact: TripContact } | { type: 'arrived'; to: PlaceRef };
+export type TripEvent = { type: 'contact'; contact: TripContact } | { type: 'arrived'; to: PlaceRef; origin: number };
 /** Absolute wall time a contact is reached. */
 const contactTime = (t: Trip, c: TripContact): number => t.start + t.shift + c.at;
 /** Wall time the trip ends if nothing else holds it. */
@@ -253,7 +254,7 @@ export function settleTrip(now = wallNow()): TripEvent[] {
     bus.emit('tripContact', { kind: next.kind });
     return [{ type: 'contact', contact: next }];
   }
-  if (now >= tripEnd(t)) return [{ type: 'arrived', to: arrive(t) }];
+  if (now >= tripEnd(t)) return [{ type: 'arrived', to: arrive(t), origin: t.origin }];
   return [];
 }
 
@@ -361,3 +362,26 @@ export function knownDarkSystems(): { id: number; charted: boolean }[] {
   return [...ids].filter(id => !!darkSystem(id)).map(id => ({ id, charted: survey().charted.includes(id) || P.visited.includes(id) })).sort((a, b) => a.id - b.id);
 }
 
+
+// ---------------------------------------------------------------- destinations
+
+export interface Destination { ref: PlaceRef; name: string; ly: number; tag: 'lane' | 'dark' | 'unlit' | 'site'; kind?: ContactKind; }
+/** Where a pilot can go from here: the nearest lane systems, dark systems (charted ones named, others shown as unlit stars) and the deep-space sites found, nearest first. */
+export function destinations(maxLy = 45, perKind = 6): Destination[] {
+  const at = placeOf(here()); if (!at) return [];
+  const out: Destination[] = [];
+  const lane: Sys[] = [];
+  if (!isScaled(galaxySize())) { const g = galaxy(); for (let i = 0; i < g.length; i++) lane.push(g[i]); }
+  else { const si = sectorAtPoint(at.x, at.y); if (si >= 0) for (const n of [si, ...neighbourSectors(si)]) lane.push(...sectorSystems(n)); }
+  const rows = lane.map(s => ({ s, d: lyBetween(at, s) })).filter(r => r.d <= maxLy && !(at.sys && at.sys.id === r.s.id)).sort((a, b) => a.d - b.d).slice(0, perKind);
+  for (const r of rows) out.push({ ref: { k: 'sys', id: r.s.id }, name: r.s.name, ly: r.d, tag: 'lane' });
+  for (const k of knownDarkSystems()) {
+    const d = darkSystem(k.id)!, ly = lyBetween(at, d); if (ly > maxLy || (at.sys && at.sys.id === d.id)) continue;
+    out.push({ ref: { k: 'sys', id: d.id }, name: k.charted ? d.name : 'Unlit star', ly, tag: k.charted ? 'dark' : 'unlit' });
+  }
+  for (const id of survey().found) {
+    const site = siteById(id); if (!site || (P.deep && P.deep.id === id)) continue;
+    const ly = lyBetween(at, site); if (ly <= maxLy) out.push({ ref: { k: 'deep', id }, name: site.name, ly, tag: 'site', kind: site.kind });
+  }
+  return out.sort((a, b) => a.ly - b.ly || a.name.localeCompare(b.name));
+}

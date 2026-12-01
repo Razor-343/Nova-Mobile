@@ -168,7 +168,7 @@ addLocale('en', {
   // galaxy map and route autopilot (design 6.3)
   'route.none': 'No route plotted.', 'route.noFuel': 'Not enough fuel for the next jump.', 'route.done': 'Route complete.', 'route.off': 'Autopilot off.',
   'route.hostile': 'Hostile contact: the jump drive cannot spool.', 'route.jumpPoint': 'Jump point: {system}', 'route.engaged': 'Autopilot engaged.',
-  'map.title': 'Galaxy map', 'map.hint': 'Drag to pan, pinch or scroll to zoom, tap a system to plan a route.', 'map.here': 'You are here', 'map.unexplored': 'Unexplored',
+  'map.interstellar': 'Interstellar', 'map.dist': '{ly} ly from here', 'map.dark': 'Dark system: no jump lanes. Reach it with the interstellar drive or a long haul.', 'map.title': 'Galaxy map', 'map.hint': 'Drag to pan, pinch or scroll to zoom, tap a system to plan a route.', 'map.here': 'You are here', 'map.unexplored': 'Unexplored',
   'map.plot': 'Plot route', 'map.routeSet': 'Route set', 'map.autopilot': 'Autopilot', 'map.fuel': 'Fuel {need} needed, you have {have}', 'map.short': 'Short by {n} fuel: refuel before you go.',
   'map.chain': 'Jump chain', 'map.leg': '{from} to {to}: fuel {fuel}, {left} left', 'map.range': 'Range', 'map.trade': 'Trade', 'map.territory': 'Territory',
   'map.bestTrade': 'Best trade from here: {good} to {dest}, about {gain} cr per tonne', 'map.noTrade': 'No profitable run in range.', 'map.rangeNote': 'Lit systems are in fuel range.',
