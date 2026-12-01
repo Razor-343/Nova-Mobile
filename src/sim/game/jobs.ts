@@ -16,7 +16,7 @@ import { wallNow } from '../clock';
 import { JobEntry, JobLimits, emptyPaid, jobMs, settle } from '../jobs';
 import { P, addCargo, addCredits, cargoFree, cargoUsed, computeStats, logLine, stats } from './state';
 import { FLAGSHIP, CrewMember, crewPower } from './holdings';
-import { crewOn, crewWage, storeAt } from './assets';
+import { beforeSale, crewOn, crewWage, storeAt } from './assets';
 import { Holding } from './baseTypes';
 import { holdingById, holdingSiteId, powerOf, runStates, staffOf } from './bases';
 import { galaxy } from './galaxy';
@@ -247,6 +247,7 @@ export function settleJobs(now: number = wallNow()): number {
   return n;
 }
 
+beforeSale.settle = (): void => { settleJobs(); };
 export const jobsReady = (): number => P?.jobs ? P.jobs.list.filter(e => e.state === 'done').length : 0;
 
 /** Why a finished job cannot be collected now, or ''. */

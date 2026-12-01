@@ -5,7 +5,7 @@ import { P } from '../../src/sim/game/state';
 import { SHIP } from '../../src/content/tables';
 import { setWallClock } from '../../src/sim/clock';
 import { FLAG_HOST, cargoOf, collectJob, hosts, jobsReady, queueJob, settleJobs } from '../../src/sim/game/jobs';
-import { buyShipParked, parkedShipQuote, switchShip } from '../../src/sim/game/assets';
+import { buyShipParked, parkedShipQuote, sellOwnedShip, switchShip } from '../../src/sim/game/assets';
 import { migrateSave } from '../../src/save/migrate';
 
 const HOUR = 3_600_000, T0 = 1_800_000_000_000;
@@ -61,5 +61,28 @@ describe('the commodity chooser reads the selected host’s own hold', () => {
     expect(cargoOf(`ship:${parked.id}`)).toEqual({ food: 3 }); expect(cargoOf(FLAG_HOST)).toEqual({});
     parked.cargo.food = 10;
     const r = queueJob(`ship:${parked.id}`, 'trade-broker', 'food'); expect(r.ok, r.msg).toBe(true); expect(cargoOf(`ship:${parked.id}`)).toEqual({});
+  });
+});
+
+describe('selling a ship with industry jobs', () => {
+  it('is refused while a finished job is uncollected, then succeeds once collected', () => {
+    const { site, parked } = twoShips();
+    parked.cargo.alloys = 10; const id = parked.id;
+    expect(queueJob(`ship:${id}`, 'fab-ammo').ok).toBe(true);
+    setNow(T0 + 20 * HOUR); // finished on the clock but not yet settled
+    expect(sellOwnedShip(site, id).ok).toBe(false);
+    expect(P.assets.ships.some(s => s.id === id)).toBe(true);
+    const e = P.jobs.list.find(x => x.host === `ship:${id}`)!;
+    expect(e.state).toBe('done');
+    expect(collectJob(e.id).ok).toBe(true);
+    expect(sellOwnedShip(site, id).ok).toBe(true);
+  });
+  it('an unfinished job on a sold ship is refunded, not stranded', () => {
+    const { site, parked } = twoShips();
+    parked.cargo.alloys = 10; const id = parked.id;
+    expect(queueJob(`ship:${id}`, 'fab-ammo').ok).toBe(true);
+    expect(sellOwnedShip(site, id).ok).toBe(true);
+    settleJobs();
+    expect(P.jobs.list.filter(x => x.host === `ship:${id}`)).toHaveLength(0);
   });
 });

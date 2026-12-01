@@ -213,12 +213,17 @@ export function switchShip(site: Site, shipId: string): Result {
   logLine(`Switched to the ${SHIP[P.ship].name}`);
   return ok(`You step aboard the ${SHIP[P.ship].name}.`);
 }
+/** The job engine registers its settle here (it imports this module, so the dependency cannot point the other way). */
+export const beforeSale = { settle: (): void => {} };
 /** Sells a parked ship at its resale value. Its cargo goes to storage; its crew step ashore. */
 export function sellOwnedShip(site: Site, shipId: string): Result {
   const s = ownedShip(shipId); if (!s) return fail('No such ship.');
   if (s.site !== site.id) return fail('That ship is parked elsewhere.');
   if (s.job) return fail('Recall the ship from its job first.');
   if (s.impounded) return fail('That ship is impounded.');
+  // Finished industry output lives in the ship's workshop: it must be collected before the hull goes (ISL-66). Unfinished jobs are refunded when the host vanishes.
+  beforeSale.settle();
+  if (P.jobs?.list.some(e => e.host === `ship:${s.id}` && e.state === 'done')) return fail('Collect its finished jobs before selling it.');
   const store = storeAt(site.id); for (const k in s.cargo) store.cargo[k] = (store.cargo[k] || 0) + s.cargo[k];
   for (const c of crewOn(s.id)) { c.ship = null; c.at = site.id; }
   P.assets.ships.splice(P.assets.ships.indexOf(s), 1);
