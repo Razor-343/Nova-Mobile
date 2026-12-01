@@ -9,6 +9,7 @@ import { cr, esc, fmt } from '../core/util';
 import { bar, btn } from './widgets';
 import { modInfo } from './outfitter';
 import { gameDay } from '../sim/clock';
+import { JOB_ITEM } from '../content/jobs';
 
 export function storageView(site: Site): string {
   const st = P.assets.storage[site.id], used = storageUsed(site.id), cap = storageCapOf(site.id), rent = rentPerDay(site.id);
@@ -35,6 +36,9 @@ export function storageView(site: Site): string {
       <div class="dim">${s.mods.map(m => MODULE[m].name).join(', ')} · hull ${fmt(s.hull)} · crew ${cap2} · worth ${cr(ownedShipValue(s))}</div></div></div>
       <div class="btns">${btn('Fly this ship', 'sswitch', s.id, 'sm pri', blk)}${btn(rc ? `Repair · ${cr(rc)}` : 'Repaired', 'srepair', s.id, 'sm', rc ? (P.credits < rc ? 'Broke' : '') : ' ')}${btn(`Sell · ${cr(ownedShipValue(s))}`, 'ssellship', s.id, 'sm', s.job ? 'On a job' : '')}</div></div>`;
   }).join('') : '<p class="dim">No ships parked here. Buy one at the shipyard with “Buy &amp; park”, or switch ships to leave the current one here.</p>';
+  if (site.services.includes('market') && Object.keys(P.jobs.stock).length) {
+    h += '<h3>Sell fabricated goods</h3>' + Object.keys(P.jobs.stock).map(k => `<div class="card site"><div><b>${esc(JOB_ITEM[k].name)}</b> × ${P.jobs.stock[k]}<div class="dim">${cr(JOB_ITEM[k].value)} each</div></div><div class="col r">${btn('Sell 1', 'sellitem', `${k}|1`, 'sm')}${btn('Sell all', 'sellitem', `${k}|${P.jobs.stock[k]}`, 'sm')}</div></div>`).join('');
+  }
   if (site.services.includes('market')) {
     h += '<h3>Buy to storage</h3><p class="dim">The same prices as the market, delivered to storage instead of the hold.</p>';
     h += stock(site).slice(0, 12).map(id => `<div class="card site"><div><b>${esc(COMMODITY[id].name)}</b><div class="dim">${cr(price(site, id, gameDay()))} / t</div></div><div class="col r">${btn('Buy 10', 'sbuy', `${id}|10`, 'sm', P.credits < price(site, id, gameDay()) ? 'Broke' : '')}</div></div>`).join('');

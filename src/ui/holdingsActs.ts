@@ -9,6 +9,7 @@ import {
   leaveShip, parkedShipQuote, releaseEscort, releaseImpound, removeCaptain, repairOwnedShip, sellOwnedShip, sellStoredModule, setFleetRole, stashCargo, stopJob, switchShip, unfitToStorage,
 } from '../sim/game/assets';
 import { SHIP, MODULE } from '../content/tables';
+import { sellItem } from '../sim/game/jobs';
 import { clearAssetFilter, setAssetFilter } from './assetsPanel';
 import type { AssetKind } from './assetsModel';
 
@@ -39,6 +40,7 @@ export function initHoldingsActs(acts: Record<string, (arg: string) => void>, c:
   acts.sstash = v => { const [id, q] = v.split('|'); run(stashCargo(c.site(), id, +q)); };
   acts.sfetch = v => { const [id, q] = v.split('|'); run(fetchCargo(c.site(), id, +q)); };
   acts.sbuy = v => { const [id, q] = v.split('|'); run(buyCommodityToStorage(c.site(), id, +q)); };
+  acts.sellitem = v => { const [id, q] = v.split('|'); run(sellItem(id, +q)); };
   acts.simpound = () => run(releaseImpound(c.site().id));
   acts.sswitch = id => run(switchShip(c.site(), id), c.refit);
   acts.srepair = id => run(repairOwnedShip(c.site(), id));

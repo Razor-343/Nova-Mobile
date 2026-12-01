@@ -8,6 +8,8 @@ import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, comput
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, Impound } from '../sim/game/holdings';
 import { BasesState, Holding, BaseModuleState, basesDefaults } from '../sim/game/baseTypes';
 import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
+import { JOB_ITEM, JOB_RECIPE, JOB_RULES } from '../content/jobs';
+import { JobsState, JobEntry, jobsDefaults, emptyPaid } from '../sim/jobs';
 import { CREW_ROLES, CREW_TRAITS, FLEET_LIMITS } from '../content/data/crew';
 import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp, escortCeiling } from '../sim/progression';
 import { storyDefaults, emptyRivalMemory, MISSION_STATUSES, StoryState, ObjectiveProgress, ChainProgress } from '../sim/game/storyState';
@@ -76,6 +78,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 7 -> 8 */ o => ({ ...o, v: 8, assets: isObj(o.assets) ? o.assets : assetsDefaults(Number.isFinite(o.day) ? o.day : 1) }), // storage, owned ships, crews (ISL-55)
   /* 8 -> 9 */ o => ({ ...o, v: 9, gclock: o.gclock ?? clockFromDay(o.day) }), // the day counter becomes a wall-clock anchor (ISL-65)
   /* 9 -> 10 */ o => ({ ...o, v: 10, bases: isObj(o.bases) ? o.bases : basesDefaults(dayOfClock(isObj(o.gclock) ? o.gclock as ClockState : clockFromDay(o.day))) }), // outposts and stations (ISL-27)
+  /* 10 -> 11 */ o => ({ ...o, v: 11, jobs: isObj(o.jobs) ? o.jobs : jobsDefaults() }), // industry jobs (ISL-66)
 ];
 
 /**
@@ -310,6 +313,34 @@ function cleanBases(v: unknown, nSys: number, day: number): BasesState {
   return out;
 }
 
+// ---- jobs section (v11)
+const HOST = /^(ship:(flag|[\w|:./-]{1,40})|base:[\w|:./-]{1,40})$/;
+function cleanJobs(v: unknown): JobsState {
+  const out = jobsDefaults(); if (!isObj(v)) return out;
+  out.nextId = Math.floor(num(v.nextId, 1, 1, 1e9)); out.collected = Math.floor(num(v.collected, 0, 0, 1e9));
+  const stock = numRecord(v.stock, k => !!JOB_ITEM[k]);
+  for (const k in stock) { stock[k] = Math.floor(stock[k]); if (stock[k] > 0) out.stock[k] = Math.min(stock[k], 9999); }
+  out.known = strList(v.known, k => !!JOB_RECIPE[k]?.locked, 64);
+  const ids = new Set<string>();
+  if (Array.isArray(v.list)) for (const e of v.list) {
+    if (!isObj(e) || typeof e.id !== 'string' || !ID.test(e.id) || ids.has(e.id) || !JOB_RECIPE[e.recipe] || typeof e.host !== 'string' || !HOST.test(e.host)) continue;
+    const state: JobEntry['state'] = e.state === 'done' ? 'done' : e.state === 'running' ? 'running' : 'queued';
+    const ms = Math.floor(num(e.ms, JOB_RECIPE[e.recipe].ms, 60_000, 1e10));
+    const start = state === 'queued' ? 0 : Math.floor(num(e.start, 0, 0, 1e15)), end = state === 'queued' ? 0 : Math.floor(num(e.end, start + ms, start, 1e15));
+    const paid = emptyPaid();
+    if (isObj(e.paid)) {
+      paid.cargo = goods(e.paid.cargo); paid.items = numRecord(e.paid.items, k => !!JOB_ITEM[k]);
+      for (const k in paid.items) { paid.items[k] = Math.floor(paid.items[k]); if (paid.items[k] <= 0) delete paid.items[k]; }
+      paid.data = Math.floor(num(e.paid.data, 0, 0, 1e12)); paid.credits = Math.floor(num(e.paid.credits, 0, 0, 1e12));
+    }
+    ids.add(e.id);
+    out.list.push({ id: e.id, recipe: e.recipe, kind: JOB_RECIPE[e.recipe].kind, host: e.host, state, start, end, ms, power: Math.floor(num(e.power, JOB_RECIPE[e.recipe].power, 0, 10)), ...(typeof e.target === 'string' && ID.test(e.target) ? { target: e.target } : {}), paid });
+    if (out.list.length >= 400) break;
+  }
+  void JOB_RULES;
+  return out;
+}
+
 /**
  * Validates and, where possible, repairs a parsed save. Returns null when it cannot be trusted.
  * A destroyed ship (hull <= 0) is repaired to 25% hull rather than loaded dead.
@@ -343,7 +374,7 @@ export function migrateSave(raw: unknown): Player | null {
     xp: cleanXp(o.xp), paid: numRecord(o.paid, k => !!cargo[k]),
     fleet: cleanFleet(o.fleet), bounty: numRecord(o.bounty, k => !!FACTION[k]), news: cleanNews(o.news), worldEvents: cleanWorldEvents(o.worldEvents, nSys),
     depth: cleanDepth(o.depth), lastTick: Math.floor(num(o.lastTick, o.day, 0, 1e7)), insured: o.insured === true, fakeUntil: Math.floor(num(o.fakeUntil, 0, 0, 1e7)),
-    story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, dayOfClock(gclock)), gclock, bases: cleanBases(o.bases, nSys, dayOfClock(gclock)),
+    story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, dayOfClock(gclock)), gclock, bases: cleanBases(o.bases, nSys, dayOfClock(gclock)), jobs: cleanJobs(o.jobs),
   };
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);

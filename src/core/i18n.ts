@@ -164,7 +164,7 @@ addLocale('en', {
   'rank.title': 'Pilot rank {n} of {max}', 'rank.xp': '{xp} / {next} XP', 'rank.max': 'Maximum rank', 'rank.titles': 'Titles',
   'rep.discount': 'Prices {pct}% lower', 'rep.markup': 'Prices {pct}% higher', 'rep.listPrice': 'List prices', 'rep.modules': 'Faction modules', 'rep.hulls': 'Faction hulls up to class {n}',
   'rep.missions': 'Faction contracts', 'rep.elite': 'Elite contracts', 'rep.title': 'Title: {title}', 'rep.next': 'At {tier} ({at})',
-  'menu.tab.skills': 'Skills', 'menu.tab.assets': 'Assets',
+  'menu.tab.skills': 'Skills', 'menu.tab.assets': 'Assets', 'menu.tab.jobs': 'Jobs', 'jobs.ready': '{n} ready', 'jobs.done': '{n} job(s) finished: collect them in the Jobs tab',
   // galaxy map and route autopilot (design 6.3)
   'route.none': 'No route plotted.', 'route.noFuel': 'Not enough fuel for the next jump.', 'route.done': 'Route complete.', 'route.off': 'Autopilot off.',
   'route.hostile': 'Hostile contact: the jump drive cannot spool.', 'route.jumpPoint': 'Jump point: {system}', 'route.engaged': 'Autopilot engaged.',

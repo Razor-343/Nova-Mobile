@@ -14,6 +14,7 @@ import { startCodex } from './storyContent';
 import { ClockState, bindClock, newClock, gameDay } from '../clock';
 import { AssetsState, assetsDefaults, crewFx, FLAGSHIP } from './holdings';
 import { BasesState, basesDefaults } from './baseTypes';
+import { JobsState, jobsDefaults } from '../jobs';
 
 export interface Mission {
   id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
@@ -71,6 +72,8 @@ export interface Player extends LivingState {
   assets: AssetsState;
   /** Save v10 (ISL-27): player outposts and stations (sim/game/bases.ts). */
   bases: BasesState;
+  /** Save v11 (ISL-66): industry jobs, fabricated items and unlocked recipes (sim/game/jobs.ts). */
+  jobs: JobsState;
   /** Save v9 (ISL-65): the galaxy clock anchor. Replaces the old day counter; the day is gameDay() (sim/clock.ts). */
   gclock: ClockState;
 }
@@ -127,7 +130,7 @@ export function newPlayer(name: string, startSys: number): Player {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
     clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
-    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(), bases: basesDefaults(1),
+    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(), bases: basesDefaults(1), jobs: jobsDefaults(),
   };
   bindClock(P.gclock);
   P.story.codex = startCodex();
@@ -136,7 +139,7 @@ export function newPlayer(name: string, startSys: number): Player {
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 10;
+export const SAVE_VERSION = 11;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {
