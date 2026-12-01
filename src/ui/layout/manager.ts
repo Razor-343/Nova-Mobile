@@ -2,7 +2,7 @@
 // every layout pass measures them, runs the pure solver (engine.ts) and writes the result back. See docs/hud-layout.md.
 import { Rect, rectOf, clamp } from './geometry';
 import { Anchor, SizeOption } from './place';
-import { Insets, LayoutInput, WindowItem, GAP, computeLayout, isSheetMode, usableArea } from './engine';
+import { Insets, LayoutInput, WindowItem, GAP, computeLayoutSoft, isSheetMode, usableArea } from './engine';
 import { HUD_LAYOUT_KEY, StoredLayout, clampWindow, parseStored, resizeFrom, serializeStored, wantedFor, windowMin, withWindow } from './windows';
 
 export type Region = 'top-left' | 'top-right' | 'top-center' | 'bottom-left' | 'bottom-right' | 'lane' | 'window';
@@ -191,12 +191,8 @@ export function runLayout(): void {
     winItems.push({ id: w.id, mode: sheet ? 'sheet' : 'float', wanted: wanted ? clampWindow(wanted, w.min, area) : null, anchor: w.o.anchor, size: w.o.size, min: w.min, front: w.front });
   }
   const input: LayoutInput = { viewport: { w: vw, h: vh, inset }, fixed: fixedItems, floats: floatItems, windows: winItems };
-  // Moving obstacles are soft: if reserving them would squeeze some element out altogether (a small screen), they are ignored for this pass.
-  let res = computeLayout(input);
-  if (obstacleItems.length) {
-    const withObs = computeLayout({ ...input, fixed: [...fixedItems, ...obstacleItems] });
-    if (withObs.hidden.length <= res.hidden.length) res = withObs;
-  }
+  // Moving obstacles are soft: tiers that would squeeze some element out altogether (a small screen) are skipped (see computeLayoutSoft).
+  const res = computeLayoutSoft(input, obstacleItems);
   lastBounds = res.bounds;
   lastPlaced = {}; lastFixed = fixedItems.map(f => f.rect);
   // 4. write back (only what changed)

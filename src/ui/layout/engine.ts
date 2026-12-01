@@ -69,6 +69,25 @@ export function computeLayout(input: LayoutInput): LayoutResult {
   return { bounds, placed, hidden };
 }
 
+/**
+ * Lays out with world-anchored obstacles (reticle ring, target bracket) reserved where possible. They are soft: a tier is used only if reserving
+ * it hides nothing that the plain layout kept, except the transient toast lane, which can wait. Tiers are tried from all obstacles down to the
+ * reticle ring alone (a window must never sit over the ring), then none.
+ */
+export function computeLayoutSoft(input: LayoutInput, obstacles: readonly FixedItem[]): LayoutResult {
+  const base = computeLayout(input);
+  if (!obstacles.length) return base;
+  const lost = (r: LayoutResult) => r.hidden.filter(id => id !== TOAST_LANE).length;
+  const ring = obstacles.filter(o => o.id === 'reticle');
+  for (const tier of ring.length && ring.length < obstacles.length ? [obstacles, ring] : [obstacles]) {
+    const res = computeLayout({ ...input, fixed: [...input.fixed, ...tier] });
+    if (lost(res) <= lost(base)) return res;
+  }
+  return base;
+}
+/** Id of the toast lane float (hud.ts). */
+export const TOAST_LANE = 'toasts';
+
 /** Grows a placed rect to `want` height inside its own column: toward the screen edge its anchor points away from first, then the other way. */
 function growHeight(p: Placed, want: number, upFirst: boolean, others: readonly Rect[], bounds: Rect): void {
   const col = others.filter(o => o.l < p.l + p.w && o.r > p.l);

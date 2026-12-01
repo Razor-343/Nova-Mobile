@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { FloatItem, FixedItem, WindowItem, Viewport, computeLayout, isSheetMode, orientationOf, overlaps, usableArea } from '../../../src/ui/layout/engine';
+import { FloatItem, FixedItem, WindowItem, Viewport, computeLayout, computeLayoutSoft, isSheetMode, orientationOf, overlaps, usableArea } from '../../../src/ui/layout/engine';
 import { Rect, contains, intersects, rectOf } from '../../../src/ui/layout/geometry';
 
 const vp = (w: number, h: number, inset = { l: 0, t: 0, r: 0, b: 0 }): Viewport => ({ w, h, inset });
@@ -121,4 +121,21 @@ describe('layout engine', () => {
       }
     });
   }
+});
+
+describe('computeLayoutSoft (world-anchored obstacles)', () => {
+  const viewport = { w: 390, h: 844, inset: { l: 0, t: 0, r: 0, b: 0 } };
+  const win = (id: string, front: number) => ({ id, mode: 'sheet' as const, wanted: null, anchor: 'bc' as const, size: { w: 300, h: 208 }, min: { w: 236, h: 120 }, front });
+  const ring = { id: 'reticle', rect: { l: 288, t: 416, r: 384, b: 512 } };
+  it('keeps a window off the reticle ring when it fits', () => {
+    const res = computeLayoutSoft({ viewport, fixed: [], floats: [], windows: [win('contacts', 1)] }, [ring]);
+    const p = res.placed.contacts;
+    expect(p).toBeTruthy();
+    expect(intersects(rectOf(p.l, p.t, p.w, p.h), ring.rect)).toBe(false);
+  });
+  it('drops obstacles only when reserving them would hide a non-toast element', () => {
+    const wall = { id: 'reticle', rect: { l: 0, t: 0, r: 390, b: 844 } };
+    const res = computeLayoutSoft({ viewport, fixed: [], floats: [], windows: [win('contacts', 1)] }, [wall]);
+    expect(res.placed.contacts).toBeTruthy();
+  });
 });
