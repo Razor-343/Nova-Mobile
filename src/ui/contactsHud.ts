@@ -4,9 +4,11 @@
 import { app } from './app';
 import type { World } from '../render/scene';
 import { FILTERS, FILTER_LABEL, MARKER_MIN_PX, type FilterId } from '../content/data/sensors';
-import { rangeText, type ContactView } from '../sim/game/sensors';
+import { rangeText, type ContactView, type LivePos } from '../sim/game/sensors';
+import { livePos } from '../sim/game/sensorObjects';
+import type { Arena } from '../sim/game/arena';
 import { P } from '../sim/game/state';
-import { edgePoint, avoidRects, offscreen, type Rect } from '../render/hudmath';
+import { edgePoint, avoidRects, offscreen, EdgeSmoother, type Rect } from '../render/hudmath';
 import { css, txt, cls, attr, el } from './dom';
 
 const MARKERS = 24, ROWS = 24;
@@ -17,6 +19,12 @@ const rows: HTMLButtonElement[] = [];
 let pingBtn: HTMLElement, contBtn: HTMLElement, list: HTMLElement, listBody: HTMLElement, chips: HTMLButtonElement[] = [];
 let open = false, pulse: HTMLElement;
 let frameViews: ContactView[] = [];
+let liveFn: LivePos | null = null, liveFor: Arena | null = null;
+// Per-marker last placed point, so an edge marker that would jump (avoidRects snapping between HUD blocks) eases instead.
+const edgeSmooth = new EdgeSmoother(14);
+let lastT = 0;
+/** Edge-marker moves above this many px in one frame are treated as a discontinuity and eased; smaller ones follow exactly. */
+const EDGE_TAU_S = 0.07;
 
 const GLYPH: Record<string, string> = { stations: 'c-station', ships: 'c-ship', derelicts: 'c-derelict', anomalies: 'c-anomaly', resources: 'c-resource', mission: 'c-mission', unknown: 'c-unknown' };
 const icon = (g: string, c = 'ic') => `<svg class="${c}" aria-hidden="true" focusable="false"><use href="#i-${g}"/></svg>`;
@@ -97,7 +105,10 @@ function measure(): void {
 
 export function updateContactsHud(inset: { l: number; t: number; r: number; b: number }): void {
   const a = w.arena, p = w.player, s = a.sensors, W = window.innerWidth, H = window.innerHeight;
-  frameViews = s.view(p.x, p.z);
+  if (liveFor !== a) { liveFor = a; liveFn = livePos(a); }
+  frameViews = s.view(p.x, p.z, true, liveFn!);
+  const now = performance.now(), dt = Math.min(0.1, Math.max(0.001, (now - lastT) / 1000)); lastT = now;
+  const ease = 1 - Math.exp(-dt / EDGE_TAU_S);
   // buttons (cheap writes)
   const cd = s.cooldown > 0 ? s.cooldown / 8 : 0;
   css(pingBtn.querySelector('.cd') as HTMLElement, 'height', (Math.min(1, cd) * 100).toFixed(0) + '%');
@@ -107,7 +118,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
   measure();
   const area: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
   const nav = a.nav, tgt = a.target;
-  let used = 0;
+  let used = 0; edgeSmooth.begin();
   for (const v of frameViews) {
     if (used >= MARKERS) break;
     const m = marks[used];
@@ -122,7 +133,8 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
       const dx = s2 ? s2.x - W / 2 : q && c ? q.x - c.x : v.x - p.x, dy = s2 ? s2.y - H / 2 : q && c ? q.y - c.y : v.z - p.z;
       const e = edgePoint(dx, dy, W, H, inset); const r = avoidRects(e, blocks, area); x = r.x; y = r.y; ang = e.angle;
     }
-    css(m, 'transform', `translate(${x.toFixed(0)}px,${y.toFixed(0)}px) translate(-50%,-50%)`); css(m, 'display', 'flex');
+    const sm = edgeSmooth.apply(v.id, x, y, off, ease); x = sm.x; y = sm.y;
+    css(m, 'transform', `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`); css(m, 'display', 'flex');
     m.dataset.id = v.id; cls(m, 'off', off); cls(m, 'mis', v.mission); cls(m, 'hos', v.hostile); cls(m, 'unk', !v.resolved);
     cls(m, 'sel', (!!nav && nav.x === v.x && nav.z === v.z) || (!!tgt && 'id' in tgt && v.shipId === (tgt as { id: number }).id));
     const g = ICON_OF(v); const use = m.querySelector('use') as SVGUseElement; attr(use, 'href', `#i-${g}`);
@@ -133,6 +145,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
     attr(m, 'aria-label', `${v.label}, ${rangeText(v)}`);
     used++;
   }
+  edgeSmooth.end();
   for (let i = used; i < MARKERS; i++) css(marks[i], 'display', 'none');
   if (open) updateList();
 }

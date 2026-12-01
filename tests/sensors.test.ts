@@ -9,7 +9,7 @@ import { SENSOR_MODULES, CHANNELS, PING, NARROW, SIGS, validateSensors } from '.
 import { SensorSuite, sensorProfile, passiveRange, pingRange, pingReach, easyRatio, pingCost, type SpaceObject } from '../src/sim/game/sensors';
 import { Arena, DEFAULT_BUDGETS } from '../src/sim/game/arena';
 import { SIM_DT } from '../src/sim/units';
-import { gatherObjects, registerMissionSites } from '../src/sim/game/sensorObjects';
+import { gatherObjects, registerMissionSites, livePos } from '../src/sim/game/sensorObjects';
 import { contactsIn } from '../src/sim/game/exploration';
 import { galaxy } from '../src/sim/game/galaxy';
 import { detect, emRange } from '../src/sim/ai/sensors';
@@ -267,6 +267,31 @@ describe('saves across versions keep sensor finds', () => {
       expect(again.looted['sn:found:x:3:x0']).toBe(42);
     });
   }
+});
+
+describe('ISL-69: marker positions follow live state between sense sweeps', () => {
+  const run = (objs: SpaceObject[]) => { const s = new SensorSuite(); s.sense(prof(), 0, 0, objs); return s; };
+  it('a resolved moving contact reports its live position; the unresolved one keeps its offset', () => {
+    const ship = { x: 1000, z: 0 };
+    const s = run([obj('s:1', 1000, 0, { heat: 1, emission: 3 }, { kind: 'ship', moving: true, shipId: 1 })]);
+    const live = (o: SpaceObject) => (o.shipId === 1 ? ship : undefined);
+    expect(s.view(0, 0)[0].x).toBe(1000); // snapshot
+    ship.x = 1033; ship.z = 12;
+    const v = s.view(0, 0, true, live)[0];
+    expect(v.resolved).toBe(true); expect([v.x, v.z]).toEqual([1033, 12]);
+    expect(v.dist).toBeCloseTo(Math.hypot(1033, 12));
+    // static objects ignore the lookup
+    const st = run([obj('x', NARROW.visual - 50, 0)]); expect(st.view(0, 0, true, () => ({ x: 5, z: 5 }))[0].x).toBe(NARROW.visual - 50);
+  });
+  it('the arena marker lookup finds a ship between sweeps and drops it when it dies', () => {
+    P.clock = 100; P.pos = null; P.hull = 1e9; const a = new Arena(DEFAULT_BUDGETS); a.load(P.sys, -1); a.ambient = false;
+    for (const x of [...a.ships]) if (!x.isPlayer) x.dead = true;
+    const e = a.makeShip(a.player.def, [], 'independent', 'Mover', null); e.x = a.player.x + 300; e.z = a.player.z; e.vx = e.vz = 0;
+    a.senseNow(); const id = `s:${e.id}`, lp = livePos(a);
+    const t = a.sensors.view(a.player.x, a.player.z, false).find(c => c.id === id);
+    if (t) { e.x += 25; expect(a.sensors.view(a.player.x, a.player.z, false, lp).find(c => c.id === id)!.x).toBe(e.x); }
+    e.dead = true; expect(lp({ shipId: e.id } as SpaceObject)).toBeUndefined();
+  });
 });
 
 describe('the live arena', () => {
