@@ -230,6 +230,9 @@ export function hudBlocks(pad = 0): Rect[] {
 export function clearLayoutRegistry(): void {
   listeners.clear(); lastSig = ''; fixed.length = 0; obstacles.length = 0; floats.length = 0; wins.length = 0; late.length = 0; live.clear(); lastPlaced = {}; }
 
+/** Stops the 120 ms safety tick (test teardown). */
+export function stopLayout(): void { clearInterval(tick); }
+
 export function initLayout(hudRoot: HTMLElement): void {
   hud = hudRoot; load();
   // Safety net for state changes nobody announced (display toggles from the 10 Hz HUD updates): independent of the render loop's frame rate.

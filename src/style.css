@@ -42,6 +42,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .rb.tog.on { background:rgba(30,110,140,.85); border-color:var(--acc); color:#fff; }
 #radar { position:absolute; right:calc(8px + var(--sr)); top:calc(8px + var(--st)); width:120px; height:120px; }
 #tgt, #navbox { background:rgba(8,14,26,.7); border:1px solid rgba(110,160,230,.35); border-radius:8px; padding:5px 10px; text-align:center; min-width:150px; max-width:min(300px,60vw); pointer-events:none; display:none; }
+#readouts { display:none; flex-direction:column; align-items:center; gap:6px; pointer-events:none; }
 #navbox { border-color:rgba(64,224,255,.4); }
 #tgt b, #navbox b { display:block; font-size:12px; } #tgt small, #navbox small { display:block; font-size:10px; color:var(--dim); }
 .tb { display:block; height:4px; background:rgba(40,50,70,.8); border-radius:2px; margin-top:3px; overflow:hidden; } .tb i { display:block; height:100%; }
@@ -305,3 +306,6 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 /* Interstellar planner and trips (ISL-64) */
 .irow { display:flex; justify-content:space-between; gap:10px; padding:2px 0; font-size:13px; flex-wrap:wrap; } .irow span { color:var(--dim); } .irow b { text-align:right; }
 .card.hold { border-color:#ffc84a; } .card.warnbox { border-color:#6b4a22; } .card.warnbox .warn { font-size:12px; padding:2px 0; }
+
+/* Test teardown (main.ts stop()): freeze everything the compositor would keep repainting on a software renderer. */
+.stopped *, .stopped *::before, .stopped *::after { animation:none !important; transition:none !important; backdrop-filter:none !important; }

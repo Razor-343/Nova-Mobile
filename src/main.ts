@@ -15,6 +15,7 @@ import { interstellarActive } from './ui/interstellarPanel';
 import { takeEncounter } from './sim/game/arenaBoarding';
 import { pollRivalHail } from './ui/rivalHail';
 import { initHud, updateHud } from './ui/hud';
+import { stopLayout } from './ui/layout/manager';
 import { finish } from './sim/game/missions';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
@@ -71,8 +72,9 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
-  /** Test teardown: stops the render loop and releases the WebGL context, so a software-GL page with a huge canvas closes promptly. */
-  const stop = () => { stopped = true; const r = world.renderer; r.dispose(); r.forceContextLoss(); };
+  /** Test teardown: stops the render loop, the HUD layout tick and every CSS animation / backdrop blur, and releases the WebGL context, so a software-GL page with a huge canvas closes promptly
+   *  (an infinite tab-hint pulse over the blurred overlay kept the software compositor busy at 2552x1351). */
+  const stop = () => { stopped = true; document.documentElement.classList.add('stopped'); stopLayout(); const r = world.renderer; r.dispose(); r.forceContextLoss(); };
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
   if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop }; // debug handle, dev server only

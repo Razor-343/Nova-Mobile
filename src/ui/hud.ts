@@ -68,8 +68,8 @@ export function initHud(world: World) {
     </div>
     </div>
     <canvas id="radar" width="240" height="240"></canvas>
-    <div id="tgt"><button id="t-x" class="tx" data-h="untarget" aria-label="${i18n('hud.untarget')}">✕</button><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
-    <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
+    <div id="readouts"><div id="tgt"><button id="t-x" class="tx" data-h="untarget" aria-label="${i18n('hud.untarget')}">✕</button><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
+    <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div></div>
     <div id="wclip"><svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-hull" d="M0 -.5L.36 .5L0 .28L-.36 .5Z"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg></div><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
@@ -136,7 +136,7 @@ function initHudLayout() {
   registerObstacle(document.getElementById('rt-ring') as unknown as SVGElement, 'reticle'); registerObstacle($('bracket'), 'bracket'); // world-anchored: reserved, never moved
   registerFloat($('radial'), 'radial', 'top-left', 'tl', { below: 'status' }); // the context (radial) menu opens under the menu row
   registerFloat($('fleet'), 'wing-chips', 'top-right', 'tr');
-  registerFloat($('tgt'), 'target', 'top-center', 'tc'); registerFloat($('navbox'), 'nav', 'top-center', 'tc');
+  registerFloat($('readouts'), 'readouts', 'top-center', 'tc'); // target readout over the destination box: one stacked block, so the two can never overlap or swap sides
   registerFloat($('cmb'), 'combat', 'bottom-left', 'bl', { elastic: document.getElementById('cmb-body')! });
   registerFloatWhenPresent('coach', 'coach', 'top-center', 'tc', { widths: [420, 300, 200] }); // tutorial coach line, created after the HUD
   // Toasts have their own lane at the bottom centre: one row is always reserved, and the lane grows upward into whatever space the windows leave
@@ -314,6 +314,7 @@ function slowUpdate() {
   if (n) { css($('navbox'), 'display', 'block'); txt($('n-name'), n.name); txt($('n-sub'), `${dist(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))}${w.autopilot ? ' · AUTOPILOT' : ''}`); }
   else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
   else css($('navbox'), 'display', 'none');
+  css($('readouts'), 'display', $('tgt').style.display === 'block' || $('navbox').style.display === 'block' ? 'flex' : 'none');
   // The readouts' size and visibility change here; re-lay out now rather than on the 120 ms safety tick, or a freshly shown #tgt sits over #navbox until then.
   const readoutSig = [$('tgt').style.display, $('navbox').style.display, $('t-name').textContent, $('t-sub').textContent, $('n-name').textContent, $('n-sub').textContent].join('|');
   if (readoutSig !== lastReadoutSig) { lastReadoutSig = readoutSig; requestLayout(); }
