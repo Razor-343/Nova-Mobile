@@ -119,6 +119,9 @@ vec3 albedo(vec3 p, float k, out float landMask, out float h, out float lights){
 // screen, and even the reduced octaves were a dozen 3D noises per pixel there (ISL-77); the sphere has about 1.5k vertices.
 const surfVert = (far: string) => /* glsl */`
 ${LOGDEPTH_VS_PARS}
+#if defined(FAR) && defined(USE_LOGDEPTHBUF)
+uniform float logDepthBufFC;
+#endif
 varying vec3 vObj; varying vec3 vNW; varying vec3 vPosW; varying vec3 vLo;
 uniform vec3 uSun;
 #ifdef FAR
@@ -132,12 +135,21 @@ void main(){
   ${LOGDEPTH_VS_MAIN}
 #ifdef FAR
   farVertex(normalize(position));
+#ifdef USE_LOGDEPTHBUF
+  // The far LOD's log depth per vertex, the same mapping the fragment chunk writes per pixel (see FAR_DEPTH). Writing gl_FragDepth
+  // costs SwiftShader as much as the rest of the far shader, and seen from more than ~0.75 radii up the screen-space interpolation is
+  // off by about a thousandth of the distance: nothing else in view is that close to the surface (ISL-77).
+  gl_Position.z = (log2(max(1e-6, 1.0 + gl_Position.w)) * logDepthBufFC - 1.0) * gl_Position.w;
+#endif
 #endif
 }`;
 const VERT = surfVert('');
 const SURF_VERT = surfVert(`${SURF_PARS}
 varying vec3 vCol; varying vec3 vMask;
 void farVertex(vec3 p){ float land, h, lights; vCol = albedo(p, 0.0, land, h, lights); vMask = vec3(land, h, lights); }`);
+
+// The fragment depth write, skipped at far LOD: the vertex shader writes the same log depth there.
+const FAR_DEPTH = `#ifndef FAR\n${LOGDEPTH_FS_MAIN}\n#endif`;
 
 const SURF_FRAG = /* glsl */`
 ${LOGDEPTH_FS_PARS}
@@ -149,7 +161,7 @@ ${SURF_PARS}
 varying vec3 vCol; varying vec3 vMask;
 #endif
 void main(){
-  ${LOGDEPTH_FS_MAIN}
+  ${FAR_DEPTH}
   vec3 p = normalize(vObj), N = normalize(vNW), V = normalize(cameraPosition - vPosW), L = normalize(uSun);
   float ndl = dot(N, L);
   float landMask, h, lights, relief = 0.0;
@@ -169,23 +181,40 @@ void main(){
 #endif
   float day = smoothstep(-0.06, 0.28, ndl);
   vec3 lit = col * (0.03 + day * (1.0 + relief));
+  // SEA, ATMO and LAVA are compile-time defines, set only where the uniform is non-zero: the terms below add nothing elsewhere, but
+  // SwiftShader pays for them on every pixel a large world covers (ISL-77).
+#ifdef SEA
   // Ocean sun glint
-  if (uSea > 0.0 && landMask < 0.5) { vec3 R = reflect(-L, N); lit += vec3(1.0, 0.95, 0.85) * pow(max(dot(R, V), 0.0), 60.0) * 0.7 * day; }
+  if (landMask < 0.5) { vec3 R = reflect(-L, N); lit += vec3(1.0, 0.95, 0.85) * pow(max(dot(R, V), 0.0), 60.0) * 0.7 * day; }
+#endif
+#ifdef ATMO
   // Terminator glow: warm band where day meets night on worlds with air
   float tq = ndl / 0.16; float term = exp(-tq * tq) * uAtmoK; // (x*x, not pow: pow of a negative base is NaN)
   lit += uAtmo * term * 0.22;
+#endif
   // Night side: city lights on land, lava glow
   float night = 1.0 - smoothstep(-0.12, 0.12, ndl);
-  if (lights * night > 0.0) lit += vec3(1.0, 0.82, 0.5) * smoothstep(0.78, 0.95, vnoise(p * 70.0 + uOff)) * lights * night * 1.6; // the fine cells per pixel
-  if (uLavaK > 0.0) {
-    float crack = smoothstep(0.045, 0.0, abs(h - 0.55)) + smoothstep(0.03, 0.0, abs(h - 0.4));
-    lit += uLava * crack * uLavaK * (0.5 + 0.5 * night);
+  if (lights * night > 0.0) {
+#ifdef FAR
+    // The fine cells per pixel, far LOD: one jittered dot per lit cell, one hash instead of a value noise's eight.
+    vec3 cq = p * 70.0 + uOff, cf = fract(cq) - 0.5; float ch = hash13(floor(cq));
+    vec3 cj = vec3(fract(ch * 13.7), fract(ch * 71.3), fract(ch * 29.1)) - 0.5;
+    lit += vec3(1.0, 0.82, 0.5) * step(0.7, ch) * smoothstep(0.5, 0.15, length(cf - cj * 0.4)) * lights * night * 1.6;
+#else
+    lit += vec3(1.0, 0.82, 0.5) * smoothstep(0.78, 0.95, vnoise(p * 70.0 + uOff)) * lights * night * 1.6; // the fine cells per pixel
+#endif
   }
+#ifdef LAVA
+  float crack = smoothstep(0.045, 0.0, abs(h - 0.55)) + smoothstep(0.03, 0.0, abs(h - 0.4));
+  lit += uLava * crack * uLavaK * (0.5 + 0.5 * night);
+#endif
+#ifdef ATMO
   // Fresnel haze on the limb, lit side only. The base is clamped at both ends: where N and V are (nearly) parallel, the dot of two
   // normalized vectors rounds above 1.0 and pow() of a negative base is undefined in GLSL (NaN on real GPUs). One NaN texel spreads
   // through the bloom's mip chain and blacks out the frame, which flickered whenever a planet filled the screen (ISL-76).
   float fres = pow(clamp(1.0 - dot(N, V), 0.0, 1.0), 3.0);
   lit += uAtmo * fres * uAtmoK * 0.35 * smoothstep(-0.2, 0.4, ndl);
+#endif
   gl_FragColor = vec4(lit, 1.0);
   #include <colorspace_fragment>
 }`;
@@ -207,7 +236,7 @@ ${CLOUD_PARS}
 varying float vCloud;
 #endif
 void main(){
-  ${LOGDEPTH_FS_MAIN}
+  ${FAR_DEPTH}
   vec3 p = normalize(vObj), N = normalize(vNW), L = normalize(uSun);
 #ifdef FAR
   float n = vCloud;
@@ -268,6 +297,16 @@ export function surfaceDetail(altitude: number, radius: number): number {
   return 1 - t * t * (3 - 2 * t);
 }
 
+/** Pure: the surface shader's compile-time defines. A term whose uniform is zero for this world is compiled out, not skipped per pixel. */
+export function surfDefines(bi: Biome): Record<string, string> {
+  const d: Record<string, string> = {};
+  if (bi.giant) d.GIANT = '';
+  if (bi.sea > 0) d.SEA = '';
+  if (bi.atmoStrength > 0) d.ATMO = '';
+  if (bi.lava) d.LAVA = '';
+  return d;
+}
+
 export interface PlanetHandle {
   /** Advance animation. `sun` is the world-space direction from the planet toward its star. */
   tick(time: number, sun: THREE.Vector3): void;
@@ -290,7 +329,7 @@ export function planetMesh(b: Body): THREE.Group {
     uLut: { value: lutTex }, uSun: sun, uOff: { value: off }, uAtmo: { value: atmoCol }, uLava: { value: hex3(0xff6a1a) }, uTime: time,
     uSea: { value: bi.sea }, uFreq: { value: bi.freq }, uIce: { value: bi.ice ? 1 : 0 },
     uCity: { value: cityLevel(b) }, uAtmoK: { value: bi.atmoStrength }, uLavaK: { value: bi.lava ? 1 : 0 }, uSeed: { value: (hashStr(b.id) % 100) / 10 }, uDetail: detail,
-  }, { vertexShader: SURF_VERT, defines: bi.giant ? { GIANT: '' } : {} });
+  }, { vertexShader: SURF_VERT, defines: surfDefines(bi) });
   lod.push(surf);
   const sphere = new THREE.Mesh(new THREE.SphereGeometry(b.radius, seg, Math.round(seg * 0.65)), surf);
   sphere.rotation.x = -1.15; // tip the pole away from the camera so the texture seam is hidden

@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { skyParams, SKY_SIZE } from '../src/render/skybox';
-import { biomeOf, biomeLut, cityLevel, surfaceDetail } from '../src/render/planet';
+import { biomeOf, biomeLut, cityLevel, surfaceDetail, surfDefines } from '../src/render/planet';
 import { HULL_SETS, hullSetFor, missingHullSets } from '../src/render/materials';
 import { classifyImpact, particleCap } from '../src/render/vfx/effects';
 import { ParticlePool, DebrisPool } from '../src/render/vfx/particles';
@@ -57,6 +57,13 @@ describe('planet shader inputs', () => {
     for (let a = 0; a <= R; a += R / 200) { const d = surfaceDetail(a, R); expect(d).toBeLessThanOrEqual(last + 1e-12); expect(d).toBeGreaterThanOrEqual(0); last = d; }
     // Small worlds flown past keep everything within a few thousand units, however many radii that is.
     expect(surfaceDetail(1400, 200)).toBe(1); expect(surfaceDetail(5000, 200)).toBe(0);
+  });
+  it('surface terms are compiled in exactly where the world has them (ISL-77)', () => {
+    for (const sub of ['lava', 'barren', 'desert', 'terran', 'ocean', 'jungle', 'toxic', 'ice', 'gas', 'icegiant']) {
+      const b = biomeOf(sub, 7), d = surfDefines(b);
+      expect('GIANT' in d).toBe(b.giant); expect('SEA' in d).toBe(b.sea > 0); expect('ATMO' in d).toBe(b.atmoStrength > 0); expect('LAVA' in d).toBe(b.lava);
+    }
+    expect(surfDefines(biomeOf('barren', 7))).toEqual({}); // the 10k home world: airless, dry, no lava
   });
 });
 
