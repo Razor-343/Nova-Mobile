@@ -6,6 +6,7 @@ import { WAR } from '../../content/data/world';
 import { depthFactor, depthValue, worldPriceFactor } from './market';
 import { overlayHoldings } from './bases'; // the player's own sites (ISL-27)
 import { claimants, controlOf, systemOwner } from './war';
+import { galaxySize, isScaled, lazyGalaxy, onGalaxyReset, routeScaled, sectorMood, sectorOf } from './galaxyScale';
 
 export { GALAXY_SEED };
 
@@ -36,7 +37,7 @@ export interface Body {
 }
 export interface SysDetail { sys: Sys; bodies: Body[]; extent: number; }
 
-const STARS = [
+export const STARS = [
   { cls: 'Red dwarf', color: 0xff7a4a, radius: 620, heat: 0.6, w: 30 },
   { cls: 'Orange star', color: 0xffa860, radius: 850, heat: 0.8, w: 22 },
   { cls: 'Yellow star', color: 0xffe9a0, radius: 1000, heat: 1.0, w: 20 },
@@ -84,7 +85,13 @@ const SITE_SERVICES: Record<string, string[]> = {
 let systems: Sys[] | null = null;
 const detailCache = new Map<number, SysDetail>();
 
+onGalaxyReset(() => { systems = null; detailCache.clear(); overlaid.clear(); });
+/** Detail of systems beyond the 180 galaxy is kept in a small LRU, so a long trip does not grow memory (Addendum B4). */
+const DETAIL_CAP = 48;
+
+/** Every system. At 180 this is the original array; larger sizes return a lazy array that generates a sector when an id inside it is read (galaxyScale.ts). */
 export function galaxy(): Sys[] {
+  if (isScaled(galaxySize())) return lazyGalaxy();
   if (systems) return systems;
   const r = new RNG(GALAXY_SEED);
   const out: Sys[] = [];
@@ -165,7 +172,7 @@ export function galaxy(): Sys[] {
   return out;
 }
 
-function weighted<T extends { w: number }>(r: RNG, arr: T[]): T {
+export function weighted<T extends { w: number }>(r: RNG, arr: T[]): T {
   let tot = 0; for (const a of arr) tot += a.w;
   let x = r.next() * tot;
   for (const a of arr) { x -= a.w; if (x <= 0) return a; }
@@ -176,6 +183,7 @@ export function sysDist(a: Sys, b: Sys) { return Math.hypot(a.x - b.x, a.y - b.y
 
 /** Shortest route by number of jumps. Returns system ids excluding the start. */
 export function route(from: number, to: number): number[] {
+  if (isScaled(galaxySize())) return routeScaled(from, to);
   const g = galaxy(); const prev = new Map<number, number>([[from, -1]]); const q = [from];
   while (q.length) {
     const c = q.shift()!;
@@ -194,8 +202,11 @@ export function route(from: number, to: number): number[] {
  * and open a black market, and shipyards stay shut while a siege keeps the owner's control low.
  */
 export function systemDetail(id: number): SysDetail {
-  const hit = detailCache.get(id); if (hit) { overlayOwner(hit); overlayHoldings(hit); return hit; }
-  const det = generateDetail(id); overlayOwner(det); overlayHoldings(det); return det;
+  const hit = detailCache.get(id);
+  if (hit) { if (detailCache.size > 1 && isScaled(galaxySize())) { detailCache.delete(id); detailCache.set(id, hit); } overlayOwner(hit); overlayHoldings(hit); return hit; }
+  const det = generateDetail(id); overlayOwner(det); overlayHoldings(det);
+  if (isScaled(galaxySize()) && detailCache.size > DETAIL_CAP) { const old = detailCache.keys().next().value!; detailCache.delete(old); overlaid.delete(old); }
+  return det;
 }
 
 
@@ -421,6 +432,7 @@ export function undisturbedPrice(site: Site, cid: string, day: number): number {
   let f = 0.9 + (h % 1000) / 5000;
   if (e.out.includes(cid)) f *= ECON_SPREAD.out; else if (e.in.includes(cid)) f *= ECON_SPREAD.in;
   f *= 1 + 0.07 * Math.sin(day / 6 + (h % 628) / 100);
+  if (isScaled(galaxySize())) f *= sectorMood(sectorOf(site.sysId), day).price; // a scaled galaxy's markets follow their sector's summary price index
   return c.base * f * worldPriceFactor(site, cid, day);
 }
 /** Which commodities a site has in stock to sell. */

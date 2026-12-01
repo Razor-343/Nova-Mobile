@@ -65,12 +65,12 @@ describe('popups and settings', () => {
     const p = new Popups(3); for (let i = 0; i < 10; i++) p.add('+1 cr', 0, 0); expect(p.list.length).toBe(3);
     p.step(5); expect(p.list.length).toBe(0);
   });
-  it('feel settings default to shake on, damage numbers off, survive corrupt storage and round-trip', () => {
-    expect(loadFeel(null)).toEqual({ shake: true, damageNumbers: false });
-    expect(loadFeel({ getItem: () => '{not json' })).toEqual({ shake: true, damageNumbers: false });
-    expect(loadFeel({ getItem: () => JSON.stringify({ shake: 'x', damageNumbers: true }) })).toEqual({ shake: true, damageNumbers: true });
-    const m = new Map<string, string>(); saveFeel({ setItem: (k, v) => void m.set(k, v) }, { shake: false, damageNumbers: true });
-    expect(loadFeel({ getItem: k => m.get(k) ?? null })).toEqual({ shake: false, damageNumbers: true }); expect(m.has(FEEL_KEY)).toBe(true);
+  it('feel settings default to shake on, damage numbers off, combat framing on, survive corrupt storage and round-trip', () => {
+    expect(loadFeel(null)).toEqual({ shake: true, damageNumbers: false, combatFraming: true });
+    expect(loadFeel({ getItem: () => '{not json' })).toEqual({ shake: true, damageNumbers: false, combatFraming: true });
+    expect(loadFeel({ getItem: () => JSON.stringify({ shake: 'x', damageNumbers: true }) })).toEqual({ shake: true, damageNumbers: true, combatFraming: true });
+    const m = new Map<string, string>(); saveFeel({ setItem: (k, v) => void m.set(k, v) }, { shake: false, damageNumbers: true, combatFraming: false });
+    expect(loadFeel({ getItem: k => m.get(k) ?? null })).toEqual({ shake: false, damageNumbers: true, combatFraming: false }); expect(m.has(FEEL_KEY)).toBe(true);
   });
 });
 

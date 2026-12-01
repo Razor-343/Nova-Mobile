@@ -82,3 +82,57 @@ test('claim, build, haul, staff, produce and sell: the station loop through the 
   await page.screenshot({ path: info.outputPath('assets-station.png') });
   expect(errors).toEqual([]);
 });
+
+// ISL-82 (ISL-27 review): landing on a holding whose host is hot and high-gravity, on a ship with neither upgrade, in every galaxy size.
+// The orbital station docks in orbit so it must be landable; the ground outpost sits on the surface so both restrictions must hold.
+for (const size of [180, 600, 2000, 10000]) {
+  test(`${size}-system galaxy: orbital station lands on a hot high-gravity host, ground outpost keeps both restrictions`, async ({ page }) => {
+    test.setTimeout(100_000);
+    const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+    await page.goto(URL); await page.locator(`button[data-a="gsize"][data-v="${size}"]`).click();
+    await page.getByText('Skip tutorial').click(); await page.waitForFunction(() => (window as any).__game?.world, undefined, { timeout: 90_000 });
+    // Two claimable bodies in one system near home, both forced hot and heavy; the ship is the stock one (no thermal plating, no lift compensator).
+    const found = await page.evaluate(() => {
+      const g = (window as any).__game, w = g.world, P = g.P(), n = g.galaxy().length;
+      for (let k = 0; k < Math.min(n, 400); k++) {
+        const i = (P.sys + k) % n; const det = g.systemDetail(i);
+        const ok = det.bodies.filter((x: any) => (x.kind === 'moon' || x.kind === 'planet') && x.sub !== 'gas' && x.sub !== 'icegiant' && !x.hot && x.grav <= 1.6 && x.sites.some((s: any) => s.kind === 'wild'));
+        if (ok.length < 2 || g.galaxy()[i].faction === 'none') continue;
+        if (i !== P.sys) { const from = P.sys; P.sys = i; P.pos = null; w.load(i, from); }
+        P.credits = 5_000_000;
+        const live = ok.map((x: any) => w.det.bodies[x.idx]);
+        return { orbit: live[0].id as string, ground: live[1].id as string, wild: live[1].sites.find((x: any) => x.kind === 'wild').id as string };
+      }
+      return null;
+    });
+    expect(found, `two claimable bodies within 400 systems of home in the ${size} galaxy`).not.toBeNull();
+    const open = async (id: string) => {
+      await page.evaluate(id => { const w = (window as any).__game.world; const b = w.det.bodies.find((x: any) => x.id === id); w.player.x = b.x + b.radius + 60; w.player.z = b.z; w.player.vx = w.player.vz = 0; w.autopilot = false; w.cruise = false; }, id);
+      await page.waitForFunction(id => (window as any).__game.world.context.body?.id === id, id);
+      for (let i = 0; i < 6; i++) { const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click(); try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; } }
+    };
+    const land = (siteId: string) => page.locator(`#overlay button[data-a="land"][data-v="${siteId}"]`);
+    // Ground claims are made from the wild site's own screen, which a hot or heavy host would block: stake the outpost first, then heat the hosts.
+    await open(found!.ground);
+    await land(found!.wild).click();
+    await card(page, 'bclaim', 'ground').click();
+    await page.locator('#overlay button[data-a="depart"]').click();
+    const brk = page.locator('#overlay button[data-a="close"]', { hasText: 'Break orbit' }); if (await brk.count()) await brk.click();
+    await page.evaluate(({ a, b }) => { const w = (window as any).__game.world; for (const id of [a, b]) { const x = w.det.bodies.find((y: any) => y.id === id); x.hot = true; x.grav = 2.4; } }, { a: found!.orbit, b: found!.ground });
+    // Orbit: claim a station; its landing button is enabled although the host is hot and heavy, while the surface sites there stay blocked.
+    await open(found!.orbit);
+    await expect(page.locator('#overlay button[data-a="land"][disabled]').first()).toContainText('Needs');
+    await card(page, 'bclaim', 'orbit').click();
+    const st = await P(page, 'P.bases.list.find(h => h.mode === "orbit").body + "/" + P.bases.list.find(h => h.mode === "orbit").id') as string;
+    await expect(land(st)).toBeEnabled();
+    await page.locator('#overlay button[data-a="close"]').first().click();
+    // Ground outpost: heat is checked first, then gravity.
+    await open(found!.ground);
+    const og = await P(page, 'P.bases.list.find(h => h.mode === "ground").body + "/" + P.bases.list.find(h => h.mode === "ground").id') as string;
+    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Thermal Plating');
+    await page.evaluate(id => { (window as any).__game.world.det.bodies.find((x: any) => x.id === id).hot = false; }, found!.ground);
+    await page.locator('#overlay button[data-a="close"]').first().click(); await open(found!.ground);
+    await expect(land(og)).toBeDisabled(); await expect(land(og)).toContainText('Needs Lift Compensator');
+    expect(errors).toEqual([]);
+  });
+}
