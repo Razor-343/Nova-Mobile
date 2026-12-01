@@ -3,8 +3,11 @@ import { app } from './app';
 import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
 import { FACTION, YARD_VARIANTS, MAKER_MODULES, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
-import { drawOverview, lodOf, mapSystems, sectorAtScreen, zoomIntoSector, zoomRange } from './galaxyLod';
-import { GALAXY_SIZES, LEGACY_SIZE, SIZE_LABEL } from '../sim/game/galaxyScale';
+import {
+  Batch, DOT_K, ICON_K, LabelGrid, buildNext, clearWanted, detailAlpha, drawOverview, drawStarDots, facCol, haloText, labelAlpha, laneStyle, lodOf, markRadius, posX, posY,
+  sectorAtScreen, smooth, systemMix, textWidth, visibleSectors, wantSector, wantedSectors, zoomIntoSector, zoomRange,
+} from './galaxyLod';
+import { GALAXY_SIZES, LEGACY_SIZE, SIZE_LABEL, galaxySize, isScaled, sectorBuilt, sectorOf, sectorSystems } from '../sim/game/galaxyScale';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
 import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, flagCrewFx, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
 import { save, hasSave, wipeSave, saveManual, loadManual, saveManager } from '../save/store';
@@ -20,6 +23,8 @@ import { exploreWhere, startExpedition } from '../sim/game/expedition';
 import { activeMissions, campaignExpedition, expeditionChain, expeditionOpen, objectiveView } from '../sim/game/campaign';
 import type { GameEvent, Outcome } from '../content/schema';
 import { systemOwner, controlOf } from '../sim/game/war';
+import { securityOf, bandOf, secText, BAND_COLOUR, BAND_LABEL } from '../sim/game/security';
+import { SECURITY } from '../content/data/security';
 import { legalStatus, payFine, bribe, buyFakeTransponder, startCustomsScan, resolveCustomsScan, CustomsScan, ScanOption } from '../sim/game/law';
 import { newsFor } from '../sim/game/news';
 import { insureShip, deathPayout, settleInsurance } from '../sim/game/insurance';
@@ -415,7 +420,7 @@ function tBar(): string {
   }
   if (best.text) tips.push(best.text);
   const g = galaxy(); const near = g[s.sysId].links.map(l => g[l]);
-  const wild = near.find(x => x.danger > 0.6); if (wild) tips.push(`"Stay sharp around ${wild.name}. Ships go in and the transponders stop."`);
+  const wild = near.find(x => securityOf(x.id) < 0); if (wild) tips.push(`"Stay sharp around ${wild.name}. Ships go in and the transponders stop."`);
   const ruins = near.concat(g[s.sysId]).find(x => systemDetail(x.id).bodies.some(b => b.sites.some(z => z.kind === 'ruins')));
   if (ruins) tips.push(`"There are old ruins somewhere in ${ruins.name}. The Covenant pays for anything carried out of them."`);
   tips.push(r.pick(['"A survey scanner pays for itself. Scan every rock you orbit and sell the data to a cartographer."', '"Gas giants are free fuel if you fit a scoop. Bring thermal plating or it costs you hull."',
@@ -640,12 +645,21 @@ function controlRow(id: number): string {
   const col = FACTION[owner] ? hex(FACTION[owner].color) : '#566070';
   return `<div class="row"><span>Control</span>${bar(c / 100, col)}<b>${Math.round(c)}%</b></div>${orig !== owner ? `<div class="row"><span>Formerly held by</span>${facTag(orig)}</div>` : ''}`;
 }
+/** Security number in its band colour (high-sec green, low-sec amber, null-sec red), with the band as a tooltip. */
+function secTag(id: number): string { const v = securityOf(id), b = bandOf(v); return `<b class="sec sec-${b}" style="color:${BAND_COLOUR[b]}" title="${BAND_LABEL[b]} space">${secText(v)}</b>`; }
+/** Warning line when the plotted route enters low-sec or null-sec space. */
+function routeSecWarn(legs: { to: number }[]): string {
+  const risky = legs.filter(l => securityOf(l.to) <= SECURITY.warnBelow); if (!risky.length) return '';
+  const worst = risky.reduce((m, l) => securityOf(l.to) < securityOf(m.to) ? l : m);
+  const g = galaxy(), v = securityOf(worst.to), b = bandOf(v);
+  return `<div class="warn">Route enters ${b === 'null' ? 'null-security' : 'low-security'} space: ${risky.length} of ${legs.length} jumps (lowest ${esc(g[worst.to].name)}, ${secText(v)}). Pirates are likely.</div>`;
+}
 function systemRender(): string {
   const w = app.world, det = w.det, p = w.player, sys = det.sys;
   const dist = (b: Body) => Math.hypot(b.x - p.x, b.z - p.z);
   const kindName = (b: Body) => b.kind === 'star' ? sys.star.cls : b.kind === 'station' ? STATION_TYPES[b.sub].name : b.kind === 'field' ? `Asteroid cluster (${b.sub})` : b.kind === 'derelict' ? 'Derelict' : PLANET_TYPES[b.sub].name;
   const rowFor = (b: Body, indent: boolean) => `<div class="card site ${indent ? 'ind' : ''} ${w.nav === b ? 'sel' : ''}"><div><b>${b.name}</b> ${b.sites.some(s => s.faction !== 'none') ? facTag(b.faction) : ''}<div class="dim">${kindName(b)} · ${fmt(dist(b))} u${b.sites.length ? ' · ' + b.sites.filter(s => s.kind !== 'wild').map(s => SITE_KIND[s.kind]).filter((v, i, a) => a.indexOf(v) === i).join(', ') : ''}</div></div>${b.kind === 'star' ? '' : btn('Set course', 'course', b.idx, 'sm pri')}</div>`;
-  let h = `<div class="card"><div class="row"><span>Star</span><b>${sys.star.cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Threat</span>${bar(sys.danger, sys.danger > 0.6 ? '#e04040' : sys.danger > 0.3 ? '#e0a040' : '#50c070')}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div></div>`;
+  let h = `<div class="card"><div class="row"><span>Star</span><b>${sys.star.cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Security</span>${secTag(sys.id)}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div></div>`;
   const known = (b: Body) => w.arena.bodyKnown(b);
   for (const b of det.bodies) { if (b.parent >= 0) continue; if (b.kind === 'star' || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && known(c)) h += rowFor(c, true); }
   h += contactRows(w);
@@ -678,13 +692,14 @@ function galaxyRender(): string {
   const chain = plan.legs.length ? `<div class="gchain"><b>${t('map.chain')}</b>${plan.legs.map(l => `<div class="leg${l.left < -1e-9 ? ' out' : ''}">${t('map.leg', { from: esc(g[l.from].name), to: esc(g[l.to].name), fuel: fx(l.fuel), left: fx(Math.max(0, l.left)) })}</div>`).join('')}</div>` : '';
   const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.jumps} jump${plan.jumps === 1 ? '' : 's'} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
   const targets = campaignTargets().filter(x => x.sys === s.id).map(x => `<div class="dim pay">${esc(x.title)}: ${esc(x.text)}</div>`).join('');
+  const secWarn = routeSecWarn(plan.legs);
   const short = plan.short > 0 ? `<div class="warn">${t('map.short', { n: fx(plan.short) })}</div>` : '';
   const bm = gopt.trade ? bestMargin(P.sys, gameDay(), 3, new Set(reachable(P.sys, cost, P.fuel).keys())) : null;
   const trade = gopt.trade ? `<div class="dim">${bm ? t('map.bestTrade', { good: esc(COMMODITY[bm.commodity].name), dest: esc(g[bm.toSys].name), gain: Math.round(bm.gain) }) : t('map.noTrade')}</div>` : '';
   const tog = (k: keyof typeof gopt, label: string) => `<button class="tg${gopt[k] ? ' on' : ''}" data-a="gopt" data-v="${k}" aria-pressed="${gopt[k]}">${label}</button>`;
   const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(s.name)}</b> ${facTag(systemOwner(s.id))} ${s.capital ? '<span class="tag">Capital</span>' : ''}${known ? `<span class="tag">Control ${Math.round(controlOf(s.id, systemOwner(s.id)))}%</span>` : ''}</div>
-    <div class="dim">${known ? `${s.star.cls} · tech ${s.tech} · threat ${s.danger > 0.6 ? 'high' : s.danger > 0.3 ? 'moderate' : 'low'}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
-    <div class="dim">${fuelLine}</div>${targets}${short}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
+    <div class="dim">Security ${secTag(s.id)} · ${known ? `${s.star.cls} · tech ${s.tech}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
+    <div class="dim">${fuelLine}</div>${targets}${short}${secWarn}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
     <div class="col r">${btn(P.routeTo === s.id ? t('map.routeSet') : t('map.plot'), 'plot', s.id, 'sm pri', here || P.routeTo === s.id ? ' ' : '')}${btn(t('map.autopilot'), 'autoroute', s.id, 'sm pri', plan.jumps ? (P.fuel < cost ? t('route.noFuel') : '') : ' ')}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>
     <div class="gopts">${tog('range', t('map.range'))}${tog('trade', t('map.trade'))}${tog('terr', t('map.territory'))}</div>`;
   return `<div class="panel"><header><div><h1>${t('map.title')}</h1><div class="sub">${t('map.hint')}</div></div><div class="cred">Day ${gameDay()}<small>Fuel ${fx(P.fuel)}/${fx(stats().fuelMax)}</small></div></header><div class="mapwrap"><canvas id="gmap"></canvas></div>${info}<footer>${btn('Close', 'close', '', 'big')}</footer></div>`;
@@ -697,38 +712,96 @@ acts.autoroute = v => {
   const why = engageRoute(); if (why) { app.toast(why); return; }
   save(); close(); app.toast(t('route.engaged'));
 };
+/** Opacity of a system dot: unvisited systems and, with the range overlay, systems out of fuel range are dimmer. */
+const DIM = [1, 0.55, 0.6, 0.33];
+const mapDots = DIM.map(() => new Batch()), mapRings = new Batch(), mapTerr = new Batch(), mapLabels = new LabelGrid();
+if (import.meta.env.DEV && typeof window !== 'undefined') (window as any).__mapLabels = mapLabels; // e2e: placed label boxes of the last frame
 function galaxyDraw() {
   const c = document.getElementById('gmap') as HTMLCanvasElement; if (!c) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1); const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
   const x = c.getContext('2d')!; x.scale(dpr, dpr);
-  const g = galaxy(); const tx = (s: { x: number }) => (s.x - gv.x) * gv.k + W / 2, ty = (s: { y: number }) => (s.y - gv.y) * gv.k + H / 2;
-  let vis = g, lod = lodOf(gv.k); // scaled galaxies draw only the sectors on screen, and sector summaries when zoomed out (galaxyLod.ts)
+  // Zoom-aware drawing (galaxyLod.ts, ISL-83): the overview cross-fades into systems and lanes, marks grow from dots to icons, and
+  // labels appear where they fit. Scaled galaxies visit only the sectors on screen; sectors not generated yet show their star dots
+  // and are built one per animation frame, never inside a zoom or pan event.
+  const g = galaxy(), scaled = isScaled(galaxySize());
+  const sx = (wx: number) => (wx - gv.x) * gv.k + W / 2, sy = (wy: number) => (wy - gv.y) * gv.k + H / 2;
   const cost = app.world.jumpCost(), reach = reachable(P.sys, cost, P.fuel);
   const bm = gopt.trade ? bestMargin(P.sys, gameDay(), 3, new Set(reach.keys())) : null;
+  const plan = P.routeTo !== null && P.routeTo !== P.sys ? planRoute(P.sys, P.routeTo, cost, P.fuel) : null;
+  const visited = new Set(P.visited), targets = campaignTargets();
+  const dests = new Set([...P.missions.map(m => m.destSys), ...targets.map(t => t.sys)]);
+  // Labels that always show, at every zoom: the player, the selection, the route target, mission targets and the best trade run.
+  const pri = new Map<number, string>();
+  const named = (id: number | null | undefined, name?: string) => { if (id != null && id >= 0 && !pri.has(id)) pri.set(id, name ?? g[id].name); };
+  named(P.sys); named(gsel); named(P.routeTo); named(bm?.toSys); for (const m of P.missions) named(m.destSys, m.destName); for (const ct of targets) named(ct.sys);
+  const vis: Sys[] = [], secs: number[] = [], built = new Set<number>();
+  let raf = 0;
+  const kick = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!c.isConnected) return; buildNext(12); draw(); }); };
   const draw = () => {
-    x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H);
-    lod = lodOf(gv.k); if (lod !== 'sector') { drawOverview(x, W, H, gv, lod, P.sys, gameDay(), P.diff.owner); return; }
-    vis = mapSystems(gv, W, H);
-    if (gopt.terr) for (const s of vis) { const o = systemOwner(s.id); if (!FACTION[o]) continue; const px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.globalAlpha = 0.13; x.fillStyle = hex(FACTION[o].color); x.beginPath(); x.arc(px, py, 30 * gv.k + 12, 0, 7); x.fill(); }
-    x.globalAlpha = 1;
-    if (gopt.range) for (const id of reach.keys()) { const s = g[id], px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.fillStyle = 'rgba(64,224,255,0.13)'; x.beginPath(); x.arc(px, py, 26 * gv.k + 10, 0, 7); x.fill(); }
-    const plan = P.routeTo !== null && P.routeTo !== P.sys ? planRoute(P.sys, P.routeTo, cost, P.fuel) : null;
-    x.lineWidth = 1;
-    for (const s of vis) for (const l of s.links) if (l > s.id) { x.strokeStyle = 'rgba(120,150,200,0.22)'; x.beginPath(); x.moveTo(tx(s), ty(s)); x.lineTo(tx(g[l]), ty(g[l])); x.stroke(); }
-    if (plan) { x.lineWidth = 2.5; for (const l of plan.legs) { x.strokeStyle = l.left >= -1e-9 ? '#40e0ff' : '#ff7a5a'; x.beginPath(); x.moveTo(tx(g[l.from]), ty(g[l.from])); x.lineTo(tx(g[l.to]), ty(g[l.to])); x.stroke(); } }
-    if (bm) { x.strokeStyle = '#6fe08a'; x.lineWidth = 2; x.setLineDash([6, 5]); x.beginPath(); x.moveTo(tx(g[P.sys]), ty(g[P.sys])); x.lineTo(tx(g[bm.toSys]), ty(g[bm.toSys])); x.stroke(); x.setLineDash([]); }
-    const dests = new Set([...P.missions.map(m => m.destSys), ...campaignTargets().map(x => x.sys)]);
-    x.font = '11px system-ui'; x.textAlign = 'center';
-    for (const s of vis) {
-      const px = tx(s), py = ty(s); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
-      const owner = systemOwner(s.id), col = FACTION[owner] ? hex(FACTION[owner].color) : '#566070';
-      x.fillStyle = col; x.globalAlpha = (P.visited.includes(s.id) ? 1 : 0.55) * (gopt.range && !reach.has(s.id) ? 0.6 : 1); x.beginPath(); x.arc(px, py, s.capital ? 6 : 4, 0, 7); x.fill(); x.globalAlpha = 1;
-      if (FACTION[owner]) { const c = controlOf(s.id, owner); if (c < 100) { x.strokeStyle = col; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * c / 100); x.stroke(); } } // war: control below 100% shows as a partial ring
-      if (dests.has(s.id)) { x.strokeStyle = '#ffd24a'; x.lineWidth = 2; x.strokeRect(px - 8, py - 8, 16, 16); }
-      if (s.id === P.sys) { x.strokeStyle = '#fff'; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 10, 0, 7); x.stroke(); }
-      if (s.id === gsel) { x.strokeStyle = '#40e0ff'; x.lineWidth = 1.5; x.beginPath(); x.arc(px, py, 14, 0, 7); x.stroke(); }
-      if (gv.k > 0.45 || s.capital || s.id === gsel || s.id === P.sys || bm?.toSys === s.id) { x.fillStyle = s.id === gsel ? '#fff' : 'rgba(200,215,240,0.75)'; x.fillText(s.name, px, py - 12); }
+    const t0 = performance.now(), k = gv.k, mix = systemMix(k), grow = smooth(DOT_K, ICON_K, k);
+    x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H); x.textAlign = 'center';
+    mapLabels.reset(W, H);
+    const off = markRadius(k, true) + 6;
+    for (const [id, name] of pri) mapLabels.place(sx(posX(id)), sy(posY(id)) - off + 3, textWidth(name, 11), 13, true);
+    let more = drawOverview(x, W, H, gv, { alpha: 1 - mix, me: P.sys, day: gameDay(), diff: P.diff.owner, labels: mapLabels, deadline: t0 + 10 });
+    vis.length = 0; built.clear();
+    if (mix > 0.004) {
+      if (scaled) {
+        clearWanted();
+        for (const si of visibleSectors(gv, W, H, 40, secs)) { if (sectorBuilt(si)) { built.add(si); for (const s of sectorSystems(si)) vis.push(s); } else wantSector(si); }
+        drawStarDots(x, W, H, gv, wantedSectors(), mix, 2 * markRadius(k, false));
+        if (wantedSectors().length) more = true;
+      } else for (let i = 0; i < g.length; i++) vis.push(g[i]);
+      const inView = (px: number, py: number, m: number) => px > -m && py > -m && px < W + m && py < H + m;
+      if (gopt.terr) { for (const s of vis) { const o = systemOwner(s.id), px = sx(s.x), py = sy(s.y); if (FACTION[o] && inView(px, py, 60)) mapTerr.dot(facCol(o), px, py, 30 * k + 12); } mapTerr.fill(x, 0.13 * mix); }
+      if (gopt.range) { for (const id of reach.keys()) { const px = sx(posX(id)), py = sy(posY(id)); if (inView(px, py, 60)) mapTerr.dot('#40e0ff', px, py, 26 * k + 10); } mapTerr.fill(x, 0.13 * mix); }
+      // lanes: one stroke for lanes inside a sector, one for the brighter gate lanes between sectors
+      const lanes = new Path2D(), gates = new Path2D();
+      for (const s of vis) {
+        const ax = sx(s.x), ay = sy(s.y), ss = scaled ? sectorOf(s.id) : 0;
+        for (const l of s.links) {
+          const ls = scaled ? sectorOf(l) : 0;
+          if (l < s.id && built.has(ls)) continue;               // the other end draws it
+          const bx = sx(posX(l)), by = sy(posY(l));
+          if ((ax < 0 && bx < 0) || (ay < 0 && by < 0) || (ax > W && bx > W) || (ay > H && by > H)) continue;
+          const p = ls === ss ? lanes : gates; p.moveTo(ax, ay); p.lineTo(bx, by);
+        }
+      }
+      const la = laneStyle(k, false), ga = laneStyle(k, true);
+      x.globalAlpha = la.alpha * mix; x.lineWidth = la.width; x.strokeStyle = 'rgb(120,150,200)'; x.stroke(lanes);
+      x.globalAlpha = ga.alpha * mix; x.lineWidth = ga.width; x.strokeStyle = 'rgb(150,180,235)'; x.stroke(gates); x.globalAlpha = 1;
     }
+    // the route and the trade run show at every zoom
+    if (plan) { x.lineWidth = 1.5 + grow; for (const l of plan.legs) { x.strokeStyle = l.left >= -1e-9 ? '#40e0ff' : '#ff7a5a'; x.beginPath(); x.moveTo(sx(posX(l.from)), sy(posY(l.from))); x.lineTo(sx(posX(l.to)), sy(posY(l.to))); x.stroke(); } }
+    if (bm) { x.strokeStyle = '#6fe08a'; x.lineWidth = 1 + grow; x.setLineDash([6, 5]); x.beginPath(); x.moveTo(sx(posX(P.sys)), sy(posY(P.sys))); x.lineTo(sx(posX(bm.toSys)), sy(posY(bm.toSys))); x.stroke(); x.setLineDash([]); }
+    if (vis.length) {
+      const r = markRadius(k, false), rc = markRadius(k, true), det = detailAlpha(k);
+      for (const s of vis) {
+        const px = sx(s.x), py = sy(s.y); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
+        const owner = systemOwner(s.id), col = facCol(owner);
+        mapDots[(visited.has(s.id) ? 0 : 1) + (gopt.range && !reach.has(s.id) ? 2 : 0)].dot(col, px, py, s.capital ? rc : r);
+        if (det > 0.004 && FACTION[owner]) { const cv = controlOf(s.id, owner); if (cv < 100) mapRings.arc(col, px, py, 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cv / 100); } // war: control below 100% shows as a partial ring
+      }
+      mapDots.forEach((b, i) => b.fill(x, DIM[i] * mix)); mapRings.stroke(x, det * mix, 2);
+    }
+    // markers, at every zoom: mission targets, the player, the selection
+    const mk = 0.6 + 0.4 * grow;
+    x.lineWidth = 2; x.strokeStyle = '#ffd24a'; for (const id of dests) { const px = sx(posX(id)), py = sy(posY(id)); x.strokeRect(px - 8 * mk, py - 8 * mk, 16 * mk, 16 * mk); }
+    x.strokeStyle = '#fff'; x.beginPath(); x.arc(sx(posX(P.sys)), sy(posY(P.sys)), 10 * mk, 0, 7); x.stroke();
+    if (gsel >= 0) { x.strokeStyle = '#40e0ff'; x.lineWidth = 1.5; x.beginPath(); x.arc(sx(posX(gsel)), sy(posY(gsel)), 14 * mk, 0, 7); x.stroke(); }
+    // names: ordinary systems where they fit (capitals first), then the always-on ones reserved at the start
+    x.font = '11px system-ui';
+    if (vis.length) for (const capitals of [true, false]) {
+      const a = labelAlpha(k, capitals ? 'capital' : 'system') * mix; if (a < 0.02) continue;
+      x.globalAlpha = a; x.fillStyle = 'rgba(200,215,240,0.75)'; const lo = markRadius(k, capitals) + 6;
+      for (const s of vis) {
+        if (!s.capital !== !capitals || pri.has(s.id)) continue;
+        const px = sx(s.x), py = sy(s.y) - lo; if (mapLabels.place(px, py + 3, textWidth(s.name, 11), 13)) haloText(x, s.name, px, py);
+      }
+    }
+    x.globalAlpha = 1;
+    for (const [id, name] of pri) { x.fillStyle = id === gsel ? '#fff' : id === P.sys ? '#e8eefc' : 'rgba(200,215,240,0.85)'; haloText(x, name, sx(posX(id)), sy(posY(id)) - off); }
+    if (more) kick();
   };
   draw();
   const ptrs = new Map<number, { x: number; y: number }>();
@@ -747,8 +820,8 @@ function galaxyDraw() {
     const was = ptrs.size; ptrs.delete(e.pointerId); if (was === 2) { pinch = 0; down = null; return; }
     if (down && !down.moved && e.type === 'pointerup') {
       const r = c.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; let best = -1, bd = 30 * 30;
-      if (lod !== 'sector') { const si = sectorAtScreen(gv, W, H, mx, my); down = null; if (si >= 0) { zoomIntoSector(gv, si); draw(); } return; }
-      for (const s of vis) { const d = (tx(s) - mx) ** 2 + (ty(s) - my) ** 2; if (d < bd) { bd = d; best = s.id; } }
+      if (lodOf(gv.k) !== 'sector') { const si = sectorAtScreen(gv, W, H, mx, my); down = null; if (si >= 0) { zoomIntoSector(gv, si); draw(); } return; }
+      for (const s of vis) { const d = (sx(s.x) - mx) ** 2 + (sy(s.y) - my) ** 2; if (d < bd) { bd = d; best = s.id; } }
       if (best >= 0) { gsel = best; down = null; refresh(); return; }
     }
     down = null;

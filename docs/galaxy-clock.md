@@ -54,6 +54,5 @@ Research notes (A5): this task adds no content record, so there is no research n
 
 ## Known limits
 
-- ISL-58 (open PR) adds a sector summary war (`farWarDay`) that runs inside `warDay` and reads the day. When that PR merges, its `P.day` reads must become `gameDay()`; its summary tick then runs inside the same capped catch-up. This branch is based on `main`, which does not have ISL-58 yet.
 - A device clock set forward advances the galaxy (single-player, no server). Backwards never refunds time.
 - `BALANCE.daysPerHour` (balance sim abstraction) stays 30; the live game runs 24 days per real hour with no per-jump day cost, so the sim's pacing is unchanged by this task and is a follow-up for the economy owner.

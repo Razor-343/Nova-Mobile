@@ -12,8 +12,8 @@ const MODULE_BY_ID = (id: string) => MODULE_MAP.get(id);
 /** Largest hardpoint an NPC hull of a given size mounts. Spinal mounts only go on capital hulls with a full battery. */
 const MAX_HARDPOINT = ['S', 'M', 'XL'] as const;
 
-/** Fit a hull automatically. Used for stock loadouts and for every NPC. */
-export function autoFit(def: ShipDef, tech: number, seed = 1): string[] {
+/** Fit a hull automatically. Used for stock loadouts and for every NPC. `gunsOnly` keeps ordnance (missiles, torpedoes, rockets) off the hull: the fit of a pirate that must be fair to a starter ship. */
+export function autoFit(def: ShipDef, tech: number, seed = 1, o: { gunsOnly?: boolean } = {}): string[] {
   const out: string[] = [];
   let n = seed >>> 0;
   const rnd = () => { n = (Math.imul(n, 1664525) + 1013904223) >>> 0; return n / 4294967296; };
@@ -44,17 +44,17 @@ export function autoFit(def: ShipDef, tech: number, seed = 1): string[] {
       if (pick) { out.push(pick.m.id); power += pick.m.power; }
     }
   };
-  const wf = def.role === 'mine' ? ['mlaser'] : war ? ['pulse', 'auto', 'ion', 'plasma', 'beam', 'seeker', 'rail'] : ['pulse', 'auto'];
+  const wf = def.role === 'mine' ? ['mlaser'] : o.gunsOnly ? ['pulse', 'auto'] : war ? ['pulse', 'auto', 'ion', 'plasma', 'beam', 'seeker', 'rail'] : ['pulse', 'auto'];
   // Warships field the weapon-record families on about half their W hardpoints; the rest stay on the legacy mix.
   const wNew = war ? Math.ceil(def.slots.W / 2) : 0;
-  if (wNew) tryAddWeapon(['autocannon', 'railgun', 'coilgun', 'rocket', 'missile', 'torpedo', 'laser', 'pdc'], wNew, false);
+  if (wNew) tryAddWeapon(o.gunsOnly ? ['autocannon', 'coilgun', 'laser'] : ['autocannon', 'railgun', 'coilgun', 'rocket', 'missile', 'torpedo', 'laser', 'pdc'], wNew, false);
   tryAdd(wf, def.slots.W - out.filter(id => MODULE_BY_ID(id)?.weaponId).length);
   if (war && def.slots.T) tryAddWeapon(['pdc'], Math.ceil(def.slots.T / 2), true);
   tryAdd(war ? ['pturret', 'flak', 'iturret', 'bturret'] : ['pturret', 'flak'], def.slots.T - out.filter(id => MODULE_BY_ID(id)?.slot === 'T').length, { cheap: !war });
   tryAdd(['shield', 'shield', 'armor', 'recharger'], def.slots.D);
   tryAdd(['thruster', 'gyro', 'capacitor', 'tank'], def.slots.C - coreReactors);
   const uf = def.role === 'mine' ? ['cargo', 'tractor', 'scanner', 'drill'] : def.role === 'explore' ? ['scanner', 'scoop', 'probes', 'cargo'] :
-    def.cls === 'Liner' || def.cls === 'Yacht' ? ['cabins'] : war ? ['drones', 'cargo'] : ['cargo'];
+    def.cls === 'Liner' || def.cls === 'Yacht' ? ['cabins'] : war && !o.gunsOnly ? ['drones', 'cargo'] : ['cargo'];
   tryAdd(uf, def.slots.U);
   return out;
 }
