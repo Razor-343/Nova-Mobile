@@ -345,11 +345,13 @@ let insetCache = EDGE_INSET, insetAt = 0;
 /** Blocks edge indicators must not land on: status, menu, radar and button cluster. Re-measured about once a second. */
 let blocks: Rect[] = [];
 const SAFE_GAP_MIN = 24, SAFE_FIT_MIN = 110;
-/** A free gap thinner than SAFE_FIT_MIN is widened about its middle (within `whole`): the fitted camera height grows without bound as the gap thins, so a HUD reflow of a few px swung it by a factor of two and swamped the player's zoom. */
-function roomy(g: Rect, whole: Rect): Rect {
+/** A free gap thinner than SAFE_FIT_MIN is widened about its middle (within `whole`): the fitted camera height grows without bound as the gap thins, so a HUD reflow of a few px swung it by a factor of two and swamped the player's zoom.
+ *  The widened rect must stay in free space: it is used whole, both-axes first, then one axis, and the original gap is kept when every widening would reach an obstacle. */
+function roomy(g: Rect, whole: Rect, obstacles: readonly Rect[]): Rect {
   const grow = (lo: number, hi: number, wl: number, wh: number) => { const m = (lo + hi) / 2, half = Math.max((hi - lo) / 2, SAFE_FIT_MIN / 2); return [Math.max(wl, m - half), Math.min(wh, m + half)]; };
   const [l, r] = grow(g.l, g.r, whole.l, whole.r), [t, b] = grow(g.t, g.b, whole.t, whole.b);
-  return { l, t, r, b };
+  const free = (c: Rect) => !obstacles.some(o => o.l < c.r && o.r > c.l && o.t < c.b && o.b > c.t);
+  return [{ l, t, r, b }, { l, t: g.t, r, b: g.b }, { l: g.l, t, r: g.r, b }].find(free) ?? g;
 }
 function measureBlocks() {
   blocks = hudBlocks(14);
@@ -360,7 +362,7 @@ function measureBlocks() {
   const whole = { l: area.l, t: area.t, r: window.innerWidth - area.r, b: window.innerHeight - area.b };
   const full = safe.l === whole.l && safe.t === whole.t && safe.r === whole.r && safe.b === whole.b;
   const gap = full ? largestGap(whole, cam, SAFE_GAP_MIN) : null;
-  w.safeRect = gap ? roomy(gap, whole) : safe;
+  w.safeRect = gap ? roomy(gap, whole, cam) : safe;
 }
 
 function drawMarkers() {
