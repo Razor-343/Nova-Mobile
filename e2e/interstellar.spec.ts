@@ -25,7 +25,8 @@ async function leaveSystem(page: Page) {
 /** Moves the wall clock `ms` forward for the page (the game loop settles the trip on its next one-second tick). */
 async function skip(page: Page, ms: number) { await page.evaluate(async (d) => { const C = await import('/src/sim/clock.ts'); const base = C.wallNow(); C.setWallClock(() => base + d); }, ms); }
 
-test('supercruise leg and a sub-light long haul: a safe-hold contact each, arriving at dark systems', async ({ browser }, info) => {
+test('supercruise leg and a sub-light long haul: a safe-hold contact each, arriving at dark systems', async ({ browser }) => {
+  test.setTimeout(300_000); // two trips, each stepped through on a software GL runner
   mkdirSync(SHOTS, { recursive: true });
   const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const page = await ctx.newPage(); const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
@@ -110,5 +111,5 @@ test('supercruise leg and a sub-light long haul: a safe-hold contact each, arriv
   await page.screenshot({ path: `${SHOTS}/arrived-longhaul.png` });
   console.log(`E2E interstellar: supercruise ${t1!.ly.toFixed(1)} ly in ${t1!.legs} leg(s); long haul ${t2!.ly.toFixed(1)} ly, ship ${t2!.ship.toFixed(1)} y, galaxy ${t2!.galaxy.toFixed(1)} y; last log: ${arrived2.ly}`);
   expect(errors).toEqual([]);
-  await ctx.close(); void info;
+  await ctx.close();
 });

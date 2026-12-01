@@ -35,6 +35,11 @@ export function placeOf(ref: PlaceRef): Place | null {
   if (ref.k === 'sys') { const s = sysOf(ref.id); return s ? { ref, name: s.name, x: s.x, y: s.y, sys: s } : null; }
   const d = siteById(ref.id); return d ? { ref, name: d.name, x: d.x, y: d.y, site: d } : null;
 }
+/** A place's name as the pilot may know it: an unvisited, uncharted dark system is only an unlit star. */
+export function shownName(ref: PlaceRef): string {
+  const p = placeOf(ref); if (!p) return '?';
+  return p.sys?.dark && !survey().charted.includes(p.sys.id) && !P.visited.includes(p.sys.id) ? 'Unlit star' : p.name;
+}
 export const samePlace = (a: PlaceRef, b: PlaceRef): boolean => a.k === b.k && a.id === b.id;
 export const lyBetween = (a: { x: number; y: number }, b: { x: number; y: number }): number => Math.hypot(a.x - b.x, a.y - b.y) * LY.perUnit;
 /** Where the pilot is when not on a trip: adrift at a deep-space site, or in a system. */
@@ -145,7 +150,7 @@ function people(shipYears: number, st: Stats): { persons: number; asleep: number
 export function quote(mode: Quote['mode'], to: PlaceRef, zone: Zone | null, now = wallNow()): Quote {
   const from = here(), a = placeOf(from), b = placeOf(to);
   if (!a || !b) return blank(mode, from, to, 'Unknown destination');
-  const q = blank(mode, from, to, ''); q.fromName = a.name; q.toName = b.name; q.zone = zone;
+  const q = blank(mode, from, to, ''); q.fromName = shownName(from); q.toName = shownName(to); q.zone = zone;
   if (P.trip) { q.why = 'A trip is already under way'; return q; }
   if (samePlace(from, to)) { q.why = 'You are already there'; return q; }
   q.ly = lyBetween(a, b);
@@ -344,6 +349,7 @@ export function launchProbe(sysId: number, now = wallNow()): Result {
 }
 /** Collects every probe whose report has arrived: the system is charted, its data paid. Returns the systems charted. */
 export function collectProbes(now = wallNow()): number[] {
+  if (!P.survey?.probes.length) return [];
   const s = survey(), done: number[] = [];
   for (const p of s.probes) {
     if (p.collected || p.ready > now) continue;
@@ -377,7 +383,7 @@ export function destinations(maxLy = 45, perKind = 6): Destination[] {
   for (const r of rows) out.push({ ref: { k: 'sys', id: r.s.id }, name: r.s.name, ly: r.d, tag: 'lane' });
   for (const k of knownDarkSystems()) {
     const d = darkSystem(k.id)!, ly = lyBetween(at, d); if (ly > maxLy || (at.sys && at.sys.id === d.id)) continue;
-    out.push({ ref: { k: 'sys', id: d.id }, name: k.charted ? d.name : 'Unlit star', ly, tag: k.charted ? 'dark' : 'unlit' });
+    out.push({ ref: { k: 'sys', id: d.id }, name: shownName({ k: 'sys', id: d.id }), ly, tag: k.charted ? 'dark' : 'unlit' });
   }
   for (const id of survey().found) {
     const site = siteById(id); if (!site || (P.deep && P.deep.id === id)) continue;

@@ -8,7 +8,7 @@ import { gameDay, wallNow } from '../sim/clock';
 import { save } from '../save/store';
 import { SUPERCRUISE, PROBE } from '../content/data/interstellar';
 import {
-  PlaceRef, Zone, chooseHold, collectProbes, depart, destinations, holdView, here, launchProbe, placeOf, probeQuote, quote, samePlace, settleTrip, signalChain,
+  PlaceRef, Zone, shownName, chooseHold, collectProbes, depart, destinations, holdView, here, launchProbe, placeOf, probeQuote, quote, samePlace, settleTrip, signalChain,
   survey, tripEnd, tripProgress, type Quote, type TripEvent,
 } from '../sim/game/interstellar';
 import { chooseChain, type ChainView } from '../sim/game/chains';
@@ -32,7 +32,7 @@ export function zoneNow(): Zone | null {
   if (a.real) return a.real.zoneAt(p.x, p.z);
   return a.starDist(p.x, p.z) > a.jumpLimit() ? 'oort' : 'planetary';   // legacy layout: past the jump limit counts as past the heliopause
 }
-const nameOf = (r: PlaceRef) => placeOf(r)?.name ?? '?';
+const nameOf = shownName;
 
 function frameOf(title: string, sub: string, body: string, foot: string): string {
   return `<div class="panel"><header><div><h1>${title}</h1><div class="sub">${sub}</div></div><div class="cred">${cr(P.credits)}<small>Fuel ${P.fuel.toFixed(1)}/${stats().fuelMax.toFixed(0)} · Day ${gameDay()}</small></div></header><div class="body">${body}</div><footer>${foot}</footer></div>`;
@@ -83,7 +83,7 @@ function planner(prefix = ''): string {
   }
   const pr = survey().probes.filter(p => !p.collected);
   if (pr.length) h += `<div class="card"><h3>Probes under way</h3>${pr.map(p => `<div class="dim">${esc(nameOf({ k: 'sys', id: p.sys }))} · reports in ${fmtReal(p.ready - wallNow())}</div>`).join('')}</div>`;
-  const sub = `${esc(at?.name ?? '')} · ${zone ? ZONE_LABEL[zone] : 'in a system'}${P.deep ? ' · adrift' : ''}`;
+  const sub = `${esc(shownName(here()))} · ${zone ? ZONE_LABEL[zone] : 'in a system'}${P.deep ? ' · adrift' : ''}`;
   return frameOf('Interstellar', sub, h, `${P.deep ? '' : btn('Back', 'istlback', '', 'big')}${P.deep ? btn('Menu', 'istlmenu', '', 'big') : ''}`);
 }
 
