@@ -4,7 +4,9 @@
 // the galaxy size never hands out detail built for another size.
 import { describe, it, expect, afterEach } from 'vitest';
 import { newPlayer, P } from '../../src/sim/game/state';
-import { findBody, findSite, galaxy, hubStart, systemDetail } from '../../src/sim/game/galaxy';
+import { allSites, findBody, findSite, galaxy, hubStart, systemDetail } from '../../src/sim/game/galaxy';
+import { offers } from '../../src/sim/game/missions';
+import { setGameDay } from '../../src/sim/clock';
 import { GALAXY_SIZES, LEGACY_SIZE, homeSystemId, isScaled, setGalaxySize } from '../../src/sim/game/galaxyScale';
 import { isReal, setLayout } from '../../src/sim/game/layout';
 import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
@@ -97,5 +99,18 @@ describe('real star systems at every galaxy size', () => {
     newPlayer('Old', 0);
     const legacy = migrateSized(JSON.parse(JSON.stringify(P)), migrateSave)!;
     expect(legacy.layout).toBeUndefined(); expect(legacy.galaxySize).toBeUndefined();
+  });
+
+  it('station boards build on every real system, including ones with no planet or moon to survey', () => {
+    start(LEGACY_SIZE);
+    const bare = galaxy().filter(s => !systemDetail(s.id).bodies.some(b => b.kind === 'planet' || b.kind === 'moon'));
+    expect(bare.length, 'real systems without a planet or moon').toBeGreaterThan(0);
+    for (let day = 1; day <= 40; day += 4) {
+      setGameDay(day);
+      for (const s of galaxy()) for (const site of allSites(s.id)) {
+        const board = offers(site);
+        for (const m of board) if (m.type === 'survey') expect(findBody(m.bodyId!), `${site.id} day ${day}`).toBeTruthy();
+      }
+    }
   });
 });
