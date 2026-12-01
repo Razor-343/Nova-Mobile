@@ -2,6 +2,8 @@
 // corrupt-save quarantine, and export/import. The synchronous save()/load() facade at the bottom is what the game calls.
 import { P, setPlayer, Player } from '../sim/game/state';
 import { migrateSave } from './migrate';
+import { migrateSized } from './galaxySize';
+import { setGalaxySize, LEGACY_SIZE } from '../sim/game/galaxyScale';
 import {
   AUTO_SLOTS, MANUAL_SLOT, SLOTS, SlotName, KEY_PREFIX, LEGACY_KEY, CORRUPT_PREFIX, slotKey,
   makeEnvelope, parseRecord, encodeExport, decodeExport,
@@ -120,7 +122,7 @@ export class SaveManager {
 
   private async readSlot(slot: SlotName, quarantined: string[]): Promise<{ player: Player; savedAt: number } | null> {
     const raw = await this.kv.get(slotKey(slot)); if (raw === null) return null;
-    const rec = parseRecord(raw); const p = rec ? migrateSave(rec.player) : null;
+    const rec = parseRecord(raw); const p = rec ? migrateSized(rec.player, migrateSave) : null;
     if (!rec || !p) { quarantined.push(await this.quarantine(slot, raw)); return null; }
     return { player: p, savedAt: rec.savedAt };
   }
@@ -135,11 +137,12 @@ export class SaveManager {
     }
     const lk = this.legacy ?? this.kv; const raw = await lk.get(LEGACY_KEY);
     if (raw !== null) {
-      const rec = parseRecord(raw); const p = rec ? migrateSave(rec.player) : null;
+      const rec = parseRecord(raw); const p = rec ? migrateSized(rec.player, migrateSave) : null;
       if (!p) { const key = CORRUPT_PREFIX + this.now() + '-legacy'; await this.kv.set(key, raw); await lk.remove(LEGACY_KEY); quarantined.push(key); }
       else if (!best || rec!.savedAt > best.savedAt) best = { player: p, slot: 'legacy', savedAt: rec!.savedAt, quarantined };
     }
     if (best) best.quarantined = quarantined;
+    setGalaxySize(best?.player.galaxySize ?? LEGACY_SIZE); // each slot was validated at its own size; the winner's galaxy is the live one
     return best;
   }
 
@@ -149,7 +152,7 @@ export class SaveManager {
     const out: SlotInfo[] = [];
     for (const slot of SLOTS) {
       const raw = await this.kv.get(slotKey(slot)); if (raw === null) continue;
-      const rec = parseRecord(raw); const p = rec ? migrateSave(rec.player) : null;
+      const rec = parseRecord(raw); const p = rec ? migrateSized(rec.player, migrateSave, true) : null;
       out.push({ slot, savedAt: rec?.savedAt ?? 0, name: p?.name ?? '?', day: p?.day ?? 0, credits: p?.credits ?? 0, ship: p?.ship ?? '', valid: !!p });
     }
     return out;
@@ -168,7 +171,7 @@ export class SaveManager {
   /** Validates a pasted export and returns the player, or an error message. Does not write anything. */
   importString(str: string): { player: Player } | { error: string } {
     const text = decodeExport(str); if (text === null) return { error: 'That is not a valid Driftline save code (it may be cut off).' };
-    const rec = parseRecord(text); const p = rec ? migrateSave(rec.player) : null;
+    const rec = parseRecord(text); const p = rec ? migrateSized(rec.player, migrateSave, true) : null;
     return p ? { player: p } : { error: 'The save code is readable but the saved game inside it is not valid.' };
   }
 }
@@ -217,7 +220,7 @@ export async function loadManual(): Promise<Player | null> { const p = await man
 export function load(): Player | null {
   try {
     const raw = localStorage.getItem(LEGACY_KEY); if (!raw) return null;
-    const rec = parseRecord(raw); const p = rec ? migrateSave(rec.player) : null;
+    const rec = parseRecord(raw); const p = rec ? migrateSized(rec.player, migrateSave) : null;
     if (p) setPlayer(p);
     return p;
   } catch { return null; }

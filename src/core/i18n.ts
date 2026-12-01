@@ -25,6 +25,7 @@ export const hasKey = (key: string): boolean => tables.get('en')?.[key] !== unde
 addLocale('en', {
   // title and death screens
   'title.tagline': 'Trade, mine, explore and fight across {n} star systems.',
+  'title.size': 'Galaxy size',
   'title.continue': 'Continue',
   'title.new': 'New game',
   'title.namePlaceholder': 'Pilot name',

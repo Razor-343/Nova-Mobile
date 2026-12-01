@@ -4,5 +4,5 @@ export const app = {
   world: null as unknown as World,
   toast: (_msg: string) => { },
   /** `name` starts a new game (with `skipTutorial` for returning players), null continues the best save. */
-  startGame: (_name: string | null, _skipTutorial?: boolean): void | Promise<void> => { },
+  startGame: (_name: string | null, _skipTutorial?: boolean, _galaxySize?: number): void | Promise<void> => { },
 };
