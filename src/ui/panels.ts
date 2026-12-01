@@ -3,8 +3,11 @@ import { app } from './app';
 import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
 import { FACTION, YARD_VARIANTS, MAKER_MODULES, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
-import { drawOverview, lodOf, mapSystems, sectorAtScreen, zoomIntoSector, zoomRange } from './galaxyLod';
-import { GALAXY_SIZES, LEGACY_SIZE, SIZE_LABEL } from '../sim/game/galaxyScale';
+import {
+  Batch, DOT_K, ICON_K, LabelGrid, buildNext, clearWanted, detailAlpha, drawOverview, drawStarDots, facCol, haloText, labelAlpha, laneStyle, lodOf, markRadius, posX, posY,
+  sectorAtScreen, smooth, systemMix, textWidth, visibleSectors, wantSector, wantedSectors, zoomIntoSector, zoomRange,
+} from './galaxyLod';
+import { GALAXY_SIZES, LEGACY_SIZE, SIZE_LABEL, galaxySize, isScaled, sectorBuilt, sectorOf, sectorSystems } from '../sim/game/galaxyScale';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
 import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, flagCrewFx, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
 import { save, hasSave, wipeSave, saveManual, loadManual, saveManager } from '../save/store';
@@ -702,38 +705,96 @@ acts.autoroute = v => {
   const why = engageRoute(); if (why) { app.toast(why); return; }
   save(); close(); app.toast(t('route.engaged'));
 };
+/** Opacity of a system dot: unvisited systems and, with the range overlay, systems out of fuel range are dimmer. */
+const DIM = [1, 0.55, 0.6, 0.33];
+const mapDots = DIM.map(() => new Batch()), mapRings = new Batch(), mapTerr = new Batch(), mapLabels = new LabelGrid();
+if (import.meta.env.DEV && typeof window !== 'undefined') (window as any).__mapLabels = mapLabels; // e2e: placed label boxes of the last frame
 function galaxyDraw() {
   const c = document.getElementById('gmap') as HTMLCanvasElement; if (!c) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1); const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
   const x = c.getContext('2d')!; x.scale(dpr, dpr);
-  const g = galaxy(); const tx = (s: { x: number }) => (s.x - gv.x) * gv.k + W / 2, ty = (s: { y: number }) => (s.y - gv.y) * gv.k + H / 2;
-  let vis = g, lod = lodOf(gv.k); // scaled galaxies draw only the sectors on screen, and sector summaries when zoomed out (galaxyLod.ts)
+  // Zoom-aware drawing (galaxyLod.ts, ISL-83): the overview cross-fades into systems and lanes, marks grow from dots to icons, and
+  // labels appear where they fit. Scaled galaxies visit only the sectors on screen; sectors not generated yet show their star dots
+  // and are built one per animation frame, never inside a zoom or pan event.
+  const g = galaxy(), scaled = isScaled(galaxySize());
+  const sx = (wx: number) => (wx - gv.x) * gv.k + W / 2, sy = (wy: number) => (wy - gv.y) * gv.k + H / 2;
   const cost = app.world.jumpCost(), reach = reachable(P.sys, cost, P.fuel);
   const bm = gopt.trade ? bestMargin(P.sys, P.day, 3, new Set(reach.keys())) : null;
+  const plan = P.routeTo !== null && P.routeTo !== P.sys ? planRoute(P.sys, P.routeTo, cost, P.fuel) : null;
+  const visited = new Set(P.visited), targets = campaignTargets();
+  const dests = new Set([...P.missions.map(m => m.destSys), ...targets.map(t => t.sys)]);
+  // Labels that always show, at every zoom: the player, the selection, the route target, mission targets and the best trade run.
+  const pri = new Map<number, string>();
+  const named = (id: number | null | undefined, name?: string) => { if (id != null && id >= 0 && !pri.has(id)) pri.set(id, name ?? g[id].name); };
+  named(P.sys); named(gsel); named(P.routeTo); named(bm?.toSys); for (const m of P.missions) named(m.destSys, m.destName); for (const ct of targets) named(ct.sys);
+  const vis: Sys[] = [], secs: number[] = [], built = new Set<number>();
+  let raf = 0;
+  const kick = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!c.isConnected) return; buildNext(12); draw(); }); };
   const draw = () => {
-    x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H);
-    lod = lodOf(gv.k); if (lod !== 'sector') { drawOverview(x, W, H, gv, lod, P.sys, P.day, P.diff.owner); return; }
-    vis = mapSystems(gv, W, H);
-    if (gopt.terr) for (const s of vis) { const o = systemOwner(s.id); if (!FACTION[o]) continue; const px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.globalAlpha = 0.13; x.fillStyle = hex(FACTION[o].color); x.beginPath(); x.arc(px, py, 30 * gv.k + 12, 0, 7); x.fill(); }
-    x.globalAlpha = 1;
-    if (gopt.range) for (const id of reach.keys()) { const s = g[id], px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.fillStyle = 'rgba(64,224,255,0.13)'; x.beginPath(); x.arc(px, py, 26 * gv.k + 10, 0, 7); x.fill(); }
-    const plan = P.routeTo !== null && P.routeTo !== P.sys ? planRoute(P.sys, P.routeTo, cost, P.fuel) : null;
-    x.lineWidth = 1;
-    for (const s of vis) for (const l of s.links) if (l > s.id) { x.strokeStyle = 'rgba(120,150,200,0.22)'; x.beginPath(); x.moveTo(tx(s), ty(s)); x.lineTo(tx(g[l]), ty(g[l])); x.stroke(); }
-    if (plan) { x.lineWidth = 2.5; for (const l of plan.legs) { x.strokeStyle = l.left >= -1e-9 ? '#40e0ff' : '#ff7a5a'; x.beginPath(); x.moveTo(tx(g[l.from]), ty(g[l.from])); x.lineTo(tx(g[l.to]), ty(g[l.to])); x.stroke(); } }
-    if (bm) { x.strokeStyle = '#6fe08a'; x.lineWidth = 2; x.setLineDash([6, 5]); x.beginPath(); x.moveTo(tx(g[P.sys]), ty(g[P.sys])); x.lineTo(tx(g[bm.toSys]), ty(g[bm.toSys])); x.stroke(); x.setLineDash([]); }
-    const dests = new Set([...P.missions.map(m => m.destSys), ...campaignTargets().map(x => x.sys)]);
-    x.font = '11px system-ui'; x.textAlign = 'center';
-    for (const s of vis) {
-      const px = tx(s), py = ty(s); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
-      const owner = systemOwner(s.id), col = FACTION[owner] ? hex(FACTION[owner].color) : '#566070';
-      x.fillStyle = col; x.globalAlpha = (P.visited.includes(s.id) ? 1 : 0.55) * (gopt.range && !reach.has(s.id) ? 0.6 : 1); x.beginPath(); x.arc(px, py, s.capital ? 6 : 4, 0, 7); x.fill(); x.globalAlpha = 1;
-      if (FACTION[owner]) { const c = controlOf(s.id, owner); if (c < 100) { x.strokeStyle = col; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * c / 100); x.stroke(); } } // war: control below 100% shows as a partial ring
-      if (dests.has(s.id)) { x.strokeStyle = '#ffd24a'; x.lineWidth = 2; x.strokeRect(px - 8, py - 8, 16, 16); }
-      if (s.id === P.sys) { x.strokeStyle = '#fff'; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 10, 0, 7); x.stroke(); }
-      if (s.id === gsel) { x.strokeStyle = '#40e0ff'; x.lineWidth = 1.5; x.beginPath(); x.arc(px, py, 14, 0, 7); x.stroke(); }
-      if (gv.k > 0.45 || s.capital || s.id === gsel || s.id === P.sys || bm?.toSys === s.id) { x.fillStyle = s.id === gsel ? '#fff' : 'rgba(200,215,240,0.75)'; x.fillText(s.name, px, py - 12); }
+    const t0 = performance.now(), k = gv.k, mix = systemMix(k), grow = smooth(DOT_K, ICON_K, k);
+    x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H); x.textAlign = 'center';
+    mapLabels.reset(W, H);
+    const off = markRadius(k, true) + 6;
+    for (const [id, name] of pri) mapLabels.place(sx(posX(id)), sy(posY(id)) - off + 3, textWidth(name, 11), 13, true);
+    let more = drawOverview(x, W, H, gv, { alpha: 1 - mix, me: P.sys, day: P.day, diff: P.diff.owner, labels: mapLabels, deadline: t0 + 10 });
+    vis.length = 0; built.clear();
+    if (mix > 0.004) {
+      if (scaled) {
+        clearWanted();
+        for (const si of visibleSectors(gv, W, H, 40, secs)) { if (sectorBuilt(si)) { built.add(si); for (const s of sectorSystems(si)) vis.push(s); } else wantSector(si); }
+        drawStarDots(x, W, H, gv, wantedSectors(), mix, 2 * markRadius(k, false));
+        if (wantedSectors().length) more = true;
+      } else for (let i = 0; i < g.length; i++) vis.push(g[i]);
+      const inView = (px: number, py: number, m: number) => px > -m && py > -m && px < W + m && py < H + m;
+      if (gopt.terr) { for (const s of vis) { const o = systemOwner(s.id), px = sx(s.x), py = sy(s.y); if (FACTION[o] && inView(px, py, 60)) mapTerr.dot(facCol(o), px, py, 30 * k + 12); } mapTerr.fill(x, 0.13 * mix); }
+      if (gopt.range) { for (const id of reach.keys()) { const px = sx(posX(id)), py = sy(posY(id)); if (inView(px, py, 60)) mapTerr.dot('#40e0ff', px, py, 26 * k + 10); } mapTerr.fill(x, 0.13 * mix); }
+      // lanes: one stroke for lanes inside a sector, one for the brighter gate lanes between sectors
+      const lanes = new Path2D(), gates = new Path2D();
+      for (const s of vis) {
+        const ax = sx(s.x), ay = sy(s.y), ss = scaled ? sectorOf(s.id) : 0;
+        for (const l of s.links) {
+          const ls = scaled ? sectorOf(l) : 0;
+          if (l < s.id && built.has(ls)) continue;               // the other end draws it
+          const bx = sx(posX(l)), by = sy(posY(l));
+          if ((ax < 0 && bx < 0) || (ay < 0 && by < 0) || (ax > W && bx > W) || (ay > H && by > H)) continue;
+          const p = ls === ss ? lanes : gates; p.moveTo(ax, ay); p.lineTo(bx, by);
+        }
+      }
+      const la = laneStyle(k, false), ga = laneStyle(k, true);
+      x.globalAlpha = la.alpha * mix; x.lineWidth = la.width; x.strokeStyle = 'rgb(120,150,200)'; x.stroke(lanes);
+      x.globalAlpha = ga.alpha * mix; x.lineWidth = ga.width; x.strokeStyle = 'rgb(150,180,235)'; x.stroke(gates); x.globalAlpha = 1;
     }
+    // the route and the trade run show at every zoom
+    if (plan) { x.lineWidth = 1.5 + grow; for (const l of plan.legs) { x.strokeStyle = l.left >= -1e-9 ? '#40e0ff' : '#ff7a5a'; x.beginPath(); x.moveTo(sx(posX(l.from)), sy(posY(l.from))); x.lineTo(sx(posX(l.to)), sy(posY(l.to))); x.stroke(); } }
+    if (bm) { x.strokeStyle = '#6fe08a'; x.lineWidth = 1 + grow; x.setLineDash([6, 5]); x.beginPath(); x.moveTo(sx(posX(P.sys)), sy(posY(P.sys))); x.lineTo(sx(posX(bm.toSys)), sy(posY(bm.toSys))); x.stroke(); x.setLineDash([]); }
+    if (vis.length) {
+      const r = markRadius(k, false), rc = markRadius(k, true), det = detailAlpha(k);
+      for (const s of vis) {
+        const px = sx(s.x), py = sy(s.y); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
+        const owner = systemOwner(s.id), col = facCol(owner);
+        mapDots[(visited.has(s.id) ? 0 : 1) + (gopt.range && !reach.has(s.id) ? 2 : 0)].dot(col, px, py, s.capital ? rc : r);
+        if (det > 0.004 && FACTION[owner]) { const cv = controlOf(s.id, owner); if (cv < 100) mapRings.arc(col, px, py, 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cv / 100); } // war: control below 100% shows as a partial ring
+      }
+      mapDots.forEach((b, i) => b.fill(x, DIM[i] * mix)); mapRings.stroke(x, det * mix, 2);
+    }
+    // markers, at every zoom: mission targets, the player, the selection
+    const mk = 0.6 + 0.4 * grow;
+    x.lineWidth = 2; x.strokeStyle = '#ffd24a'; for (const id of dests) { const px = sx(posX(id)), py = sy(posY(id)); x.strokeRect(px - 8 * mk, py - 8 * mk, 16 * mk, 16 * mk); }
+    x.strokeStyle = '#fff'; x.beginPath(); x.arc(sx(posX(P.sys)), sy(posY(P.sys)), 10 * mk, 0, 7); x.stroke();
+    if (gsel >= 0) { x.strokeStyle = '#40e0ff'; x.lineWidth = 1.5; x.beginPath(); x.arc(sx(posX(gsel)), sy(posY(gsel)), 14 * mk, 0, 7); x.stroke(); }
+    // names: ordinary systems where they fit (capitals first), then the always-on ones reserved at the start
+    x.font = '11px system-ui';
+    if (vis.length) for (const capitals of [true, false]) {
+      const a = labelAlpha(k, capitals ? 'capital' : 'system') * mix; if (a < 0.02) continue;
+      x.globalAlpha = a; x.fillStyle = 'rgba(200,215,240,0.75)'; const lo = markRadius(k, capitals) + 6;
+      for (const s of vis) {
+        if (!s.capital !== !capitals || pri.has(s.id)) continue;
+        const px = sx(s.x), py = sy(s.y) - lo; if (mapLabels.place(px, py + 3, textWidth(s.name, 11), 13)) haloText(x, s.name, px, py);
+      }
+    }
+    x.globalAlpha = 1;
+    for (const [id, name] of pri) { x.fillStyle = id === gsel ? '#fff' : id === P.sys ? '#e8eefc' : 'rgba(200,215,240,0.85)'; haloText(x, name, sx(posX(id)), sy(posY(id)) - off); }
+    if (more) kick();
   };
   draw();
   const ptrs = new Map<number, { x: number; y: number }>();
@@ -752,8 +813,8 @@ function galaxyDraw() {
     const was = ptrs.size; ptrs.delete(e.pointerId); if (was === 2) { pinch = 0; down = null; return; }
     if (down && !down.moved && e.type === 'pointerup') {
       const r = c.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; let best = -1, bd = 30 * 30;
-      if (lod !== 'sector') { const si = sectorAtScreen(gv, W, H, mx, my); down = null; if (si >= 0) { zoomIntoSector(gv, si); draw(); } return; }
-      for (const s of vis) { const d = (tx(s) - mx) ** 2 + (ty(s) - my) ** 2; if (d < bd) { bd = d; best = s.id; } }
+      if (lodOf(gv.k) !== 'sector') { const si = sectorAtScreen(gv, W, H, mx, my); down = null; if (si >= 0) { zoomIntoSector(gv, si); draw(); } return; }
+      for (const s of vis) { const d = (sx(s.x) - mx) ** 2 + (sy(s.y) - my) ** 2; if (d < bd) { bd = d; best = s.id; } }
       if (best >= 0) { gsel = best; down = null; refresh(); return; }
     }
     down = null;

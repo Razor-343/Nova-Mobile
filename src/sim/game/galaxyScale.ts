@@ -85,6 +85,16 @@ export function sectorAtPoint(x: number, y: number): number {
   if (gx < 0 || gy < 0 || gx >= g.gw || gy >= g.gh) return -1;
   return g.at.get(gy * g.gw + gx) ?? -1;
 }
+/** Size of the sector grid in cells; cell (0, 0) starts at map (-gw/2, -gh/2) * CELL. */
+export function sectorGrid(): { gw: number; gh: number } { const g = theGrid(); return { gw: g.gw, gh: g.gh }; }
+/** Sectors whose cells overlap a map rectangle, written into `out` (cleared first). Visits only the cells inside the rectangle, never every sector. */
+export function sectorsInRect(x0: number, y0: number, x1: number, y1: number, out: number[]): number[] {
+  const g = theGrid(); out.length = 0;
+  const gx0 = Math.max(0, Math.floor(x0 / CELL + g.gw / 2)), gx1 = Math.min(g.gw - 1, Math.floor(x1 / CELL + g.gw / 2));
+  const gy0 = Math.max(0, Math.floor(y0 / CELL + g.gh / 2)), gy1 = Math.min(g.gh - 1, Math.floor(y1 / CELL + g.gh / 2));
+  for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) { const si = g.at.get(gy * g.gw + gx); if (si !== undefined) out.push(si); }
+  return out;
+}
 /** Existing sectors adjacent to `si` (8-neighbourhood), ascending. */
 export function neighbourSectors(si: number, diagonal = true): number[] {
   const g = theGrid(); const [gx, gy] = g.cells[si]; const out: number[] = [];
@@ -327,6 +337,8 @@ export function systemAt(id: number): Sys | undefined {
   return sectorSystems(sectorOf(id))[id % SECTOR_SYSTEMS];
 }
 export const generatedSectors = () => sectors.size;
+/** Whether a sector's systems are already generated (the map draws its layout dots until they are). */
+export const sectorBuilt = (si: number) => sectors.has(si);
 
 function resetScale(): void {
   grid = null; layouts.clear(); sectors.clear(); summaryCache.clear(); ownerCache.clear(); borderCache.clear(); seatsBySector = null; seatsDone.clear(); homeSeat = null;
