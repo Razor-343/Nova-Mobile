@@ -57,7 +57,7 @@ test('build a gate pair, link it, set a toll and jump through', async ({ page },
   await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.kind === 'body' && !!c.label; });
   for (let i = 0; i < 6; i++) { const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click(); try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; } }
   const here = await page.evaluate((a) => { const P = (window as any).__game.P(); const h = P.bases.list.find((x: any) => x.sys === a); return { id: h.id, site: `${h.body}/${h.id}` }; }, a);
-  await page.locator(`#overlay button[data-a="land"][data-v="${here.site}"]`).click();
+  await page.locator(`#overlay .card:not(.yours) button[data-a="land"][data-v="${here.site}"]`).click();
   await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
   await expect(page.locator('#overlay')).toContainText('Gate');
   await expect(page.locator('#overlay')).toContainText('Small gate');
