@@ -5,6 +5,7 @@ import { bus } from '../../core/events';
 import { FACTION } from '../../content/tables';
 import { P, addCredits, addCargo, removeCargo, cargoFree, stats, computeStats, installBlock, unfitBlock, adjustRep, hasIllegal, rep, localPriceMul, flagCrewFx } from './state';
 import { price, priceAt, stock, Body, Site, galaxy, allSites } from './galaxy';
+import { galaxySize, isScaled, neighbourhood } from './galaxyScale';
 import { depthValue, recordTrade } from './market';
 import { startCustomsScan, resolveCustomsScan } from './law';
 import { AMMO_COST } from '../../content/data/world';
@@ -73,10 +74,11 @@ export function sellCommodity(site: Site, id: string, qty: number): void {
 const avgCache = new Map<string, number>();
 /** Mean price of a commodity over every market in the galaxy on `day`. */
 export function averagePrice(cid: string, day: number): number {
-  const key = `${cid}|${day}`; const hit = avgCache.get(key); if (hit !== undefined) return hit;
+  const scaled = isScaled(galaxySize()); // a scaled galaxy averages the markets within 4 jumps, not all 10,000 systems' worth
+  const key = `${cid}|${day}${scaled ? '|' + P.sys : ''}`; const hit = avgCache.get(key); if (hit !== undefined) return hit;
   if (avgCache.size > 256) avgCache.clear();
   let sum = 0, n = 0;
-  for (const s of galaxy()) if (s.faction !== 'none') for (const site of allSites(s.id)) if (site.services.includes('market')) { sum += price(site, cid, day); n++; }
+  for (const s of scaled ? neighbourhood(P.sys, 4, 60) : galaxy()) if (s.faction !== 'none') for (const site of allSites(s.id)) if (site.services.includes('market')) { sum += price(site, cid, day); n++; }
   const avg = n ? Math.round(sum / n) : COMMODITY[cid].base;
   avgCache.set(key, avg); return avg;
 }

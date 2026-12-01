@@ -6,6 +6,7 @@ import { FACTION, GALAXY_SEED, SHIP, MODULE, autoFit } from '../../content/table
 import type { RivalDef, RivalEvent, RivalMemory } from '../../content/schema';
 import { clamp, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
+import { galaxySize, isScaled, storyPool } from './galaxyScale';
 import { P, rep } from './state';
 import { emptyRivalMemory } from './storyState';
 import { story, rivalDef } from './storyContent';
@@ -28,7 +29,7 @@ export function rivalInstance(id: string): RivalInstance | null {
   const def = rivalDef(id); if (!def) return null;
   const seed = seedOf(id); const hull = SHIP[def.ship];
   const mods = def.mods?.filter(m => MODULE[m]).length ? def.mods.filter(m => MODULE[m]) : hull ? autoFit(hull, Math.max(2, hull.tech), seed) : [];
-  const g = galaxy(); const space = g.filter(s => def.patrols.includes(s.faction));
+  const g = galaxy(); const space = (isScaled(galaxySize()) ? storyPool() : g).filter(s => def.patrols.includes(s.faction));
   return { id, def, seed, ship: def.ship, mods, skill: 4 + (seed % 5), home: space.length ? space[seed % space.length].id : seed % g.length };
 }
 

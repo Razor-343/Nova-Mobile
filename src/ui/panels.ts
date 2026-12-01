@@ -3,6 +3,8 @@ import { app } from './app';
 import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
 import { FACTION, YARD_VARIANTS, MAKER_MODULES, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
+import { drawOverview, lodOf, mapSystems, sectorAtScreen, zoomIntoSector, zoomRange } from './galaxyLod';
+import { GALAXY_SIZES, LEGACY_SIZE, SIZE_LABEL } from '../sim/game/galaxyScale';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
 import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, flagCrewFx, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
 import { save, hasSave, wipeSave, saveManual, loadManual, saveManager } from '../save/store';
@@ -109,8 +111,10 @@ const frame = (title: string, sub: string, body: string, foot: string, tabs = ''
 
 // ------------------------------------------------------------------ title
 
+let titleSize: number = LEGACY_SIZE;
 export function titleScreen() {
-  render = () => `<div class="panel title"><div class="logo">DRIFTLINE</div><p class="tagline">${t('title.tagline', { n: galaxy().length })}</p>
+  const sizes = () => `<div class="gopts" role="group" aria-label="${t('title.size')}">${GALAXY_SIZES.map(n => `<button class="tg${titleSize === n ? ' on' : ''}" data-a="gsize" data-v="${n}" aria-pressed="${titleSize === n}">${SIZE_LABEL[n]} ${n.toLocaleString('en-US')}</button>`).join('')}</div>`;
+  render = () => `<div class="panel title"><div class="logo">DRIFTLINE</div><p class="tagline">${t('title.tagline', { n: titleSize.toLocaleString('en-US') })}</p>${sizes()}
     <div class="col">${hasSave() ? btn(t('title.continue'), 'continue', '', 'big') : ''}
     <input id="pname" maxlength="18" placeholder="${t('title.namePlaceholder')}" value="Pilot">${btn(t('title.new'), 'new', '', hasSave() ? '' : 'big')}${btn(t('tut.skip'), 'newskip', '', 'sm')}</div>
     <p class="hint">${t('title.hint')}</p></div>`;
@@ -120,8 +124,9 @@ acts.continue = () => { render = null; ov().classList.remove('open'); ov().inner
 const newGame = (skip: boolean) => {
   const name = cleanName((document.getElementById('pname') as HTMLInputElement)?.value);
   if (hasSave() && !confirm(t('title.confirmNew'))) return;
-  wipeSave(); render = null; ov().classList.remove('open'); ov().innerHTML = ''; app.startGame(name, skip);
+  wipeSave(); render = null; ov().classList.remove('open'); ov().innerHTML = ''; app.startGame(name, skip, titleSize);
 };
+acts.gsize = v => { titleSize = +v; };
 acts.new = () => newGame(false);
 acts.newskip = () => newGame(true);
 
@@ -684,7 +689,7 @@ function galaxyRender(): string {
     <div class="gopts">${tog('range', t('map.range'))}${tog('trade', t('map.trade'))}${tog('terr', t('map.territory'))}</div>`;
   return `<div class="panel"><header><div><h1>${t('map.title')}</h1><div class="sub">${t('map.hint')}</div></div><div class="cred">Day ${gameDay()}<small>Fuel ${fx(P.fuel)}/${fx(stats().fuelMax)}</small></div></header><div class="mapwrap"><canvas id="gmap"></canvas></div>${info}<footer>${btn('Close', 'close', '', 'big')}</footer></div>`;
 }
-acts.gz = v => { gv.k = clamp(gv.k * +v, 0.25, 3); };
+acts.gz = v => { gv.k = clamp(gv.k * +v, ...zoomRange()); };
 acts.gopt = k => { if (k in gopt) gopt[k as keyof typeof gopt] = !gopt[k as keyof typeof gopt]; };
 acts.plot = v => { cancelRoute(); P.routeTo = +v; msgs = [`Route plotted to ${galaxy()[+v].name}.`]; };
 acts.autoroute = v => {
@@ -697,21 +702,24 @@ function galaxyDraw() {
   const dpr = Math.min(2, window.devicePixelRatio || 1); const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
   const x = c.getContext('2d')!; x.scale(dpr, dpr);
   const g = galaxy(); const tx = (s: { x: number }) => (s.x - gv.x) * gv.k + W / 2, ty = (s: { y: number }) => (s.y - gv.y) * gv.k + H / 2;
+  let vis = g, lod = lodOf(gv.k); // scaled galaxies draw only the sectors on screen, and sector summaries when zoomed out (galaxyLod.ts)
   const cost = app.world.jumpCost(), reach = reachable(P.sys, cost, P.fuel);
   const bm = gopt.trade ? bestMargin(P.sys, gameDay(), 3, new Set(reach.keys())) : null;
   const draw = () => {
     x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H);
-    if (gopt.terr) for (const s of g) { const o = systemOwner(s.id); if (!FACTION[o]) continue; const px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.globalAlpha = 0.13; x.fillStyle = hex(FACTION[o].color); x.beginPath(); x.arc(px, py, 30 * gv.k + 12, 0, 7); x.fill(); }
+    lod = lodOf(gv.k); if (lod !== 'sector') { drawOverview(x, W, H, gv, lod, P.sys, gameDay(), P.diff.owner); return; }
+    vis = mapSystems(gv, W, H);
+    if (gopt.terr) for (const s of vis) { const o = systemOwner(s.id); if (!FACTION[o]) continue; const px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.globalAlpha = 0.13; x.fillStyle = hex(FACTION[o].color); x.beginPath(); x.arc(px, py, 30 * gv.k + 12, 0, 7); x.fill(); }
     x.globalAlpha = 1;
     if (gopt.range) for (const id of reach.keys()) { const s = g[id], px = tx(s), py = ty(s); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue; x.fillStyle = 'rgba(64,224,255,0.13)'; x.beginPath(); x.arc(px, py, 26 * gv.k + 10, 0, 7); x.fill(); }
     const plan = P.routeTo !== null && P.routeTo !== P.sys ? planRoute(P.sys, P.routeTo, cost, P.fuel) : null;
     x.lineWidth = 1;
-    for (const s of g) for (const l of s.links) if (l > s.id) { x.strokeStyle = 'rgba(120,150,200,0.22)'; x.beginPath(); x.moveTo(tx(s), ty(s)); x.lineTo(tx(g[l]), ty(g[l])); x.stroke(); }
+    for (const s of vis) for (const l of s.links) if (l > s.id) { x.strokeStyle = 'rgba(120,150,200,0.22)'; x.beginPath(); x.moveTo(tx(s), ty(s)); x.lineTo(tx(g[l]), ty(g[l])); x.stroke(); }
     if (plan) { x.lineWidth = 2.5; for (const l of plan.legs) { x.strokeStyle = l.left >= -1e-9 ? '#40e0ff' : '#ff7a5a'; x.beginPath(); x.moveTo(tx(g[l.from]), ty(g[l.from])); x.lineTo(tx(g[l.to]), ty(g[l.to])); x.stroke(); } }
     if (bm) { x.strokeStyle = '#6fe08a'; x.lineWidth = 2; x.setLineDash([6, 5]); x.beginPath(); x.moveTo(tx(g[P.sys]), ty(g[P.sys])); x.lineTo(tx(g[bm.toSys]), ty(g[bm.toSys])); x.stroke(); x.setLineDash([]); }
     const dests = new Set([...P.missions.map(m => m.destSys), ...campaignTargets().map(x => x.sys)]);
     x.font = '11px system-ui'; x.textAlign = 'center';
-    for (const s of g) {
+    for (const s of vis) {
       const px = tx(s), py = ty(s); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
       const owner = systemOwner(s.id), col = FACTION[owner] ? hex(FACTION[owner].color) : '#566070';
       x.fillStyle = col; x.globalAlpha = (P.visited.includes(s.id) ? 1 : 0.55) * (gopt.range && !reach.has(s.id) ? 0.6 : 1); x.beginPath(); x.arc(px, py, s.capital ? 6 : 4, 0, 7); x.fill(); x.globalAlpha = 1;
@@ -732,18 +740,19 @@ function galaxyDraw() {
   };
   c.onpointermove = e => {
     if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (ptrs.size === 2 && pinch > 0) { gv.k = clamp(pinchK * span() / pinch, 0.25, 3); draw(); return; }
+    if (ptrs.size === 2 && pinch > 0) { gv.k = clamp(pinchK * span() / pinch, ...zoomRange()); draw(); return; }
     if (!down) return; const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.abs(dx) + Math.abs(dy) > 8) down.moved = true; gv.x = down.ox - dx / gv.k; gv.y = down.oy - dy / gv.k; draw();
   };
   const end = (e: PointerEvent) => {
     const was = ptrs.size; ptrs.delete(e.pointerId); if (was === 2) { pinch = 0; down = null; return; }
     if (down && !down.moved && e.type === 'pointerup') {
       const r = c.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; let best = -1, bd = 30 * 30;
-      for (const s of g) { const d = (tx(s) - mx) ** 2 + (ty(s) - my) ** 2; if (d < bd) { bd = d; best = s.id; } }
+      if (lod !== 'sector') { const si = sectorAtScreen(gv, W, H, mx, my); down = null; if (si >= 0) { zoomIntoSector(gv, si); draw(); } return; }
+      for (const s of vis) { const d = (tx(s) - mx) ** 2 + (ty(s) - my) ** 2; if (d < bd) { bd = d; best = s.id; } }
       if (best >= 0) { gsel = best; down = null; refresh(); return; }
     }
     down = null;
   };
   c.onpointerup = end; c.onpointercancel = end;
-  c.onwheel = e => { e.preventDefault(); gv.k = clamp(gv.k * (e.deltaY < 0 ? 1.15 : 0.87), 0.25, 3); draw(); };
+  c.onwheel = e => { e.preventDefault(); gv.k = clamp(gv.k * (e.deltaY < 0 ? 1.15 : 0.87), ...zoomRange()); draw(); };
 }
