@@ -37,19 +37,21 @@ export function syncWorld(): void {
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
   try {
     const from = Math.max(P.lastTick + 1, day - TICK.catchUpCap + 1);
-    if (from > P.lastTick + 1) summarySkip(P.lastTick + 1, from - 1);
+    const skipped = from - P.lastTick - 1;
+    if (skipped > 0) summarySkip(P.lastTick + 1, from - 1);
     let away = 0;
     for (let d = from; d <= day; d++) { if (isAwayDay(d)) away++; tickDay(d); }
     lastCatchUp.days = day - P.lastTick; lastCatchUp.ticked = day - from + 1; lastCatchUp.away = away;
     lastCatchUp.ms = typeof performance !== 'undefined' ? performance.now() - t0 : 0;
     P.lastTick = day;
+    if (skipped >= 30) pushNews({ day, kind: 'player', text: `The galaxy moved on without you: ${(skipped / 365.25).toFixed(1)} years of wars, markets and news passed.` });
   } finally { ticking = false; }
 }
 
 /**
  * Skims the days a long absence would otherwise drop (a multi-year sub-light trip, ISL-64): the faction war runs at an even stride of at most
- * TICK.summarySteps ticks (control relaxes to its resting level and fronts flip as they would), market depth recovers, and the news
- * says how long the galaxy moved on. Deterministic in the day numbers, bounded in cost whatever the length.
+ * TICK.summarySteps ticks (control relaxes to its resting level and fronts flip as they would), market depth recovers, and syncWorld
+ * reports how long the galaxy moved on. Deterministic in the day numbers, bounded in cost whatever the length.
  */
 export function summarySkip(first: number, last: number): void {
   const n = last - first + 1; if (n < 1) return;
@@ -57,7 +59,6 @@ export function summarySkip(first: number, last: number): void {
   for (let d = first + stride - 1; d <= last; d += stride) warDay(d);
   warDay(last);
   pruneDepth(last);
-  if (n >= 30) pushNews({ day: last, kind: 'player', text: `The galaxy moved on without you: ${(n / 365.25).toFixed(1)} years of wars, markets and news passed.` });
 }
 
 function tickDay(day: number): void {

@@ -122,7 +122,6 @@ const blank = (mode: Quote['mode'], from: PlaceRef, to: PlaceRef, why: string): 
 /** Zones a ship may leave from: sub-light needs a ship past the heliopause, supercruise only past the planetary zone (Addendum C3, D2). */
 export type Zone = 'planetary' | 'heliosphere' | 'oort' | 'interstellar';
 export function departureBlock(mode: Quote['mode'], zone: Zone | null): string {
-  if (P.trip) return 'A trip is already under way';
   if (P.deep) return '';
   if (zone === null) return 'Fly outside the system first';
   if (mode === 'sublight') return zone === 'oort' || zone === 'interstellar' ? '' : 'Fly past the heliopause before committing to a long haul';
@@ -146,6 +145,7 @@ export function quote(mode: Quote['mode'], to: PlaceRef, zone: Zone | null, now 
   const from = here(), a = placeOf(from), b = placeOf(to);
   if (!a || !b) return blank(mode, from, to, 'Unknown destination');
   const q = blank(mode, from, to, ''); q.fromName = a.name; q.toName = b.name; q.zone = zone;
+  if (P.trip) { q.why = 'A trip is already under way'; return q; }
   if (samePlace(from, to)) { q.why = 'You are already there'; return q; }
   q.ly = lyBetween(a, b);
   const block = departureBlock(mode, zone); if (block) { q.why = block; return q; }
@@ -276,6 +276,7 @@ export function chooseHold(index: number, now = wallNow()): HoldResult | null {
   for (const oc of choice.outcomes) { x -= oc.p; if (x <= 0) { o = oc; break; } }
   const outcome = applyOutcome(o, r);
   const wait = Math.max(0, now - t.hold.since); t.shift += wait; t.hold = null; c.done = true;
+  for (const m of P.assets.crew) if (t.asleep.includes(m.id)) m.dilation = (m.dilation ?? 0) + wait / DAY_MS / HAUL.yearDays; // sleepers sleep through the wait too
   if (c.kind !== 'beacon' || index === 0) survey().found = [...new Set([...survey().found, c.id])].slice(-300);
   let chain: ChainView | null = null;
   if (c.kind === 'signal' && index === 0) chain = startChain(SIGNAL_CHAINS[c.seed % SIGNAL_CHAINS.length]);
