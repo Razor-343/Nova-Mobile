@@ -55,6 +55,8 @@ export type GameEvents = {
   skimStarted: Record<string, never>;
   /** Generic UI sound request: any UI module may emit this instead of touching audio. */
   uiSound: { sound: UiSound };
+  /** Industry jobs finished (sim/game/jobs.ts settleJobs): n jobs are waiting to be collected. */
+  jobsFinished: { n: number };
   /** Map screen opened/closed. */
   mapToggled: { open: boolean };
 };

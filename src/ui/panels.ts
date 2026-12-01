@@ -39,6 +39,8 @@ import { marketView, noteMarketVisit } from './market';
 import { outfitView, modInfo, fitSummary } from './outfitter';
 import { storageView } from './storagePanel';
 import { crewView } from './crewPanel';
+import { jobsTab, jobsBadge, initJobsActs } from './jobsPanel';
+import { settleJobs } from '../sim/game/jobs';
 import { assetsView } from './assetsPanel';
 import { initHoldingsActs } from './holdingsActs';
 import { claimCard, holdingView } from './basesPanel';
@@ -80,10 +82,11 @@ export function close() {
   render = null; after = null; disposeTurntable(); ov().classList.remove('open'); ov().innerHTML = '';
   if (app.world) { app.world.paused = false; app.world.input.fire = app.world.input.fire2 = false; }
 }
+let lastHtml = '';
 function refresh(top = false) {
   if (!render) return;
   const sc = top ? 0 : (ov().querySelector('.body') as HTMLElement)?.scrollTop || 0;
-  ov().innerHTML = render();
+  lastHtml = render(); ov().innerHTML = lastHtml;
   const b = ov().querySelector('.body') as HTMLElement; if (b) b.scrollTop = sc;
   if (after) after();
 }
@@ -384,6 +387,7 @@ acts.slot = v => { slotTab = v as Slot; };
 acts.fit = id => { if (!installModule(id)) return; app.world.refit(); msgs = []; };
 // unfit, sellfit, storage, crew and assets actions: see holdingsActs.ts (unfit now moves the module to storage; selling is explicit)
 initBasesActs(acts, { site: () => site, body: () => body, say: m => { msgs = [m]; }, save, refresh: () => { systemDetail(body.sysId); site = body.sites.find(x => x.id === site?.id) ?? site; } });
+initJobsActs(acts, { say: m => { msgs = m ? [m] : []; }, save, hullChanged: () => { if (app.world) app.world.player.hull = P.hull; } });
 initHoldingsActs(acts, { site: () => site, say: m => { msgs = [m]; }, refit: () => app.world.refit(), wingsChanged: () => crewChanged(), save });
 
 // shipyard: see shipyard.ts
@@ -559,9 +563,12 @@ acts.evdone = () => { msgs = []; cv = null; cvDone = false; open(evBack); };
 // ------------------------------------------------------------------ in-flight menu
 
 let mtab = 'ship';
+// Industry jobs (ISL-66) run on the wall clock: while the Jobs tab is up, redraw once a second, and only when something on it changed (so a tap never lands on a button that was just replaced).
+setInterval(() => { if (render && render === menuRender && mtab === 'jobs') { settleJobs(); const html = menuRender(); if (html !== lastHtml) refresh(); } }, 1000);
+bus.on('jobsFinished', e => app.toast(t('jobs.done', { n: e.n })));
 export function menuScreen(t = 'ship') { mtab = t; if (t === 'codex') openCodex(); open(menuRender); }
 function menuRender(): string {
-  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'assets', 'missions', 'factions', 'codex', 'frontier', 'log', 'game'].map(k => [k, t('menu.tab.' + k) + (k === 'codex' && newCodexCount() ? ` (${t('codex.newN', { n: newCodexCount() })})` : '')]));
+  const names = Object.fromEntries(['ship', 'skills', 'cargo', 'assets', 'jobs', 'missions', 'factions', 'codex', 'frontier', 'log', 'game'].map(k => [k, t('menu.tab.' + k) + (k === 'codex' && newCodexCount() ? ` (${t('codex.newN', { n: newCodexCount() })})` : '') + (k === 'jobs' && jobsBadge() ? ` (${t('jobs.ready', { n: jobsBadge() })})` : '')]));
   const tabs = `<nav class="tabs">${Object.keys(names).map(t => `<button class="${t === mtab ? 'on' : ''}" data-a="mtab" data-v="${t}">${names[t]}</button>`).join('')}</nav>`;
   let h = '';
   const st = stats();
@@ -578,6 +585,8 @@ function menuRender(): string {
       + (st.refine >= 0 ? refineCard(0) : '');
   } else if (mtab === 'assets') {
     h = assetsView();
+  } else if (mtab === 'jobs') {
+    h = jobsTab();
   } else if (mtab === 'missions') {
     h = campaignLog() + (P.missions.length ? P.missions.map(m => missionCard(m, btn('Plot route', 'plot', m.destSys, 'sm pri', m.destSys === P.sys ? 'In this system' : '') + btn('Abandon', 'abandon', m.id, 'sm'))).join('') : '<p class="dim">No active contracts. Mission boards are at cities and stations.</p>');
   } else if (mtab === 'factions') {

@@ -29,6 +29,7 @@ import { SLOTS, QUALITY_TIERS, SIZE_CLASSES, SIZE_CLASS_HULL, STAT_KEYS, WEAPON_
 import type { ContentPack, ChainStep, DialogueNode, Effects, Requires } from './schema';
 import { POOL_SLOT, CHAIN_VARIANTS, MANUFACTURERS } from './generators';
 import { validateBoarding } from './validateBoarding';
+import { validateJobs } from './validateJobs';
 import { CONTACTS } from './data/exploration';
 
 /** What a `find` codex entry can key on: each anomaly contact type (ISL-60) and the void storm. */
@@ -160,7 +161,7 @@ const SCHEMA = {
     objective: OBJECTIVE, reward: strict({ credits: nonneg, rep: opt(rec(num)), xp: opt(nonneg) }), onComplete: opt(EFFECTS), noRetry: opt(bool),
   }),
   codex: obj({ id: str, category: oneOf(['faction', 'maker', 'precursor', 'star', 'commodity', 'character', 'place']), title: str, text: str,
-    unlock: strict({ by: oneOf(['start', 'scan', 'relic', 'campaign', 'faction', 'visit', 'find']), key: opt(str) }) }),
+    unlock: strict({ by: oneOf(['start', 'scan', 'relic', 'campaign', 'faction', 'visit', 'find', 'research']), key: opt(str) }) }),
   rival: obj({ id: str, name: str, callsign: opt(str), faction: str, portrait: (v, p, e) => { if (!fin(v) || !Number.isInteger(v) || v < 0) e.push(`${p}: expected integer >= 0`); },
     ship: str, mods: opt(arr(str)), oneLine: str, lines: LINES, patrols: arr(str) }),
   template: obj({ id: str, title: str, where: oneOf(['ruins', 'wild', 'derelict', 'any']), tags: opt(arr(str)), requires: opt(REQUIRES), pools: rec(arr(str)), start: str, steps: CHAIN_STEPS }),
@@ -207,6 +208,7 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   const ids = (rows: { id: string }[]) => new Set(rows.map(r => r.id));
   const factionIds = ids(pack.factions), commodityIds = ids(pack.commodities);
   if (input.boarding !== undefined) validateBoarding(input.boarding, factionIds, e); // ISL-59: optional, absent in older packs
+  if (input.jobs !== undefined) validateJobs(input.jobs, commodityIds, ids(pack.codex), e, opts.fileExists, opts.readDoc); // ISL-66: optional, absent in older packs
   const moduleById = new Map(pack.modules.map(m => [m.id, m]));
   const ammoById = new Map(pack.ammo.map(a => [a.id, a]));
 
@@ -470,6 +472,7 @@ function validateStory(pack: ContentPack, e: string[]): void {
     if (key && (by === 'faction' || by === 'relic')) faction(`${p}.key`, key);
     if (key && by === 'visit' && !factionIds.has(key) && !/^sys:\d+$/.test(key) && key !== 'gate' && key !== 'frontier' && !commodityIds.has(key) && !makerIds.has(key)) e.push(`${p}.key: '${key}' is not a faction, sys:<id>, gate, frontier, commodity or maker`);
     if (by === 'find' && (!key || !FIND_KEYS.has(key))) e.push(`${p}.key: 'find' needs an anomaly contact id or 'void-storm', got '${key ?? ''}'`);
+    if (by === 'research' && (!key || (pack.jobs && !pack.jobs.recipes.some((r: { id: string; kind: string }) => r.id === key && r.kind === 'research')))) e.push(`${p}.key: 'research' needs a research recipe id, got '${key ?? ''}'`);
     if (by === 'campaign' && !codexUnlocked.has(c.id)) e.push(`orphan: codex '${c.id}' unlocks by campaign but no effect unlocks it`);
   }
 

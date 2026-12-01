@@ -11,6 +11,7 @@
 // The holding is a Site (galaxy.ts overlay) on the claimed body, so docking, the storage tab, haulers, the market and the assets
 // overview all work with the code that already exists for stations.
 import { COMMODITY, FACTION, SHIP } from '../../content/tables';
+import { JOB_ITEM } from '../../content/jobs';
 import { BASE_LIMITS, BASE_MODULE, BASE_RULES, BaseModuleDef, BaseModuleId, BaseRole, RAID, STATION_NAMES } from '../../content/data/bases';
 import { GALAXY_SEED } from '../../content/expand';
 import { RNG, clamp, hashStr } from '../../core/util';
@@ -138,6 +139,9 @@ export function storageBonus(siteId: string): number {
 
 /** What a tonne of the body's best ore is worth before the market: base price x richness (0 for a barren body). */
 export function oreValueOf(b: Body): number { const o = oreOf(b); return o ? COMMODITY[o.id].base * o.rich : 0; }
+/** The kit (ISL-66) that waives the credit cost of this claim, if the player holds one: an outpost kit for ground, a station kit for an orbit. */
+const kitOf = (mode: 'ground' | 'orbit'): string | null => { const id = mode === 'ground' ? 'outpost-kit' : 'station-kit'; return (P.jobs?.stock[id] ?? 0) > 0 ? id : null; };
+const takeKit = (id: string): void => { if (--P.jobs.stock[id] <= 0) delete P.jobs.stock[id]; };
 export const claimCost = (b: Body): number => Math.round((BASE_RULES.claimCost + BASE_RULES.claimRichness * oreValueOf(b)) / 100) * 100;
 const landable = (b: Body): boolean => (b.kind === 'planet' || b.kind === 'moon') && b.sub !== 'gas' && b.sub !== 'icegiant';
 /** Why `b` cannot be claimed as `mode`, or ''. Ground: a landable body with unclaimed ground. Orbit: any planet, moon or asteroid cluster. */
@@ -154,20 +158,20 @@ export function claimBlock(b: Body, mode: 'ground' | 'orbit'): string {
   }
   const owner = systemOwner(b.sysId);
   if (FACTION[owner]?.pirate) return 'Pirates hold this system.';
-  const cost = claimCost(b); if (P.credits < cost) return `A claim here costs ${cost.toLocaleString()} cr.`;
+  const cost = claimCost(b); if (P.credits < cost && !kitOf(mode)) return `A claim here costs ${cost.toLocaleString()} cr.`;
   return '';
 }
 const holdingName = (b: Body, n: number, kind: Holding['kind']): string => `${STATION_NAMES[(hashStr(b.id) + n) % STATION_NAMES.length]} ${kind === 'station' ? 'Station' : 'Outpost'}`;
 /** Buys a claim. Ground claims start as an outpost, orbit claims as a station that still needs its core. */
 export function claim(b: Body, mode: 'ground' | 'orbit'): Result {
   const why = claimBlock(b, mode); if (why) return fail(why);
-  const cost = claimCost(b); spend(cost);
+  const kit = kitOf(mode), cost = kit ? 0 : claimCost(b); if (kit) takeKit(kit); else spend(cost);
   const id = `h${P.bases.nextId++}`, kind: Holding['kind'] = mode === 'ground' ? 'outpost' : 'station';
   const h: Holding = { id, name: holdingName(b, P.bases.nextId, kind), sys: b.sysId, body: b.id, mode, kind, since: gameDay(), modules: [], sell: true, besiegedUntil: 0, raidsHeld: 0, raidsLost: 0, last: 'Claim staked.' };
   P.bases.list.push(h); syncDiff(); touchBases();
   logLine(`Claimed ${b.name}: ${h.name}`);
   pushNews({ day: gameDay(), kind: 'player', text: `${P.name} stakes a claim on ${b.name}: ${h.name}.`, sys: b.sysId });
-  return ok(`${h.name} claimed for ${cost.toLocaleString()} cr.`);
+  return ok(kit ? `${h.name} claimed with a ${JOB_ITEM[kit].name.toLowerCase()}.` : `${h.name} claimed for ${cost.toLocaleString()} cr.`);
 }
 const spend = (n: number): void => { addCredits(-n); P.bases.ledger.spent += n; };
 
@@ -212,11 +216,12 @@ export function convertBlock(h: Holding): string {
   if (h.kind !== 'outpost') return 'Already a station.';
   if (stationCount() >= BASE_LIMITS.stations) return `You already hold ${BASE_LIMITS.stations} stations.`;
   if (h.modules.filter(m => m.state === 'built').length < BASE_RULES.upgradeNeeds) return `Build ${BASE_RULES.upgradeNeeds} structures first.`;
-  return P.credits < BASE_RULES.upgradeCost2 ? `Costs ${BASE_RULES.upgradeCost2.toLocaleString()} cr.` : '';
+  return P.credits < BASE_RULES.upgradeCost2 && !kitOf('orbit') ? `Costs ${BASE_RULES.upgradeCost2.toLocaleString()} cr.` : '';
 }
 export function convertToStation(h: Holding): Result {
   const why = convertBlock(h); if (why) return fail(why);
-  spend(BASE_RULES.upgradeCost2); h.kind = 'station'; h.name = h.name.replace(/Outpost$/, 'Station'); syncDiff(); touchBases();
+  if (kitOf('orbit')) takeKit('station-kit'); else spend(BASE_RULES.upgradeCost2);
+  h.kind = 'station'; h.name = h.name.replace(/Outpost$/, 'Station'); syncDiff(); touchBases();
   return ok(`${h.name} is now a station. Order its core to bring the station modules online.`);
 }
 /** The commodities a holding still needs delivered for construction, summed over modules. */

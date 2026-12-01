@@ -136,7 +136,7 @@ describe('protection while away', () => {
 
 describe('save migration (v6, v7, v8 fixtures and a hand-damaged v9)', () => {
   const fixture = (n: string) => JSON.parse(readFileSync(`tests/fixtures/${n}.json`, 'utf8'));
-  it('is save version 10 with one migration per step', () => { expect(SAVE_VERSION).toBe(10); expect(MIGRATIONS.length).toBe(9); });
+  it('is save version 10 with one migration per step', () => { expect(SAVE_VERSION).toBe(11); expect(MIGRATIONS.length).toBe(10); });
   it.each([['save-v1', 9], ['save-v6', 42], ['save-v7-m5', 42], ['save-v8-m55', 15]])('%s: the day counter becomes a clock anchor that reads the same day', (name, day) => {
     const raw = fixture(name); const p = migrateSave(raw)!; expect(p).toBeTruthy(); expect(p.v).toBe(SAVE_VERSION);
     const d = Number.isFinite(raw.day) ? raw.day : 1; expect(d).toBe(day);
