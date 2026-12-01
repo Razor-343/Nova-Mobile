@@ -92,12 +92,14 @@ for (const size of [180, 600, 2000, 10000]) {
     await page.goto(URL); await page.locator(`button[data-a="gsize"][data-v="${size}"]`).click();
     await page.getByText('Skip tutorial').click(); await page.waitForFunction(() => (window as any).__game?.world, undefined, { timeout: 90_000 });
     // Two claimable bodies in one system near home, both forced hot and heavy; the ship is the stock one (no thermal plating, no lift compensator).
-    const found = await page.evaluate(() => {
+    // Pirate-held systems refuse claims (claimBlock), so skip them as the game does: which systems qualify depends on the layout (ISL-77).
+    const found = await page.evaluate(async () => {
+      const { systemOwner } = await import('/src/sim/game/war.ts'), { FACTION } = await import('/src/content/tables.ts');
       const g = (window as any).__game, w = g.world, P = g.P(), n = g.galaxy().length;
       for (let k = 0; k < Math.min(n, 400); k++) {
         const i = (P.sys + k) % n; const det = g.systemDetail(i);
         const ok = det.bodies.filter((x: any) => (x.kind === 'moon' || x.kind === 'planet') && x.sub !== 'gas' && x.sub !== 'icegiant' && !x.hot && x.grav <= 1.6 && x.sites.some((s: any) => s.kind === 'wild'));
-        if (ok.length < 2 || g.galaxy()[i].faction === 'none') continue;
+        if (ok.length < 2 || g.galaxy()[i].faction === 'none' || FACTION[systemOwner(i)]?.pirate) continue;
         if (i !== P.sys) { const from = P.sys; P.sys = i; P.pos = null; w.load(i, from); }
         P.credits = 5_000_000;
         const live = ok.map((x: any) => w.det.bodies[x.idx]);

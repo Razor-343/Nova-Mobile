@@ -294,8 +294,10 @@ function cleanBases(v: unknown, nSys: number, day: number): BasesState {
   const ids = new Set<string>(), bodies = new Set<string>();
   if (Array.isArray(v.list)) for (const h of v.list) {
     if (!isObj(h) || typeof h.id !== 'string' || !ID.test(h.id) || ids.has(h.id) || !Number.isInteger(h.sys) || h.sys < 0 || h.sys >= nSys) continue;
-    const idx = typeof h.body === 'string' && h.body.startsWith(`${h.sys}:`) ? Number(h.body.split(':')[1]) : NaN;
-    if (!Number.isInteger(idx) || idx < 0 || idx > 200 || bodies.has(h.body)) continue; // one holding per body
+    // The body: `sys:index` on the legacy layout, a structural `sys:p2m1` on the real one (ISL-63).
+    const rest = typeof h.body === 'string' && h.body.startsWith(`${h.sys}:`) ? h.body.slice(`${h.sys}:`.length) : '';
+    const idx = /^\d+$/.test(rest) ? Number(rest) : NaN;
+    if (!(Number.isInteger(idx) ? idx <= 200 : /^[A-Za-z][A-Za-z0-9]{0,15}$/.test(rest)) || bodies.has(h.body)) continue; // one holding per body
     const kind: Holding['kind'] = h.kind === 'station' ? 'station' : 'outpost';
     const cap = kind === 'station' ? BASE_LIMITS.stationModules : BASE_LIMITS.outpostModules;
     const mods: BaseModuleState[] = [];
@@ -375,6 +377,8 @@ export function migrateSave(raw: unknown): Player | null {
     fleet: cleanFleet(o.fleet), bounty: numRecord(o.bounty, k => !!FACTION[k]), news: cleanNews(o.news), worldEvents: cleanWorldEvents(o.worldEvents, nSys),
     depth: cleanDepth(o.depth), lastTick: Math.floor(num(o.lastTick, o.day, 0, 1e7)), insured: o.insured === true, fakeUntil: Math.floor(num(o.fakeUntil, 0, 0, 1e7)),
     story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, dayOfClock(gclock)), gclock, bases: cleanBases(o.bases, nSys, dayOfClock(gclock)), jobs: cleanJobs(o.jobs),
+    // ISL-63: the layout the game was started on, and the body the real layout measures `pos` from. Absent = legacy.
+    ...(o.layout === 'real' ? { layout: 'real' as const, ...(typeof o.frame === 'string' && o.frame.startsWith(`${o.sys}:`) ? { frame: o.frame } : {}) } : {}),
   };
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);

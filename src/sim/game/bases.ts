@@ -15,7 +15,7 @@ import { JOB_ITEM } from '../../content/jobs';
 import { BASE_LIMITS, BASE_MODULE, BASE_RULES, BaseModuleDef, BaseModuleId, BaseRole, RAID, STATION_NAMES } from '../../content/data/bases';
 import { GALAXY_SEED } from '../../content/expand';
 import { RNG, clamp, hashStr } from '../../core/util';
-import { Body, Site, SysDetail, findBody, galaxy, systemDetail, undisturbedPrice } from './galaxy';
+import { Body, Site, SysDetail, bodyIn, findBody, galaxy, systemDetail, undisturbedPrice } from './galaxy';
 import { gameDay } from '../clock';
 import { P, addCredits, computeStats, logLine } from './state';
 import { pushNews } from './news';
@@ -53,7 +53,7 @@ export function overlayHoldings(det: SysDetail): void {
   for (const b of det.bodies) if (b.sites.some(s => s.holding)) b.sites = b.sites.filter(s => !s.holding);
   if (P?.bases) for (const h of P.bases.list) {
     if (h.sys !== det.sys.id) continue;
-    const b = det.bodies[Number(h.body.split(':')[1])]; if (!b) continue;
+    const b = bodyIn(det.bodies, h.body); if (!b) continue;
     b.sites.push(holdingSite(h, b));
   }
   applied.set(det, { p: P, v: version });
@@ -312,7 +312,7 @@ function holdingDay(h: Holding, day: number): void {
   raidCheck(h, day, notes);
   if (notes.length) h.last = `Day ${day}: ${notes.join(', ')}.`;
 }
-const findSiteOf = (h: Holding): Site | null => { const b = systemDetail(h.sys).bodies[Number(h.body.split(':')[1])]; return b?.sites.find(s => s.holding === h.id) ?? null; };
+const findSiteOf = (h: Holding): Site | null => { const b = bodyIn(systemDetail(h.sys).bodies, h.body); return b?.sites.find(s => s.holding === h.id) ?? null; };
 
 // ------------------------------------------------------------------ raids
 

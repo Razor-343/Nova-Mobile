@@ -19,6 +19,8 @@ import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
 import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
+import { KM_PER_GU, distanceReadout, formatSpeed, hudDistance } from '../sim/game/scale';
+import type { Zone } from '../sim/game/systemGen';
 import { gameDay } from '../sim/clock';
 
 const KEY_SEEN = 'driftline.hudkey.seen';
@@ -45,7 +47,7 @@ export function initHud(world: World) {
       <div class="bars">
         ${bar('b-sh', 'shield', '#4fb8ff', 'Shield')}${bar('b-hu', 'hull', '#ff9a4a', 'Hull')}${bar('b-en', 'energy', '#b6f04a', 'Energy')}${bar('b-fu', 'fuel', '#c09aff', 'Jump fuel')}${bar('b-dv', 'deltav', '#7de0c0', 'Delta-v: velocity change left in the reaction-mass tank')}
       </div>
-      <div id="info"><b id="i-sys"></b><br>Day <span id="i-day"></span> · <span id="i-cr"></span> cr<br><span id="i-sp"></span> u/s <i class="cz" id="i-cz"></i></div>
+      <div id="info"><b id="i-sys"></b><br>Day <span id="i-day"></span> · <span id="i-cr"></span> cr<br><span id="i-sp"></span> <i class="cz" id="i-cz"></i><small id="i-zone"></small></div>
     </div>
     <div id="mrow">
     <div id="menu">
@@ -72,6 +74,11 @@ export function initHud(world: World) {
       <div class="rowb"><button data-h="assist" id="k-assist" class="on">${i18n('hud.assist')}</button><button data-h="target" class="mid">${icon('target')}<span>${i18n('hud.target')}</span></button><button id="k-msl" class="mid">${icon('missile')}<span>${i18n('hud.missile')}</span></button><button id="k-fire" class="fire">${icon('fire')}<span>${i18n('hud.fire')}</span></button></div>
     </div>`;
   radar = ($('radar') as HTMLCanvasElement).getContext('2d')!;
+  // The combat panel fills the space under the left column, which grows with the real layout's readouts and the sensor
+  // row: publish where it ends (CSS --lcol-b) so the panel never climbs over the menu buttons.
+  const lcol = $('lcol'), lcolB = () => document.documentElement.style.setProperty('--lcol-b', `${Math.ceil(lcol.getBoundingClientRect().bottom)}px`);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(lcolB).observe(lcol);
+  addEventListener('resize', lcolB); lcolB();
   for (let i = 0; i < 14; i++) { const d = document.createElement('div'); d.className = 'lbl'; $('labels').appendChild(d); labels.push(d); }
   // Edge indicators, damage arcs and popups are pooled: created here, only restyled afterwards.
   for (const [k, cls] of [['nav', 'nav'], ['tgt', 'tgt'], ['m0', 'msl'], ['m1', 'msl'], ['m2', 'msl'], ['m3', 'msl']]) {
@@ -240,9 +247,19 @@ export function updateHud() {
 function slowUpdate() {
   const p = w.player;
   const sys = w.det.sys;
-  const sp = Math.hypot(p.vx, p.vz);
-  txt($('i-sys'), sys.name); txt($('i-day'), String(gameDay())); txt($('i-cr'), fmt(P.credits)); txt($('i-sp'), fmt(sp));
-  txt($('i-cz'), w.jumping > 0 ? 'JUMP' : p.cruiseF > 0.1 ? 'CRUISE' : '');
+  const sp = Math.hypot(p.vx, p.vz), rs = w.arena.real;
+  txt($('i-sys'), sys.name); txt($('i-day'), String(gameDay())); txt($('i-cr'), fmt(P.credits));
+  if (rs) {
+    // Real layout (ISL-63): km/s or c, the cruise drive's state, and where in the system you are.
+    const cz = rs.cruise.mode;
+    txt($('i-sp'), formatSpeed(cz === 'cruise' ? rs.cruise.speedKms : sp * KM_PER_GU));
+    txt($('i-cz'), w.jumping > 0 ? 'JUMP' : cz === 'cruise' ? 'CRUISE' : cz === 'charging' ? 'CHARGING' : '');
+    const v = rs.view(p.x, p.z), r = distanceReadout(v.starKm);
+    txt($('i-zone'), `${ZONE_NAME[v.zone]} · ${r.au || r.main} · ${r.light}${v.belt ? ` · ${v.belt.name}` : ''}`);
+  } else {
+    txt($('i-sp'), `${fmt(sp)} u/s`);
+    txt($('i-cz'), w.jumping > 0 ? 'JUMP' : p.cruiseF > 0.1 ? 'CRUISE' : '');
+  }
   $('k-assist').classList.toggle('on', w.assist); $('b-dv').parentElement!.parentElement!.title = `Delta-v ${fmt(w.deltaV())} u/s`; $('k-auto').classList.toggle('on', w.autopilot); $('k-cruise').classList.toggle('on', w.cruise);
   // Combat declutter: AUTO, CRUISE and zoom hide while hostiles are near and return when the area is clear.
   const c2 = combatState(combat, w.nearestHostile()); if (c2 !== combat) { combat = c2; $('hud').classList.toggle('combat', combat); }
@@ -256,28 +273,33 @@ function slowUpdate() {
     if (ship) {
       const host = w.hostile(p, t);
       css($('t-name'), 'color', host ? '#ff6a5a' : t.ally ? '#6fe08a' : hex(FACTION[t.faction].color)); txt($('t-name'), t.name);
-      txt($('t-sub'), `${t.def.cls} · ${host ? 'HOSTILE' : t.ally ? 'WINGMAN' : FACTION[t.faction].short} · ${fmt(d)} u`);
+      txt($('t-sub'), `${t.def.cls} · ${host ? 'HOSTILE' : t.ally ? 'WINGMAN' : FACTION[t.faction].short} · ${dist(d)}`);
       css($('t-sh'), 'width', (t.st.shieldMax ? t.shield / t.st.shieldMax * 100 : 0).toFixed(0) + '%');
       css(hl, 'width', Math.max(0, t.hull / t.st.hullMax * 100).toFixed(0) + '%'); css(hl, 'background', '#ff9a4a');
     } else {
-      const r = t as Roid; css($('t-name'), 'color', ''); txt($('t-name'), i18n('hud.asteroid')); txt($('t-sub'), `${r.type} · ${fmt(d)} u`);
+      const r = t as Roid; css($('t-name'), 'color', ''); txt($('t-name'), i18n('hud.asteroid')); txt($('t-sub'), `${r.type} · ${dist(d)}`);
       css(hl, 'width', (r.hp / (r.r * 9) * 100).toFixed(0) + '%'); css(hl, 'background', '#c0b0a0');
     }
     css($('t-shb'), 'display', ship ? 'block' : 'none');
     css($('tgt'), 'display', 'block');
   } else css($('tgt'), 'display', 'none');
   const n = w.nav, hop = w.nextHop();
-  if (n) { css($('navbox'), 'display', 'block'); txt($('n-name'), n.name); txt($('n-sub'), `${fmt(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))} u${w.autopilot ? ' · AUTOPILOT' : ''}`); }
+  if (n) { css($('navbox'), 'display', 'block'); txt($('n-name'), n.name); txt($('n-sub'), `${dist(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))}${w.autopilot ? ' · AUTOPILOT' : ''}`); }
   else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
   else css($('navbox'), 'display', 'none');
   if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(), s = w.stats, v = w.vfxCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed} · ${s.calls} calls ${(s.triangles / 1000).toFixed(0)}k tri ${s.frameMs.toFixed(1)} ms · fx ${v.particles}/${v.cap}`; })());
   updateCombatHud(); updateFleetHud();
 }
 const debugOn = import.meta.env.DEV || new URLSearchParams(location.search).has('debug');
+/** A distance in gu as the HUD shows it: game units on the legacy layout, km / AU / light-time on the real one. */
+const dist = (gu: number) => (w.arena.real ? hudDistance(gu * KM_PER_GU) : `${fmt(gu)} u`);
+const ZONE_NAME: Record<Zone, string> = { planetary: 'Planetary zone', heliosphere: 'Heliosphere', oort: 'Oort cloud', interstellar: 'Interstellar space' };
 
 function drawRadar() {
-  const x = radar, S = 240, p = w.player;
-  const range = clamp(w.camHNow * 7, 2600, 300000); const k = (S / 2 - 6) / range;
+  const x = radar, S = 240, p = w.player, rs = w.arena.real;
+  // In real-layout cruise the radar opens out with speed, so the destination and the bodies you pass stay on it.
+  const range = rs?.cruise.mode === 'cruise' ? clamp(rs.cruise.speedKms / KM_PER_GU * 20, 2600, 1e15) : clamp(w.camHNow * 7, 2600, 300000); const k = (S / 2 - 6) / range;
+  let enlarged = 1;
   x.clearRect(0, 0, S, S);
   x.fillStyle = 'rgba(6,12,24,0.72)'; x.beginPath(); x.arc(S / 2, S / 2, S / 2 - 2, 0, 7); x.fill();
   x.strokeStyle = 'rgba(110,160,230,0.5)'; x.lineWidth = 2; x.stroke();
@@ -291,6 +313,7 @@ function drawRadar() {
     const [bx, bz, out] = pt(b.x, b.z);
     if (out && b !== w.nav && b.kind !== 'star' && b.kind !== 'planet') continue;
     x.globalAlpha = out ? 0.45 : 1;
+    if (b.kind === 'star' || b.kind === 'planet' || b.kind === 'moon') enlarged = Math.max(enlarged, (b.kind === 'moon' ? 3 : 5) / Math.max(b.radius * k, 1e-12));
     if (b.kind === 'star') { x.fillStyle = hex(b.color); x.beginPath(); x.arc(bx, bz, Math.max(5, b.radius * k), 0, 7); x.fill(); }
     else if (b.kind === 'station') { x.fillStyle = hex(b.color); x.fillRect(bx - 4, bz - 4, 8, 8); }
     else if (b.kind === 'field') { x.fillStyle = '#a09080'; for (let i = 0; i < 3; i++) x.fillRect(bx - 4 + i * 3, bz - 2 + (i % 2) * 3, 2.5, 2.5); }
@@ -303,6 +326,11 @@ function drawRadar() {
   for (const s of w.ships) {
     if (s === p || !w.arena.shipKnown(s)) continue; const [sx, sz, out] = pt(s.x, s.z); if (out) continue; // unidentified returns come from the sensor picture only
     x.fillStyle = w.hostile(p, s) ? '#ff5040' : s.ally ? '#6fe08a' : hex(FACTION[s.faction].color); x.beginPath(); x.arc(sx, sz, s === w.target ? 5 : 3.2, 0, 7); x.fill();
+  }
+  // Real layout (AC5): bodies are drawn at a minimum size, far larger than true scale at range; say so.
+  if (rs && enlarged > 1.5) {
+    x.font = '600 15px system-ui, sans-serif'; x.textAlign = 'center'; x.fillStyle = 'rgba(200,220,255,0.85)';
+    x.fillText(`NOT TO SCALE ×${enlarged < 1e3 ? enlarged.toFixed(0) : enlarged < 1e6 ? (enlarged / 1e3).toFixed(0) + 'k' : (enlarged / 1e6).toFixed(0) + 'M'}`, S / 2, S - 22);
   }
   // own ship heading
   x.translate(S / 2, S / 2); x.rotate(p.rot); x.fillStyle = '#fff'; x.beginPath(); x.moveTo(8, 0); x.lineTo(-5, -5); x.lineTo(-5, 5); x.fill();
@@ -351,7 +379,7 @@ function drawMarkers() {
     css(el, 'display', 'block'); css(el, 'transform', `translate(${q.x.toFixed(0)}px,${q.y.toFixed(0)}px) translate(-50%,-50%)`);
     css(el.firstElementChild as HTMLElement, 'transform', `rotate(${(e.angle + Math.PI / 2).toFixed(3)}rad)`); txt(el.lastElementChild!, text); if (color) css(el, 'color', color);
   };
-  const n = w.nav; edge(edges.nav, n ? n.x : 0, n ? n.z : 0, !!n, n ? `${n.name} ${fmt(Math.hypot(n.x - p.x, n.z - p.z))}` : '');
+  const n = w.nav; edge(edges.nav, n ? n.x : 0, n ? n.z : 0, !!n, n ? `${n.name} ${w.arena.real ? distanceReadout(Math.hypot(n.x - p.x, n.z - p.z) * KM_PER_GU).main : fmt(Math.hypot(n.x - p.x, n.z - p.z))}` : '');
   const t = w.target as Ship | Roid | null;
   edge(edges.tgt, t ? t.x : 0, t ? t.z : 0, !!t, t ? fmt(Math.hypot(t.x - p.x, t.z - p.z)) : '', t && isShip(t) ? (w.hostile(p, t) ? '#ff6a5a' : hex(FACTION[t.faction].color)) : '#c0b0a0');
   const inc = w.incoming();

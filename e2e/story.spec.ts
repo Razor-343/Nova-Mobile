@@ -7,7 +7,14 @@ test.beforeEach(async ({ page }) => { await page.addInitScript(() => { try { loc
 async function start(page: Page) {
   await page.goto(URL); await page.getByText('Skip tutorial').click(); await page.waitForFunction(() => (window as any).__game);
 }
+/** Lets one sim step run: after a dock the world was paused while galaxy time moved on, so body positions are stale until
+ *  the next step places them (the real layout's orbits, ISL-63). Call before parking beside a body. */
+async function freshStep(page: Page) {
+  const t0 = await page.evaluate(() => (window as any).__game.world.arena.sim.tick);
+  await page.waitForFunction((t) => (window as any).__game.world.arena.sim.tick > t, t0, { timeout: 30000 });
+}
 async function dockWith(page: Page, service: string) {
+  await freshStep(page);
   const ok = await page.evaluate((svc) => {
     const w = (window as any).__game.world; const b = w.det.bodies.find((x: any) => x.kind === 'station' && x.sites.some((s: any) => s.services.includes(svc)));
     if (!b) return false; w.player.x = b.x + b.radius + 60; w.player.z = b.z; w.player.vx = w.player.vz = 0; w.autopilot = false; w.cruise = false; return true;
@@ -106,6 +113,7 @@ test('expedition objective: a campaign mission completes through Explore and its
   const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
   await start(page);
   // Park beside a derelict (searching the galaxy if this system has none), then activate Act I's expedition mission here.
+  await freshStep(page);
   await page.evaluate(() => {
     const g = (window as any).__game, w = g.world, gal = g.galaxy(), P = g.P();
     const pick = () => w.det.bodies.find((b: any) => b.kind === 'derelict');

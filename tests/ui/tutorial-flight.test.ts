@@ -1,9 +1,11 @@
 // ISL-24 review: the cold open must teach Newtonian drift (release and coast, assist off) and point defence (a real interception).
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../src/ui/app';
-import { P } from '../../src/sim/game/state';
+import { P, newPlayer } from '../../src/sim/game/state';
+import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
+import { galaxy, hubStart } from '../../src/sim/game/galaxy';
+import { setLayout } from '../../src/sim/game/layout';
 import { SIM_DT } from '../../src/sim/units';
-import { Arena } from '../../src/sim/game/arena';
 import { initTutorial, tickTutorial, event, beginTutorial } from '../../src/ui/tutorial/runtime';
 import { quietArena } from '../combat/scenarios';
 
@@ -11,7 +13,7 @@ import { quietArena } from '../combat/scenarios';
 const el = (): any => ({ classList: { toggle() { }, contains: () => false }, setAttribute() { }, appendChild() { }, set innerHTML(_v: string) { }, querySelector: () => ({ addEventListener() { }, textContent: '' }) });
 const g = globalThis as any; const hadDoc = 'document' in g; const oldDoc = g.document;
 g.document = { createElement: el, getElementById: el };
-afterAll(() => { if (hadDoc) g.document = oldDoc; else delete g.document; });
+afterAll(() => { setLayout('legacy'); if (hadDoc) g.document = oldDoc; else delete g.document; });
 
 let a: Arena;
 const player = () => a.player;
@@ -52,5 +54,19 @@ describe('point-defence lesson', () => {
   it('skipping mid-lesson never leaves the loaner on the ship', () => {
     event('steered'); event('thrusted'); event('drifted'); event('fired'); event('skip');
     expect(P.mods).not.toContain('pd1'); expect(a.assist).toBe(true);
+  });
+});
+
+describe('fire lesson on the real layout (ISL-63)', () => {
+  it('a new game beside the trade hub, traffic and all: the raiders close on the pilot and held fire shoots', () => {
+    // As main.ts starts a new game: real layout, beside the capital's trade hub, measured from the hub.
+    const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
+    newPlayer('Tester', home.id, 'real'); beginTutorial(home.id, false);
+    const s = hubStart(home.id); P.pos = s.pos; P.frame = s.frame;
+    a = new Arena(DEFAULT_BUDGETS); a.load(P.sys);
+    initTutorial();
+    event('steered'); event('thrusted'); event('drifted'); expect(P.tut.step).toBe('fire');
+    for (let i = 0; i < 60 * 20 && P.tut.step === 'fire'; i++) { player().hull = 1e9; a.input.fire = true; a.step(SIM_DT); tickTutorial(SIM_DT); }
+    expect(P.tut.step).toBe('pd');
   });
 });

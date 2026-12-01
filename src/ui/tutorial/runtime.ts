@@ -18,7 +18,7 @@ import { gameDay } from '../../sim/clock';
 const player = () => app.world.player;
 const arena = () => app.world.arena;
 const tut = () => P.tut;
-const RAIDERS = 2;
+const RAIDERS = 2, RAIDER_GUN = 'coil20';
 /** The loaner point-defence grid fitted for the pd lesson, and how long the lesson waits for an interception before moving on. */
 const PD_LOAN = 'pd1', PD_WAIT = 14, PD_VOLLEY = 3.5, DRIFT_HOLD = 1.5;
 
@@ -126,7 +126,11 @@ function spawnRaiders(): void {
   const a = arena(), p = player(); raiders = [];
   for (let i = 0; i < RAIDERS; i++) {
     const ang = p.rot + (i - 0.5) * 0.7, d = 650 + i * 120;
-    raiders.push(a.spawn('pirate', 'redwake', p.x + Math.cos(ang) * d, p.z + Math.sin(ang) * d, SHIP.cutthroat));
+    // A fixed kit, the starter's own coilgun: a random fit (arena RNG) can roll a railgun that kites outside the pilot's
+    // gun range, and the lesson would never see a shot. They come for the pilot, so the locked one closes into range.
+    const r = a.makeShip(SHIP.cutthroat, [], 'redwake', 'Raider', { role: 'pirate', state: 'attack', tgt: p, dest: null, think: 0, leaveA: ang }, [mountDef(RAIDER_GUN)]);
+    r.x = p.x + Math.cos(ang) * d; r.z = p.z + Math.sin(ang) * d; r.vx = r.vz = 0; r.rot = ang + Math.PI; r.angry = true;
+    raiders.push(r);
   }
   const first = raiders[0] as typeof p; a.target = first;
 }

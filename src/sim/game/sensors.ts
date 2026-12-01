@@ -16,6 +16,8 @@ import {
 } from '../../content/data/sensors';
 import { hashStr } from '../../core/util';
 import { P } from './state';
+import { isReal } from './layout';
+import { KM_PER_GU, hudDistance } from './scale';
 import { gameDay } from '../clock';
 
 // ---------------------------------------------------------------- objects and signatures
@@ -146,6 +148,12 @@ export class SensorSuite {
 
   /** New system or save load: forget everything seen here. Finds already kept in the save come back as logged tracks. */
   reset(): void { this.tracks.clear(); this.cooldown = 0; this.sweepR = -1; this.sigLeft = 0; this.time = 0; }
+  /** The arena's floating origin moved every position by (dx, dz) (ISL-63 real layout): move what the tracks remember.
+   *  Snapshots are copied, not moved in place, as a track can hold the arena's own object (a wreck), which it shifts itself. */
+  shift(dx: number, dz: number): void {
+    for (const t of this.tracks.values()) { t.ox += dx; t.oz += dz; t.obj = { ...t.obj, x: t.obj.x + dx, z: t.obj.z + dz }; }
+    this.sweepX += dx; this.sweepZ += dz;
+  }
 
   // ---- own signature: the ping makes the ship easier to see (A3 sensor rules)
   /** Multiplier on the ship's IR and radar signature while the ping rings. 1 at rest. */
@@ -304,8 +312,10 @@ export const pingCost = (energyMax: number): number => Math.min(PING.energy, Mat
 /** The player's profile from the fitted modules, with the crew bonus on scan strength. */
 export function playerProfile(mods: readonly string[], scan: number): SensorProfile { return sensorProfile(mods, scan); }
 
-/** Human line for a contact's distance: exact when resolved, a band when not. */
-export function rangeText(v: ContactView): string {
-  const f = (n: number) => n >= 10000 ? `${(n / 1000).toFixed(0)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n));
-  return v.resolved ? f(v.dist) : `${f(v.lo)} to ${f(v.hi)}`;
+/** Human line for a contact's distance: exact when resolved, a band when not. `unit` follows legacy game units; the real
+ *  layout (ISL-63) reads in km and AU, which carry their own unit. */
+export function rangeText(v: ContactView, unit = ''): string {
+  const real = isReal();
+  const f = real ? (n: number) => hudDistance(n * KM_PER_GU) : (n: number) => n >= 10000 ? `${(n / 1000).toFixed(0)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n));
+  return (v.resolved ? f(v.dist) : `${f(v.lo)} to ${f(v.hi)}`) + (real ? '' : unit);
 }

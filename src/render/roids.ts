@@ -18,8 +18,9 @@ export class RoidField {
   private spin = new Map<SimRoid, [number, number]>();
   private dummy = new THREE.Object3D(); private col = new THREE.Color();
 
-  constructor(roids: readonly SimRoid[]) {
-    const cap = Math.max(1, roids.length);
+  /** `minCap`: instances per variant to allow for rocks that spawn later (the real layout spawns a patch's rocks on entry). */
+  constructor(roids: readonly SimRoid[], minCap = 0) {
+    const cap = Math.max(1, roids.length, minCap);
     this.mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0.05, flatShading: true });
     this.mat.onBeforeCompile = sh => {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aCrack; varying float vCrack; varying vec3 vObjP;')

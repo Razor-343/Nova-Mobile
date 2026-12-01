@@ -26,6 +26,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .hb i { display:block; height:100%; }
 #info { font-size:12px; margin-top:5px; color:#c8d6ee; }
 #info b { color:#fff; } .cz { color:var(--acc); font-style:normal; font-weight:700; }
+#i-zone { display:block; font-size:10px; line-height:1.3; color:#9fb4d8; }
 #safe-probe { position:fixed; visibility:hidden; pointer-events:none; padding:var(--st) var(--sr) var(--sb) var(--sl); }
 /* menu button + radial */
 #menu { position:relative; width:44px; height:44px; pointer-events:auto; }
@@ -163,7 +164,8 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 #cmb-tracks { position:absolute; inset:0; pointer-events:none; overflow:hidden; }
 .cb-track { position:absolute; left:0; top:0; display:none; font-size:10px; font-weight:700; color:#ffb060; text-shadow:0 1px 3px #000; white-space:nowrap; } .cb-track.lock { color:#ff6a5a; }
 @media (max-width:720px) { #cmb { width:136px; bottom:calc(168px + var(--sb)); max-height:calc(100vh - 468px - var(--sb) - var(--st)); } .cb-body { max-height:calc(100vh - 530px); } }
-@media (max-height:480px) { #cmb { bottom:calc(8px + var(--sb)); max-height:calc(100vh - 192px - var(--sb) - var(--st)); } .cb-body { max-height:calc(100vh - 290px); } }
+@media (max-height:480px) { #cmb { bottom:calc(8px + var(--sb)); max-height:calc(100vh - var(--lcol-b, 184px) - 8px - 8px - var(--sb)); } .cb-body { max-height:calc(100vh - var(--lcol-b, 184px) - 106px); } }
+@media (max-height:480px) { #i-zone { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; } } /* one line in short landscape: the combat panel needs the height */
 
 /* ---- tutorial (ISL-42): coach line, mentor strip, tab hint */
 #coach { position:absolute; left:calc(190px + var(--sl)); right:calc(309px + var(--sr)); top:calc(122px + var(--st)); min-width:150px; display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:10px; background:rgba(8,16,30,.88); border:1px solid rgba(64,224,255,.55); font-size:13px; line-height:1.35; pointer-events:auto; z-index:3; }
@@ -278,3 +280,4 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 #pulse i.go { animation:pingout 1.2s ease-out; }
 @keyframes pingout { from { transform:scale(.4); opacity:.95; } to { transform:scale(16); opacity:0; } }
 @media (prefers-reduced-motion:reduce) { #pulse i.go { animation:pingfade .6s linear; } @keyframes pingfade { from { transform:scale(3); opacity:.8; } to { transform:scale(3); opacity:0; } } }
+.schart { display:block; width:100%; height:min(78vw, 380px); border-radius:8px; }

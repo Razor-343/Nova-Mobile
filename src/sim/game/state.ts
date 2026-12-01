@@ -1,4 +1,5 @@
 // Player state, derived ship statistics, persistence.
+import { Layout, layoutOf, setLayout } from './layout';
 import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COMMODITY } from '../../content/tables';
 import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
@@ -72,6 +73,10 @@ export interface Player extends LivingState {
   assets: AssetsState;
   /** Save v10 (ISL-27): player outposts and stations (sim/game/bases.ts). */
   bases: BasesState;
+  /** ISL-63 (optional, no version bump): 'real' for games started on the real star-system layout; absent = legacy layout. */
+  layout?: 'real';
+  /** ISL-63, real layout only: id of the body `pos` is measured from (orbits move bodies while docked, so `pos` is relative). */
+  frame?: string;
   /** Save v11 (ISL-66): industry jobs, fabricated items and unlocked recipes (sim/game/jobs.ts). */
   jobs: JobsState;
   /** Save v9 (ISL-65): the galaxy clock anchor. Replaces the old day counter; the day is gameDay() (sim/clock.ts). */
@@ -121,9 +126,11 @@ export function installBlock(def: ShipDef, mods: string[], m: ModuleDef): string
 }
 
 export let P: Player;
-export function setPlayer(p: Player) { P = p; bindClock(p.gclock ?? (p.gclock = newClock())); }
+export function setPlayer(p: Player) { P = p; setLayout(layoutOf(p)); bindClock(p.gclock ?? (p.gclock = newClock())); }
 
-export function newPlayer(name: string, startSys: number): Player {
+/** A fresh pilot. `layout` 'real' starts a game on the real star-system layout (ISL-63; the game's New Game does this). */
+export function newPlayer(name: string, startSys: number, layout: Layout = 'legacy'): Player {
+  setLayout(layout);
   const def = SHIP.skiff;
   const mods = ['reactor1', 'pulse1', 'shield1', 'thruster1', 'cargo1', 'scanner1'];
   P = {
@@ -134,6 +141,7 @@ export function newPlayer(name: string, startSys: number): Player {
   };
   bindClock(P.gclock);
   P.story.codex = startCodex();
+  if (layout === 'real') P.layout = 'real';
   void autoFit;
   return P;
 }

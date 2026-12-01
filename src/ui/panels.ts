@@ -9,6 +9,7 @@ import {
 } from './galaxyLod';
 import { GALAXY_SIZES, LEGACY_SIZE, SIZE_LABEL, galaxySize, isScaled, sectorBuilt, sectorOf, sectorSystems } from '../sim/game/galaxyScale';
 import { Body, Site, galaxy, systemDetail, price, stock, PLANET_TYPES, STATION_TYPES, allSites, route, Sys } from '../sim/game/galaxy';
+import { starOf } from '../sim/game/starView';
 import { P, stats, computeStats, cargoUsed, cargoFree, addCargo, removeCargo, rep, repLabel, adjustRep, addCredits, installBlock, slotsUsed, shipValue, flagCrewFx, hasIllegal, logLine, paxUsed, cleanName, shipQuote, buyShip, unfitBlock, skimPass, skimEfficiency, callRescue, strandedFuel } from '../sim/game/state';
 import { save, hasSave, wipeSave, saveManual, loadManual, saveManager } from '../save/store';
 import { setPlayer } from '../sim/game/state';
@@ -60,6 +61,8 @@ import type { BoardingEncounter } from '../sim/game/boarding';
 import type { Hail } from './storyModel';
 import { planRoute, reachable, bestMargin } from './routeModel';
 import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, tutorialBlock, acceptTutorial, showTip, setTips } from './tutorial/runtime';
+import { KM_PER_GU, hudDistance } from '../sim/game/scale';
+import { boundaryRows, drawSystemChart } from './systemChart';
 import { gameDay, deadlineText } from '../sim/clock';
 
 const ov = () => document.getElementById('overlay')!;
@@ -653,7 +656,7 @@ acts.quit = () => { save(); location.reload(); };
 
 // ------------------------------------------------------------------ system map
 
-export function systemScreen() { openMap(systemRender); }
+export function systemScreen() { openMap(systemRender, () => drawSystemChart(app.world.arena)); }
 /** Faction war (8.4): the owner's hold on a system, 0..100, with the original owner when it has changed hands. */
 function controlRow(id: number): string {
   const owner = systemOwner(id), c = controlOf(id, owner), orig = galaxy()[id].faction;
@@ -671,13 +674,19 @@ function routeSecWarn(legs: { to: number }[]): string {
   return `<div class="warn">Route enters ${b === 'null' ? 'null-security' : 'low-security'} space: ${risky.length} of ${legs.length} jumps (lowest ${esc(g[worst.to].name)}, ${secText(v)}). Pirates are likely.</div>`;
 }
 function systemRender(): string {
-  const w = app.world, det = w.det, p = w.player, sys = det.sys;
+  const w = app.world, det = w.det, p = w.player, sys = det.sys, real = w.arena.real;
   const dist = (b: Body) => Math.hypot(b.x - p.x, b.z - p.z);
-  const kindName = (b: Body) => b.kind === 'star' ? sys.star.cls : b.kind === 'station' ? STATION_TYPES[b.sub].name : b.kind === 'field' ? `Asteroid cluster (${b.sub})` : b.kind === 'derelict' ? 'Derelict' : PLANET_TYPES[b.sub].name;
-  const rowFor = (b: Body, indent: boolean) => `<div class="card site ${indent ? 'ind' : ''} ${w.nav === b ? 'sel' : ''}"><div><b>${b.name}</b> ${b.sites.some(s => s.faction !== 'none') ? facTag(b.faction) : ''}<div class="dim">${kindName(b)} · ${fmt(dist(b))} u${b.sites.length ? ' · ' + b.sites.filter(s => s.kind !== 'wild').map(s => SITE_KIND[s.kind]).filter((v, i, a) => a.indexOf(v) === i).join(', ') : ''}</div></div>${b.kind === 'star' ? '' : btn('Set course', 'course', b.idx, 'sm pri')}</div>`;
-  let h = `<div class="card"><div class="row"><span>Star</span><b>${sys.star.cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Security</span>${secTag(sys.id)}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div></div>`;
+  // Real layout (ISL-63): kilometres, AU and light-time; the star's own class; mining patches are stretches of a belt.
+  const distTxt = (b: Body) => (real ? hudDistance(Math.max(0, dist(b) - b.radius) * KM_PER_GU) : `${fmt(dist(b))} u`);
+  const kindName = (b: Body) => b.kind === 'star' ? starOf(sys).cls : b.kind === 'station' ? STATION_TYPES[b.sub].name : b.kind === 'field' ? (real ? `Dense belt patch (${b.sub})` : `Asteroid cluster (${b.sub})`) : b.kind === 'derelict' ? 'Derelict' : PLANET_TYPES[b.sub].name;
+  const rowFor = (b: Body, indent: boolean) => `<div class="card site ${indent ? 'ind' : ''} ${w.nav === b ? 'sel' : ''}"><div><b>${b.name}</b> ${b.sites.some(s => s.faction !== 'none') ? facTag(b.faction) : ''}<div class="dim">${kindName(b)} · ${distTxt(b)}${b.sites.length ? ' · ' + b.sites.filter(s => s.kind !== 'wild').map(s => SITE_KIND[s.kind]).filter((v, i, a) => a.indexOf(v) === i).join(', ') : ''}</div></div>${b.kind === 'star' ? '' : btn('Set course', 'course', b.idx, 'sm pri')}</div>`;
+  let h = `<div class="card"><div class="row"><span>Star</span><b>${starOf(sys).cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Security</span>${secTag(sys.id)}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div>${real ? boundaryRows(real.det) : ''}</div>`;
   const known = (b: Body) => w.arena.bodyKnown(b);
-  for (const b of det.bodies) { if (b.parent >= 0) continue; if (b.kind === 'star' || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && known(c)) h += rowFor(c, true); }
+  if (real) {
+    h += `<div class="card"><canvas id="schart" class="schart" aria-label="System chart"></canvas></div>`;
+    // Bodies orbit the star (parent 0) or a world; the companion star and planets are top-level rows.
+    for (const b of det.bodies) { if (b.idx === 0 || (b.parent > 0 && det.bodies[b.parent].kind !== 'star') || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && c.idx !== b.idx && known(c)) h += rowFor(c, true); }
+  } else for (const b of det.bodies) { if (b.parent >= 0) continue; if (b.kind === 'star' || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && known(c)) h += rowFor(c, true); }
   h += contactRows(w);
   return frame(`${sys.name} system`, 'Setting a course engages the autopilot, which uses cruise drive on long legs.', h, btn('Close', 'close', '', 'big'));
 }
@@ -685,7 +694,7 @@ function systemRender(): string {
 function contactRows(w: typeof app.world): string {
   const p = w.player, vs = w.arena.sensors.view(p.x, p.z).filter(v => v.kind === 'mission' || (v.bodyIdx === undefined && v.shipId === undefined));
   if (!vs.length) return '<p class="dim">No other contacts. Ping from the flight view to search.</p>';
-  return '<h3>Contacts</h3>' + vs.map(v => `<div class="card site ${w.arena.navContactId() === v.id ? 'sel' : ''}"><div><b>${esc(v.label)}</b> ${v.mission ? '<span class="tag">Mission</span>' : ''}<div class="dim">${v.resolved ? v.kind : 'Faint return'} · ${rangeText(v)} u${v.resolved ? '' : ` · signal ${v.signalPct}%`}</div></div>${btn('Set course', 'ccourse', v.id, 'sm pri')}</div>`).join('');
+  return '<h3>Contacts</h3>' + vs.map(v => `<div class="card site ${w.arena.navContactId() === v.id ? 'sel' : ''}"><div><b>${esc(v.label)}</b> ${v.mission ? '<span class="tag">Mission</span>' : ''}<div class="dim">${v.resolved ? v.kind : 'Faint return'} · ${rangeText(v, ' u')}${v.resolved ? '' : ` · signal ${v.signalPct}%`}</div></div>${btn('Set course', 'ccourse', v.id, 'sm pri')}</div>`).join('');
 }
 acts.ccourse = id => { const w = app.world; const m = w.arena.selectContact(String(id), true); close(); app.toast(m); };
 acts.course = i => { const w = app.world; w.nav = w.det.bodies[+i]; w.autopilot = true; close(); app.toast(`Autopilot: ${w.nav.name}`); };
@@ -714,7 +723,7 @@ function galaxyRender(): string {
   const trade = gopt.trade ? `<div class="dim">${bm ? t('map.bestTrade', { good: esc(COMMODITY[bm.commodity].name), dest: esc(g[bm.toSys].name), gain: Math.round(bm.gain) }) : t('map.noTrade')}</div>` : '';
   const tog = (k: keyof typeof gopt, label: string) => `<button class="tg${gopt[k] ? ' on' : ''}" data-a="gopt" data-v="${k}" aria-pressed="${gopt[k]}">${label}</button>`;
   const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(s.name)}</b> ${facTag(systemOwner(s.id))} ${s.capital ? '<span class="tag">Capital</span>' : ''}${known ? `<span class="tag">Control ${Math.round(controlOf(s.id, systemOwner(s.id)))}%</span>` : ''}</div>
-    <div class="dim">Security ${secTag(s.id)} · ${known ? `${s.star.cls} · tech ${s.tech}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
+    <div class="dim">Security ${secTag(s.id)} · ${known ? `${starOf(s).cls} · tech ${s.tech}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
     <div class="dim">${fuelLine}</div>${targets}${short}${secWarn}${chain}${trade}${gopt.range ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
     <div class="col r">${btn(P.routeTo === s.id ? t('map.routeSet') : t('map.plot'), 'plot', s.id, 'sm pri', here || P.routeTo === s.id ? ' ' : '')}${btn(t('map.autopilot'), 'autoroute', s.id, 'sm pri', plan.jumps ? (P.fuel < cost ? t('route.noFuel') : '') : ' ')}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>
     <div class="gopts">${tog('range', t('map.range'))}${tog('trade', t('map.trade'))}${tog('terr', t('map.territory'))}</div>`;

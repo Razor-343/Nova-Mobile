@@ -67,6 +67,9 @@ for (const vp of VIEWS) {
 
 test('combat view: framing can be turned off, zoom biases the frame, face assist toggles', async ({ page }) => {
   await start(page, VIEWS[0]);
+  // The camera's own height with no fight: 150, pulled back near a world (the real layout starts beside one).
+  await page.evaluate(() => { (window as any).__game.world.camH = 150; }); await settle(page);
+  const own = await page.evaluate(() => (window as any).__game.world.camHNow);
   await fight(page, 250); await settle(page);
   const h0 = await page.evaluate(() => (window as any).__game.world.camHNow);
   expect(await page.evaluate(() => (window as any).__game.world.framing)).toBe(true);
@@ -76,7 +79,7 @@ test('combat view: framing can be turned off, zoom biases the frame, face assist
   await page.locator('#menu-btn').click(); await page.locator('#k-frame').click(); await settle(page);
   expect(await page.evaluate(() => (window as any).__game.world.feel.combatFraming)).toBe(false);
   expect(await page.evaluate(() => (window as any).__game.world.framing)).toBe(false);
-  expect(Math.abs(await page.evaluate(() => (window as any).__game.world.camHNow) - 150)).toBeLessThan(60);
+  expect(Math.abs(await page.evaluate(() => (window as any).__game.world.camHNow) - own)).toBeLessThan(60);
   // Face assist
   await page.locator('#menu-btn').click(); await page.locator('#k-face').click();
   expect(await page.evaluate(() => (window as any).__game.world.face)).toBe(true);
