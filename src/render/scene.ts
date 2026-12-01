@@ -25,6 +25,10 @@ import { RoidField } from './roids';
 import { BeltRocks, BELT_ROCKS } from './beltRocks';
 import type { RealGameBody } from '../sim/game/realDetail';
 import { Vfx } from './vfx/effects';
+import { playerStationMesh, rebuildPlayerStation } from './playerStation';
+import { partsKey, playerStationParts } from './parts/playerParts';
+import { basesVersion, holdingById } from '../sim/game/bases';
+import { gameDay } from '../sim/clock';
 import { JumpTunnel } from './vfx/jump';
 import { Rect } from './hudmath';
 import { BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, pickFramingTarget } from './combatCamera';
@@ -216,16 +220,8 @@ export class World {
     this.sun = new THREE.DirectionalLight(new THREE.Color(starOf(sys).color).lerp(new THREE.Color(0xffffff), 0.3), 2.2 + starOf(sys).heat * 0.5);
     this.scene.add(this.sun); this.scene.add(this.sun.target);
 
-    for (const b of det.bodies) {
-      let m: THREE.Object3D;
-      if (b.kind === 'star') m = starMesh(b.radius, b.color);
-      else if (b.kind === 'planet' || b.kind === 'moon') m = planetMesh(b);
-      else if (b.kind === 'station') m = stationMesh(b.sub, b.color, b.radius, b.faction || 'independent', b.seed);
-      else if (b.kind === 'field' && (b as RealGameBody).realKind === 'patch') m = new THREE.Group(); // a stretch of belt, not a rock: its rocks are the belt layer and the mineable cluster
-      else if (b.kind === 'field') m = new THREE.Mesh(asteroidGeometry(b.radius, b.seed), new THREE.MeshStandardMaterial({ color: ROID_COLORS[b.sub], roughness: 0.95, flatShading: true }));
-      else { const d = SHIPS[b.seed % 12]; m = shipMesh(d, 'ashen', this.kit, false); m.scale.setScalar(2); m.rotation.set(0.5, b.seed % 6, 0.9); }
-      this.scene.add(m); this.bodyMesh.push(m);
-    }
+    for (const b of det.bodies) { const m = this.makeBodyMesh(b); this.scene.add(m); this.bodyMesh.push(m); }
+    this.basesV = basesVersion();
     this.roidField = new RoidField(this.arena.roids, real ? 24 : 0); this.scene.add(this.roidField.group);
     if (real && det.bodies.some(b => b.kind === 'field')) { this.beltRocks = new BeltRocks(BELT_ROCKS[q]); this.scene.add(this.beltRocks.mesh); }
     const budget = this.arena.budgets;
@@ -248,6 +244,38 @@ export class World {
     this.camHNow = this.camH; this.lead[0] = this.lead[1] = 0; this.frameF = 0; this.frameShip = null; this.combatBias = 1;
     this.syncScene(0);
     this.precompile();
+  }
+
+  private makeBodyMesh(b: Body): THREE.Object3D {
+    let m: THREE.Object3D;
+    if (b.kind === 'star') m = starMesh(b.radius, b.color);
+    else if (b.kind === 'planet' || b.kind === 'moon') m = planetMesh(b);
+    else if (b.kind === 'station' && b.holding !== undefined) { const parts = this.playerParts(b); m = playerStationMesh(parts, partsKey(parts), b.seed, b.radius, b.color); }
+    else if (b.kind === 'station') m = stationMesh(b.sub, b.color, b.radius, b.faction || 'independent', b.seed);
+    else if (b.kind === 'field' && (b as RealGameBody).realKind === 'patch') m = new THREE.Group(); // a stretch of belt, not a rock: its rocks are the belt layer and the mineable cluster
+    else if (b.kind === 'field') m = new THREE.Mesh(asteroidGeometry(b.radius, b.seed), new THREE.MeshStandardMaterial({ color: ROID_COLORS[b.sub], roughness: 0.95, flatShading: true }));
+    else { const d = SHIPS[b.seed % 12]; m = shipMesh(d, 'ashen', this.kit, false); m.scale.setScalar(2); m.rotation.set(0.5, b.seed % 6, 0.9); }
+    m.userData.bodyId = b.id;
+    return m;
+  }
+  private playerParts(b: Body) { const h = holdingById(b.holding!); return playerStationParts(h?.modules ?? [], gameDay()); }
+  /**
+   * Player stations (ISL-120) come and go with claims and change with their modules while you are in the system: on any
+   * holdings change, give new station bodies a mesh, drop meshes of bodies that left, and rebuild a station whose part list
+   * changed (old geometry freed). Seeded bodies never change after load, so this only ever touches the tail of the list.
+   */
+  private basesV = -1;
+  private syncBodies() {
+    const bs = this.det.bodies, v = basesVersion();
+    if (v === this.basesV && bs.length === this.bodyMesh.length) return;
+    this.basesV = v;
+    while (this.bodyMesh.length > bs.length) removeAndDispose(this.bodyMesh.pop()!);
+    for (let i = 0; i < bs.length; i++) {
+      const b = bs[i]; let m: THREE.Object3D | undefined = this.bodyMesh[i];
+      if (m && m.userData.bodyId !== b.id) { removeAndDispose(m); m = undefined; }
+      if (!m) { m = this.makeBodyMesh(b); this.scene.add(m); this.bodyMesh[i] = m; continue; }
+      if (b.holding !== undefined && m.userData.player) { const parts = this.playerParts(b); rebuildPlayerStation(m as THREE.Group, parts, partsKey(parts), b.seed, b.radius); }
+    }
   }
 
   /** Compile every shader the system can use now (hidden behind the jump tunnel) rather than on first sight in combat. Real renderers only. */
@@ -406,6 +434,7 @@ export class World {
     const st0 = this.det.bodies[0], sx = st0.x - ix, sz = st0.z - iz, sl = Math.hypot(sx, sz) || 1;
     this.sun.position.set(ix + sx / sl * 1000, 700, iz + sz / sl * 1000); this.sun.target.position.set(ix, 0, iz);
     const sun = new THREE.Vector3();
+    this.syncBodies();
     for (let i = 0; i < this.det.bodies.length; i++) {
       const b = this.det.bodies[i], m = this.bodyMesh[i];
       m.position.set(b.x, BODY_SINK(b), b.z);

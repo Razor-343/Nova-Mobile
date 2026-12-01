@@ -36,6 +36,8 @@ export interface Body {
   grav: number;                  // >1.6 needs a lift compensator
   hot: boolean;                  // needs thermal plating to land
   ring: boolean; desc: string;
+  /** Id of the player's orbit holding this station body is (ISL-120: derived by the bases overlay, never seeded or saved). */
+  holding?: string;
 }
 export interface SysDetail { sys: Sys; bodies: Body[]; extent: number; }
 

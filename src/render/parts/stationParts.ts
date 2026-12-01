@@ -141,3 +141,129 @@ export function crest(c: StationCtx) {
   pb.part(Zone.Secondary, box(R * 0.3, t, R * 0.05), 0, y, 0);
   if (style.decal !== 'stripe') pb.part(Zone.Secondary, box(R * 0.05, t, R * 0.3), 0, y, 0);
 }
+
+// ---------------------------------------------------------------- module parts (ISL-120 player stations)
+// Drawn in a slot's own frame: origin at the slot, +X pointing away from the hub, Y up. playerStation.ts places, scales and
+// rotates them (a radial truss back to the hub is its job, not theirs). `level` adds visible extras on upgradeable modules.
+
+/** A reactor sphere with radiator fins and a glowing containment band. */
+export function reactorPod(c: StationCtx) {
+  const { pb, R } = c; tag(c, 'reactor');
+  pb.part(Zone.Secondary, new THREE.IcosahedronGeometry(R * 0.14, 1));
+  pb.light(LightKind.Engine, ring(R * 0.145, R * 0.014, 16, 4), 0, 0, 0);
+  pb.pair(Zone.Dark, box(R * 0.22, R * 0.012, R * 0.14), R * 0.05, 0, R * 0.2);
+  pb.pair(Zone.Dark, box(R * 0.24, R * 0.3, R * 0.01), R * 0.05, 0, R * 0.2);
+}
+
+/** A bundle of three upright storage tanks with a band round them. */
+export function tankBundle(c: StationCtx) {
+  const { pb, R } = c; tag(c, 'tanks');
+  for (let i = 0; i < 3; i++) {
+    const a = i * TAU / 3;
+    pb.part(i ? Zone.Paint : Zone.Secondary, new THREE.CylinderGeometry(R * 0.075, R * 0.075, R * 0.38, 10), Math.cos(a) * R * 0.08, 0, Math.sin(a) * R * 0.08);
+  }
+  pb.part(Zone.Dark, ring(R * 0.16, R * 0.016, 12, 4));
+}
+
+/** A factory block with ribs and a stack per level, throats glowing. */
+export function factoryBlock(c: StationCtx, level = 1) {
+  const { pb, R } = c; tag(c, `factory${level}`);
+  pb.part(Zone.Paint, box(R * 0.34, R * 0.18, R * 0.26));
+  for (let i = -1; i <= 1; i++) pb.part(Zone.Dark, box(R * 0.03, R * 0.2, R * 0.28), i * R * 0.11, 0, 0);
+  pb.light(LightKind.Glass, box(R * 0.3, R * 0.025, R * 0.005), 0, R * 0.03, R * 0.131);
+  for (let i = 0; i < 1 + level; i++) {
+    const x = (i - level / 2) * R * 0.1;
+    pb.part(Zone.Dark, new THREE.CylinderGeometry(R * 0.025, R * 0.035, R * 0.24, 6), x, R * 0.2, -R * 0.06);
+    pb.light(LightKind.Engine, box(R * 0.04, R * 0.015, R * 0.04), x, R * 0.325, -R * 0.06);
+  }
+}
+
+/** A gun turret: a ring mount with twin barrels pointing outward and a red running light. */
+export function turretMount(c: StationCtx) {
+  const { pb, R } = c; tag(c, 'turret');
+  pb.part(Zone.Dark, disc(R * 0.1, R * 0.06, 8));
+  pb.part(Zone.Secondary, box(R * 0.12, R * 0.07, R * 0.1), 0, R * 0.06, 0);
+  pb.pair(Zone.Dark, rod(R * 0.24, R * 0.016, 6), R * 0.16, R * 0.07, R * 0.03);
+  pb.light(LightKind.Port, box(R * 0.03, R * 0.03, R * 0.03), -R * 0.04, R * 0.12, 0, 0.5);
+}
+
+/** A sensor dish on a mast, facing out and up, with a lit feed. */
+export function dishMast(c: StationCtx) {
+  const { pb, R } = c; tag(c, 'dish');
+  pb.part(Zone.Dark, new THREE.CylinderGeometry(R * 0.015, R * 0.02, R * 0.36, 5), 0, R * 0.12, 0);
+  pb.part(Zone.Secondary, new THREE.SphereGeometry(R * 0.17, 12, 5, 0, TAU, 0, Math.PI / 2.4).rotateX(Math.PI).rotateZ(-0.6), R * 0.04, R * 0.36, 0);
+  pb.light(LightKind.Glass, box(R * 0.03, R * 0.03, R * 0.03), R * 0.12, R * 0.42, 0);
+}
+
+/** The market: a spire on the hub with a lit trading deck and a ring of shop windows. */
+export function marketSpire(c: StationCtx) {
+  const { pb, R } = c; tower(c, 0.42); tag(c, 'market');
+  pb.part(Zone.Secondary, new THREE.CylinderGeometry(R * 0.3, R * 0.3, R * 0.05, 16), 0, R * 0.3, 0);
+  pb.light(LightKind.Glass, ring(R * 0.3, R * 0.012, 24, 4), 0, R * 0.3, 0);
+  for (let i = 0; i < 4; i++) { const a = i * TAU / 4 + TAU / 8; pb.light(LightKind.Faction, box(R * 0.05, R * 0.08, R * 0.005).rotateY(-a + Math.PI / 2), Math.cos(a) * R * 0.11, R * 0.52, Math.sin(a) * R * 0.11); }
+}
+
+/** A mining rig: a boom ending in a drill head (cone pointing out) per level, the bit glowing. */
+export function rigBoom(c: StationCtx, level = 1) {
+  const { pb, R } = c; tag(c, `rig${level}`);
+  for (let i = 0; i < level; i++) {
+    const z = (i - (level - 1) / 2) * R * 0.12;
+    pb.part(Zone.Dark, rod(R * 0.42, R * 0.02, 6), R * 0.12, 0, z);
+    pb.part(Zone.Secondary, new THREE.CylinderGeometry(R * 0.06, R * 0.06, R * 0.1, 8).rotateZ(-Math.PI / 2), R * 0.32, 0, z);
+    pb.part(Zone.Dark, new THREE.ConeGeometry(R * 0.06, R * 0.14, 8).rotateZ(-Math.PI / 2), R * 0.44, 0, z);
+    pb.light(LightKind.Engine, box(R * 0.02, R * 0.02, R * 0.02), R * 0.52, 0, z);
+  }
+  pb.part(Zone.Paint, box(R * 0.12, R * 0.12, R * 0.1 + R * 0.12 * (level - 1)));
+}
+
+/** A refinery: a furnace block with a smelter stack per level. */
+export function smelterBlock(c: StationCtx, level = 1) {
+  const { pb, R } = c; tag(c, `smelter${level}`);
+  pb.part(Zone.Secondary, new THREE.CylinderGeometry(R * 0.12, R * 0.14, R * 0.16, 8));
+  for (let i = 0; i < 1 + level; i++) {
+    const a = i * TAU / (1 + level), x = Math.cos(a) * R * 0.07, z = Math.sin(a) * R * 0.07;
+    pb.part(Zone.Dark, new THREE.CylinderGeometry(R * 0.03, R * 0.045, R * 0.34, 6), x, R * 0.24, z);
+    pb.light(LightKind.Engine, box(R * 0.045, R * 0.015, R * 0.045), x, R * 0.415, z);
+  }
+}
+
+/** A depot: a rack of cargo containers, a layer per level. */
+export function containerStack(c: StationCtx, level = 1) {
+  const { pb, R } = c; tag(c, `containers${level}`);
+  pb.part(Zone.Dark, box(R * 0.3, R * 0.02, R * 0.22), 0, -R * 0.07, 0);
+  for (let l = 0; l < level; l++) for (let i = 0; i < 4; i++)
+    pb.part((i + l) % 2 ? Zone.Secondary : Zone.Paint, box(R * 0.13, R * 0.1, R * 0.09), (i % 2 - 0.5) * R * 0.14, -R * 0.01 + l * R * 0.105, (Math.floor(i / 2) - 0.5) * R * 0.1);
+}
+
+/** Prefab hab pods: two capsules side by side with lit windows. */
+export function habPods(c: StationCtx) {
+  const { pb, R } = c; tag(c, 'habpods');
+  for (const z of [-1, 1]) {
+    pb.part(z > 0 ? Zone.Paint : Zone.Secondary, new THREE.CapsuleGeometry(R * 0.06, R * 0.2, 3, 8).rotateZ(Math.PI / 2), 0, 0, z * R * 0.07);
+    pb.light(LightKind.Glass, box(R * 0.18, R * 0.015, R * 0.005), 0, R * 0.02, z * R * 0.132);
+  }
+}
+
+/** An empty orbital slot: a marker buoy with strobes and a faint ring round the slot. */
+export function markerBuoy(c: StationCtx) {
+  const { pb, R } = c; tag(c, 'beacon');
+  pb.part(Zone.Secondary, new THREE.OctahedronGeometry(R * 0.08));
+  pb.part(Zone.Dark, new THREE.CylinderGeometry(R * 0.01, R * 0.01, R * 0.4, 4));
+  pb.part(Zone.Dark, rod(R * 0.3, R * 0.01, 4));
+  pb.light(LightKind.Strobe, box(R * 0.03, R * 0.03, R * 0.03), 0, R * 0.22, 0, 0);
+  pb.light(LightKind.Strobe, box(R * 0.03, R * 0.03, R * 0.03), 0, -R * 0.22, 0, 0.5);
+  pb.light(LightKind.Faction, ring(R * 0.9, R * 0.006, 48, 3), 0, 0, 0);
+}
+
+/** Construction scaffolding: a braced frame round a box (min/max corners) with blinking corner strobes. */
+export function scaffold(c: StationCtx, min: THREE.Vector3, max: THREE.Vector3) {
+  const { pb, R } = c; tag(c, 'scaffold');
+  const t = R * 0.012, sx = max.x - min.x, sy = max.y - min.y, sz = max.z - min.z, cx = (min.x + max.x) / 2, cy = (min.y + max.y) / 2, cz = (min.z + max.z) / 2;
+  for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) pb.part(Zone.Dark, box(sx, t, t), cx, y, z);
+  for (const x of [min.x, max.x]) for (const z of [min.z, max.z]) pb.part(Zone.Dark, box(t, sy, t), x, cy, z);
+  for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) pb.part(Zone.Dark, box(t, t, sz), x, y, cz);
+  // one diagonal brace per side face
+  for (const z of [min.z, max.z]) { const g = box(Math.hypot(sx, sy), t, t); g.rotateZ(Math.atan2(sy, sx)); pb.part(Zone.Dark, g, cx, cy, z); }
+  for (const x of [min.x, max.x]) { const g = box(t, t, Math.hypot(sz, sy)); g.rotateX(-Math.atan2(sy, sz)); pb.part(Zone.Dark, g, x, cy, cz); }
+  let i = 0; for (const x of [min.x, max.x]) for (const z of [min.z, max.z]) pb.light(LightKind.Strobe, box(R * 0.025, R * 0.025, R * 0.025), x, max.y + R * 0.02, z, (i++) / 4);
+}

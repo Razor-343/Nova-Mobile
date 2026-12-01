@@ -56,11 +56,21 @@ export class RealSpace {
   /** Places every body at galaxy time t (s) in arena coordinates. */
   place(t: number): void {
     const bs = this.det.bodies;
+    if (bs.length !== this.px.length) this.resize(bs.length); // player stations come and go with claims (ISL-120)
     if (this.placed) for (let i = 0; i < bs.length; i++) { this.px[i] = bs[i].x; this.pz[i] = bs[i].z; }
     updateRealOrbits(this.det, t);
     const f = bs[this.frame], fx = f.x, fz = f.z;
     for (const b of bs) { b.x = b.x - fx + this.ax; b.z = b.z - fz + this.az; }
     if (!this.placed) { this.placed = true; for (let i = 0; i < bs.length; i++) { this.px[i] = bs[i].x; this.pz[i] = bs[i].z; } }
+  }
+
+  /** Station bodies are appended or dropped at the end of the list: keep the previous positions of the rest. */
+  private resize(n: number): void {
+    const px = new Float64Array(n), pz = new Float64Array(n), k = Math.min(n, this.px.length);
+    px.set(this.px.subarray(0, k)); pz.set(this.pz.subarray(0, k));
+    for (let i = k; i < n; i++) { px[i] = this.det.bodies[i].x; pz[i] = this.det.bodies[i].z; }
+    this.px = px; this.pz = pz;
+    if (this.frame >= n) this.frame = 0;
   }
 
   /** How far body i moved in the arena since the last placement (gu). */

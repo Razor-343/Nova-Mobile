@@ -63,7 +63,7 @@ const bodyKind = (b: Body): ObjKind | null => b.kind === 'station' ? 'station' :
 function bodyObject(b: Body): SpaceObject | null {
   const kind = bodyKind(b); if (!kind) return null;
   const s = kind === 'station' ? sig('station') : kind === 'field' ? sig('field') : sig('derelict_' + (SIGS['derelict_' + b.sub] ? b.sub : 'freighter'));
-  return { id: `b:${b.id}`, kind, name: b.name, x: b.x, z: b.z, radius: b.radius, sig: s, bodyIdx: b.idx, faction: b.faction };
+  return { id: `b:${b.id}`, kind, name: b.holding !== undefined ? `${b.name} (yours)` : b.name, x: b.x, z: b.z, radius: b.radius, sig: s, bodyIdx: b.idx, faction: b.faction };
 }
 
 const KIND_OF_CONTACT: Record<string, ObjKind> = { anomaly: 'anomaly', derelict: 'derelict', scansite: 'scansite' };

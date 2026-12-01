@@ -3,7 +3,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
 import { newPlayer, P } from '../src/sim/game/state';
-import { galaxy } from '../src/sim/game/galaxy';
+import { galaxy, systemDetail } from '../src/sim/game/galaxy';
+import { claim, orderModule, touchBases } from '../src/sim/game/bases';
+import { gameDay } from '../src/sim/clock';
 import { World } from '../src/render/scene';
 import { planetMesh } from '../src/render/meshes';
 import { HULL_SETS } from '../src/render/materials';
@@ -72,6 +74,33 @@ describe('resource disposal', () => {
     P.sys = 0; world.load(0, 1); world.render(0.016);
     expect(world.gpuCounts().textures).toBe(baseline.textures);
     expect(world.gpuCounts().disposed).toBeGreaterThan(0);
+  });
+
+  it('a player station appears when claimed in the system, rebuilds as modules change, and leaks no geometry (ISL-120)', () => {
+    const r = fakeRenderer();
+    const world = new World({} as HTMLCanvasElement, r as unknown as THREE.WebGLRenderer);
+    const sys = galaxy().findIndex((s, i) => s.faction !== 'none' && systemDetail(i).bodies.some(b => b.kind === 'moon'));
+    newPlayer('Tester', sys); P.credits = 1e7; P.pos = null;
+    world.load(P.sys); world.render(0.016);
+    const host = world.det.bodies.find(b => b.kind === 'moon')!;
+    expect(claim(host, 'orbit').ok).toBe(true); const h = P.bases.list[0];
+    const live = () => { const geo = new Set<object>(); world['scene'].traverse(o => { const m = o as THREE.Mesh; if (m.geometry) geo.add(m.geometry); }); return geo.size; };
+    const mesh = () => { const i = world.det.bodies.findIndex(b => b.holding === h.id); return i >= 0 ? world.bodyMesh[i] : undefined; };
+    world.update(1 / 60); world.render(0.016);
+    const m0 = mesh()!; expect(m0, 'station mesh after the claim').toBeTruthy(); expect(m0.parent).toBe(world['scene']);
+    const key0 = m0.userData.key as string; expect(key0).toMatch(/^beacon/);
+    let prev = key0;
+    for (const id of ['core', 'dock', 'storage', 'habitat'] as const) {
+      expect(orderModule(h, id).ok, id).toBe(true);
+      world.update(1 / 60); world.render(0.016);
+      const m = mesh()!; expect(m, 'same group, rebuilt in place').toBe(m0); expect(m.userData.key).not.toBe(prev); prev = m.userData.key;
+      expect(r.live.geometries.size, `geometries after ordering ${id}`).toBe(live());
+    }
+    // a raid knocks a built module out: the model changes again (lights out)
+    h.modules[0].state = 'built'; h.modules[0].need = {}; touchBases(); world.render(0.016);
+    h.modules[0].downUntil = gameDay() + 3; touchBases(); world.render(0.016);
+    expect(mesh()!.userData.key).toMatch(/hub0\.1d/);
+    expect(r.live.geometries.size).toBe(live());
   });
 
   it('planet shader textures (biome lookup) are freed with the planet and never shared', () => {
