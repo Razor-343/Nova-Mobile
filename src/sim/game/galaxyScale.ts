@@ -310,6 +310,10 @@ export const systemName = (id: number): string => isRealShape(size) ? uniqueSyst
 
 interface Layout { si: number; x: number[]; y: number[]; star: Sys['star'][]; seed: number[] }
 const layouts = new Map<number, Layout>();
+/** Counts of the expensive per-sector computations done so far (layouts generated, summaries computed): tests read the difference across one map redraw. */
+export const scaleWork = { layouts: 0, summaries: 0 };
+/** Whether a sector's layout is already generated (a redraw may draw it for free; generating it is the costly part). */
+export const layoutCached = (si: number): boolean => layouts.has(si);
 const layoutCap = () => isRealShape(size) ? 640 : 160;
 
 function armDensity(x: number, y: number): number {
@@ -319,6 +323,7 @@ function armDensity(x: number, y: number): number {
 
 export function layoutOf(si: number): Layout {
   const hit = layouts.get(si); if (hit) { layouts.delete(si); layouts.set(si, hit); return hit; }
+  scaleWork.layouts++;
   const b = sectorBounds(si); const r = new RNG(`${GALAXY_SEED}|${size}|layout|${si}`);
   const x: number[] = [], y: number[] = [];
   // real-shaped galaxies place stars by the density model, relative to the densest point of this cell, so arms show as clumps and lanes of stars
@@ -925,9 +930,12 @@ export const summarisedSectors = () => summaryCache.size;
  * One line per sector of the galaxy, from the cheap owner layer (no lanes, no bodies) with the player's galaxy diff laid over it
  * and, for systems the player never touched, the sector's free-running summary war (`farFront`). Nothing is stored.
  */
+/** Whether a sector's summary is already computed. */
+export const summaryCached = (si: number): boolean => summaryCache.has(si);
 export function sectorSummary(si: number, day: number, diffOwner: Record<string, string> = {}): SectorSummary {
   let base = summaryCache.get(si);
   if (!base) {
+    scaleWork.summaries++;
     const o = ownersOf(si); const by: Record<string, number> = {}; let tech = 0, danger = 0, border = 0;
     for (let i = 0; i < SECTOR_SYSTEMS; i++) { by[o.faction[i]] = (by[o.faction[i]] ?? 0) + 1; tech += o.tech[i]; danger += o.danger[i]; if (o.danger[i] > 0.5) border++; }
     base = { sector: si, region: regionOfSector(si), systems: SECTOR_SYSTEMS, byFaction: by, dominant: '', tech: tech / SECTOR_SYSTEMS, danger: danger / SECTOR_SYSTEMS, border };

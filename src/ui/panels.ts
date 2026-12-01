@@ -4,7 +4,7 @@ import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
 import { FACTION, YARD_VARIANTS, MAKER_MODULES, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
 import {
-  Batch, DOT_K, ICON_K, LabelGrid, buildNext, clearWanted, detailAlpha, drawOverview, drawStarDots, facCol, haloText, labelAlpha, laneStyle, lodOf, markRadius, posX, posY,
+  Batch, DOT_K, ICON_K, LabelGrid, beginRedraw, buildNext, clearWanted, detailAlpha, drawOverview, drawStarDots, facCol, haloText, labelAlpha, laneStyle, lodOf, markRadius, posX, posY,
   sectorAtScreen, smooth, systemMix, textWidth, visibleSectors, wantSector, wantedSectors, zoomIntoSector, zoomRange,
 } from './galaxyLod';
 import { GALAXY_SIZES, LEGACY_SIZE, SIZE_LABEL, galaxySize, isScaled, sectorBuilt, sectorOf, sectorSystems } from '../sim/game/galaxyScale';
@@ -769,7 +769,7 @@ function galaxyDraw() {
     if (plan?.plotting) plan = planOf(P.routeTo); if (selPlan?.plotting) selPlan = planOf(gsel); // one more slice each frame
     const t0 = performance.now(), k = gv.k, mix = systemMix(k), grow = smooth(DOT_K, ICON_K, k);
     x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H); x.textAlign = 'center';
-    mapLabels.reset(W, H);
+    mapLabels.reset(W, H); beginRedraw();
     const off = markRadius(k, true) + 6;
     for (const [id, name] of pri) mapLabels.place(sx(posX(id)), sy(posY(id)) - off + 3, textWidth(name, 11), 13, true);
     let more = drawOverview(x, W, H, gv, { alpha: 1 - mix, me: P.sys, day: gameDay(), diff: P.diff.owner, labels: mapLabels, deadline: t0 + 10 });
@@ -778,8 +778,7 @@ function galaxyDraw() {
       if (scaled) {
         clearWanted();
         for (const si of visibleSectors(gv, W, H, 40, secs)) { if (sectorBuilt(si)) { built.add(si); for (const s of sectorSystems(si)) vis.push(s); } else wantSector(si); }
-        drawStarDots(x, W, H, gv, wantedSectors(), mix, 2 * markRadius(k, false));
-        if (wantedSectors().length) more = true;
+        if (drawStarDots(x, W, H, gv, wantedSectors(), mix, 2 * markRadius(k, false)) || wantedSectors().length) more = true;
       } else for (let i = 0; i < g.length; i++) vis.push(g[i]);
       const inView = (px: number, py: number, m: number) => px > -m && py > -m && px < W + m && py < H + m;
       if (gopt.terr) { for (const s of vis) { const o = systemOwner(s.id), px = sx(s.x), py = sy(s.y); if (FACTION[o] && inView(px, py, 60)) mapTerr.dot(facCol(o), px, py, 30 * k + 12); } mapTerr.fill(x, 0.13 * mix); }
