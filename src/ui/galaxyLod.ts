@@ -44,7 +44,7 @@ export const MAX_DOT_SECTORS = 1100;
  * over budget is left for the next animation frame (the redraw reports `more`), so a run of wheel events costs the same per event
  * at 1,000,000 systems as at 10,000, and the picture fills in as frames come.
  */
-export const REDRAW_BUDGET = { layouts: 6, summaries: 3, farRows: 4, glowRows: 8 };
+export const REDRAW_BUDGET = { layouts: 6, summaries: 3, farRows: 4, glowRows: 2 };
 const used = { layouts: 0, summaries: 0 };
 /** Called at the top of every redraw. */
 export function beginRedraw(): void { used.layouts = used.summaries = 0; }
@@ -284,14 +284,14 @@ class SectorTint {
 const sectorTint = new SectorTint();
 
 /**
- * The galaxy's own light for real-shaped galaxies: the density model painted into a fixed 192 x 192 image (bulge warm, arms blue-white,
+ * The galaxy's own light for real-shaped galaxies: the density model painted into a fixed 128 x 128 image (bulge warm, arms blue-white,
  * only where sectors exist), drawn scaled and smoothed under the territory tint. Its cost is the image, whatever the galaxy's size, and
  * it fades out as the sectors' own star dots fade in.
  */
 class GlowMap {
-  private cv: HTMLCanvasElement | null = null; private img: ImageData | null = null; private row = 0; private n = 192; private ext = 0; private ref = 1; private lo = 0; private span = 1;
+  private cv: HTMLCanvasElement | null = null; private img: ImageData | null = null; private row = 0; private n = 128; private ext = 0; private ref = 1; private lo = 0; private span = 1;
   clear(): void { this.cv = null; this.img = null; this.row = 0; }
-  /** Paints the next few rows of the image (REDRAW_BUDGET.glowRows per redraw: a row is 192 density evaluations); returns whether rows remain. */
+  /** Paints the next few rows of the image (REDRAW_BUDGET.glowRows per redraw: a row is 128 density evaluations); returns whether rows remain. */
   step(): boolean {
     const n = this.n; if (this.row >= n) return false;
     if (!this.cv) {
@@ -376,15 +376,16 @@ export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, 
   if (real && far) { more = farTint.update(o.deadline); farTint.draw(x, v, W, H, o.alpha); }
   else if (real) { visibleSectors(v, W, H, 2, near); more = sectorTint.update(near, o.day, o.diff, o.deadline); sectorTint.draw(x, v, near, W, H, o.alpha); }
   else { visibleSectors(v, W, H, w, near); more = tint.update(near, o.day, o.diff, o.deadline, false); tint.draw(x, v, W, H, o.alpha); }   // one cell of margin so the smoothed tint has its neighbours
-  visibleSectors(v, W, H, 2, secs);
+  // the sectors on screen, looked up only when something below uses them (a whole-galaxy view needs them for region names alone); the tint pass already has them
+  let onScreen: number[] | null = real && !far ? near : null; const sectorsOnScreen = (): number[] => onScreen ??= visibleSectors(v, W, H, 2, secs);
   // sector borders: faint hairlines in one stroke (a shared edge is not drawn twice), the player's sector a little brighter
   const mySector = sectorOf(o.me);
   if (!far) {
-    x.beginPath(); for (const si of secs) x.rect(tx(sectorX0(si)), ty(sectorY0(si)), w, w);
+    x.beginPath(); for (const si of sectorsOnScreen()) x.rect(tx(sectorX0(si)), ty(sectorY0(si)), w, w);
     x.globalAlpha = o.alpha * lerp(0.06, 0.14, smooth(0.02, 0.2, k)); x.strokeStyle = 'rgb(130,160,215)'; x.lineWidth = 0.5; x.stroke();
   }
   x.globalAlpha = o.alpha * 0.45; x.strokeStyle = '#fff'; x.lineWidth = 1; x.strokeRect(tx(sectorX0(mySector)), ty(sectorY0(mySector)), Math.max(w, 3), Math.max(w, 3)); x.globalAlpha = 1;
-  if (drawStarDots(x, W, H, v, secs, o.alpha)) more = true;
+  if (!(real && far) && drawStarDots(x, W, H, v, sectorsOnScreen(), o.alpha)) more = true;
   // names: regions first (they win at galaxy zoom), then sectors where there is room
   const key = dataKey(o.day, o.diff); if (key !== regionKey) { regionOwner.clear(); regionAcc.clear(); regionKey = key; }
   const ra = regionLabelAlpha(k) * o.alpha * (real ? regionFitAlpha(k) : 1), rf = regionOwnerAlpha(k) * o.alpha * (real ? regionFitAlpha(k) : 1); labelled.clear();
@@ -399,7 +400,7 @@ export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, 
       x.font = '10px system-ui'; x.globalAlpha = aa * 0.8; x.fillStyle = '#aabedc'; haloText(x, sub, px, py + 13);
     }
   }
-  if (ra > 0.02) for (const si of secs) {
+  if (ra > 0.02) for (const si of sectorsOnScreen()) {
     const ri = regionOfSector(si); if (labelled.has(ri)) continue; labelled.add(ri);
     const px = tx(regionCentreX(ri)), py = ty(regionCentreY(ri)), name = regionName(ri), big = rf > 0.05;
     // the owner line: a summary of the region's own sectors only (at most 10, membership cached with the grid), within the frame budget
@@ -412,7 +413,7 @@ export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, 
     if (owner) { x.font = '11px system-ui'; x.globalAlpha = rf; x.fillStyle = facCol(f!); haloText(x, owner, px, py + 14); }
   }
   const sa = sectorLabelAlpha(w) * o.alpha, st = sectorStatsAlpha(w) * o.alpha;
-  if (sa > 0.02) for (const si of secs) {
+  if (sa > 0.02) for (const si of sectorsOnScreen()) {
     const px = tx(sectorX0(si) + CELL / 2), py = ty(sectorY0(si)) + 18, name = sectorName(si);   // a title along the top of the cell
     if (!o.labels.place(px, py + (st > 0.02 ? 14 : 2), Math.max(textWidth(name, 12), st > 0.02 ? 150 : 0), st > 0.02 ? 30 : 15)) continue;
     x.font = '12px system-ui'; x.globalAlpha = sa; x.fillStyle = '#d2e1fa'; haloText(x, name, px, py - 2);
