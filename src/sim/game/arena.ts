@@ -14,6 +14,7 @@ import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from '
 import { bus, type FlightState, type NearKind } from '../../core/events';
 import { FixedStep } from '../../core/fixedstep';
 import { Rng } from '../../core/rng';
+import { sectorOf, sectorTraffic, galaxySize, isScaled } from './galaxyScale';
 import { P, addCredits, Stats, computeStats, stats, flagCrewFx, rep, adjustRep, addCargo, cargoFree, shipValue, Mission, jumpCostOf } from './state';
 import { RNG, TAU, clamp, angDiff } from '../../core/util';
 import type { AI, AIRole, Combatant } from './types';
@@ -198,7 +199,7 @@ export class Arena {
   /** Visual effects requested by the simulation; the renderer drains this. */
   fx: FxEvent[] = [];
   player!: SimShip;
-  input = { jx: 0, jy: 0, jmag: 0, left: false, right: false, up: false, fire: false, fire2: false, touchAim: false };
+  input = { jx: 0, jy: 0, jmag: 0, left: false, right: false, up: false, fire: false, fire2: false, touchAim: false, face: false };
   /** Flight assist (player). Off = pure Newtonian drift. */
   assist = true;
   /** Fraction of max hull the player cannot be pushed below (the tutorial opener is a lesson, not a test); 0 = off. Enforced per hit, so a slow frame cannot let a volley through. */
@@ -439,7 +440,7 @@ export class Arena {
     const spawn = (role: AIRole, fac: string, x: number, z: number) => { if (room()) this.spawn(role, fac, x, z); };
     const pirateSys = !!FACTION[f]?.pirate;
     if (f !== 'none' && !pirateSys) {
-      const nT = 3 + sys.tech + (sys.capital ? 4 : 0);
+      const nT = Math.max(1, Math.round((3 + sys.tech + (sys.capital ? 4 : 0)) * (isScaled(galaxySize()) ? 0.4 + 1.2 * sectorTraffic(sectorOf(sys.id), P.day) : 1)));
       for (let i = 0; i < nT; i++) { const [x, z] = near(r.pick(bodies)); spawn('trader', r.chance(0.7) ? f : r.pick(['independent', 'combine', 'drift']), x, z); }
       const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (sys.danger > 0.3 ? 1 : 0));
       for (let i = 0; i < nP; i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', f, x, z); }
@@ -699,6 +700,9 @@ export class Arena {
       p.bank += (d * 0.5 - p.bank) * 0.1; return true;
     }
     if (inp.jmag > 0.15) return Math.abs(this.turnTo(p, Math.atan2(inp.jy, inp.jx), rate, dt)) < 0.9;
+    // Face-target assist (ISL-71): with no stick or key turn input, bring the nose to the lead point at the ship's own turn rate.
+    const t = inp.face && this.target && isShip(this.target) && !this.target.dead ? this.target : null;
+    if (t) { const lp = this.leadPoint() ?? t; return Math.abs(this.turnTo(p, Math.atan2(lp.z - p.z, lp.x - p.x), rate, dt)) < 0.9; }
     this.spin(p, 0, dt); p.bank *= 0.9; return true;
   }
 
@@ -1905,6 +1909,9 @@ export class Arena {
     const sol = leadSolution(p.x, p.z, p.vx, p.vz, t.x, t.z, t.vx, t.vz, 0, 0, m.spec.muzzleSpeed, this.sol);
     return sol.t < 0 ? null : { x: sol.x, z: sol.y };
   }
+
+  /** Longest reach among the player's mounts (units); 0 when unarmed. Frames the combat camera. */
+  weaponRange(): number { let r = 0; for (const m of this.player.combat.mounts) if (m.def.role !== 'pd') r = Math.max(r, m.range); return r; }
 
   cycleTarget(hostileOnly = false): void {
     const p = this.player;

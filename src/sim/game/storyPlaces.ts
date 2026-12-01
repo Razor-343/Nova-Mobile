@@ -5,13 +5,16 @@ import { FACTION, GALAXY_SEED } from '../../content/tables';
 import type { SiteRef, SysRef } from '../../content/schema';
 import { hashStr } from '../../core/util';
 import { galaxy, allSites, Site } from './galaxy';
+import { galaxySize, isScaled, onGalaxyReset, storyPool } from './galaxyScale';
 import { systemOwner } from './war';
 
+/** Farthest ring byJumps walks at Galaxy size. */
+const BYJUMPS_LIMIT = 12;
 /** Systems in breadth-first order from `from` with their jump distance; ties broken by id so the order is stable. */
 export function byJumps(from: number): { id: number; jumps: number }[] {
-  const g = galaxy(); const seen = new Map<number, number>([[from, 0]]); const q = [from]; const out = [{ id: from, jumps: 0 }];
+  const g = galaxy(); const limit = galaxySize() > 2000 ? BYJUMPS_LIMIT : Infinity; /* Galaxy size: never walk all 10,000 systems */ const seen = new Map<number, number>([[from, 0]]); const q = [from]; const out = [{ id: from, jumps: 0 }];
   while (q.length) {
-    const c = q.shift()!; const d = seen.get(c)!;
+    const c = q.shift()!; const d = seen.get(c)!; if (d >= limit) continue;
     for (const l of [...g[c].links].sort((a, b) => a - b)) if (!seen.has(l)) { seen.set(l, d + 1); q.push(l); out.push({ id: l, jumps: d + 1 }); }
   }
   return out;
@@ -20,6 +23,7 @@ export function byJumps(from: number): { id: number; jumps: number }[] {
 /** Number of systems in the precursor gate region (design 7.2: about 12). */
 export const GATE_REGION_SIZE = 12;
 let gate: number[] | null = null;
+onGalaxyReset(() => { gate = null; });
 
 /**
  * The gate region: the unclaimed system farthest from the galactic core (ties on a seeded hash) and the nearest
@@ -27,9 +31,9 @@ let gate: number[] | null = null;
  */
 export function gateRegion(): number[] {
   if (gate) return gate;
-  const g = galaxy();
-  const wild = g.filter(s => s.faction === 'none');
-  const pool = wild.length ? wild : g.filter(s => !s.capital);
+  const g = galaxy(); const all = isScaled(galaxySize()) ? storyPool() : g; // scaled galaxies keep the story in the original-sized core
+  const wild = all.filter(s => s.faction === 'none');
+  const pool = wild.length ? wild : all.filter(s => !s.capital);
   const key = (s: { id: number; x: number; y: number }) => Math.hypot(s.x, s.y) + (hashStr(`gate|${GALAXY_SEED}|${s.id}`) % 1000) / 1e6;
   const core = pool.reduce((a, b) => (key(b) > key(a) ? b : a));
   const near = byJumps(core.id).filter(x => !g[x.id].capital);

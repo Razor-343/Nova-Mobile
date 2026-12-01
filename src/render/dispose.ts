@@ -36,3 +36,36 @@ export interface ResourceCounts { geometries: number; textures: number; programs
 export function resourceCounts(r: THREE.WebGLRenderer): ResourceCounts {
   return { geometries: r.info.memory.geometries, textures: r.info.memory.textures, programs: r.info.programs?.length ?? 0, disposed };
 }
+
+export interface GpuBytes { geometry: number; texture: number; framebuffers: number; total: number }
+const FRAME_BYTES_PER_PIXEL = 32; // 2 half-float colour targets (16) + depth (4) + double-buffered canvas (8) + bloom pyramid (~4)
+/**
+ * Estimated GPU bytes held by `scene` and the frame buffers (design 11.1 budgets 150 MB). three.js only reports object counts, so this
+ * sums what is uploaded: every distinct geometry attribute and index array, and every distinct texture as width x height x 4 bytes
+ * (x 4/3 when it has mipmaps). Shaders and driver overhead are not counted, so treat it as a close lower bound, not a measurement.
+ */
+export function estimateGpuBytes(r: THREE.WebGLRenderer, scene: THREE.Scene): GpuBytes {
+  const geos = new Set<THREE.BufferGeometry>(); const texs = new Set<THREE.Texture>();
+  const addTex = (v: unknown) => { if (v instanceof THREE.Texture) texs.add(v); };
+  addTex(scene.background); addTex(scene.environment);
+  scene.traverse(o => {
+    const m = o as THREE.Mesh; if (m.geometry) geos.add(m.geometry);
+    const mats = m.material ? (Array.isArray(m.material) ? m.material : [m.material]) : [];
+    for (const mat of mats) { for (const v of Object.values(mat)) addTex(v); const u = (mat as THREE.ShaderMaterial).uniforms; if (u) for (const k in u) addTex(u[k].value); }
+  });
+  let geometry = 0; const seenBuf = new Set<object>();
+  for (const g of geos) {
+    for (const a of [...Object.values(g.attributes), g.index]) {
+      if (!a) continue; const buf = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as THREE.InterleavedBufferAttribute).data : a;
+      if (seenBuf.has(buf)) continue; seenBuf.add(buf); geometry += ((buf as THREE.BufferAttribute).array?.byteLength ?? 0);
+    }
+  }
+  let texture = 0;
+  for (const t of texs) {
+    const im = t.image as { width?: number; height?: number; data?: ArrayBufferView } | undefined; if (!im) continue;
+    const w = im.width ?? 0, h = im.height ?? 0; texture += Math.round(w * h * 4 * (t.generateMipmaps ? 4 / 3 : 1)); // 6 faces for cube maps are arrays of images
+    if (Array.isArray(t.image)) texture += Math.round(w * h * 4 * 5);
+  }
+  const s = r.getDrawingBufferSize(new THREE.Vector2()); const framebuffers = Math.round(s.x * s.y * FRAME_BYTES_PER_PIXEL);
+  return { geometry, texture, framebuffers, total: geometry + texture + framebuffers };
+}
