@@ -18,7 +18,7 @@ import { Wingman } from './living';
 import { NAMES, SURNAMES, PORTRAITS, maxFleetNow } from './fleet';
 import { applyWarEffort, claimants, systemOwner } from './war';
 import { hullAccess, moduleAccess, rankOf } from '../progression';
-import { awayCharges, gameDay, isAwayDay } from '../clock';
+import { awayCharges, clockState, dayAt, gameDay, isAwayDay } from '../clock';
 import {
   CrewMember, CrewRole, FLAGSHIP, FleetRole, JobRole, JOB_ROLES, OwnedShip, StationStore, crewFx, emptyStore, storageCap,
 } from './holdings';
@@ -320,11 +320,18 @@ export function crewCasualties(who: string, severity: number, rng: RNG): CrewMem
   return dead;
 }
 
+/** A sub-light haul prepays awake crew for the planned trip and sleepers draw nothing; supercruise prepays nobody, and awake crew are paid daily through a safe hold (the hold's wait is extra time). */
+function prepaidDay(id: string, day: number): boolean {
+  const t = P.trip; if (!t || t.mode !== 'sublight') return false;
+  if (t.asleep.includes(id)) return true;
+  return !t.hold || day < dayAt(clockState().epoch, t.hold.since);
+}
+
 /** Wages through the day tick (also the wingmen's path in worldTick.payWages): pay in roster order, three unpaid days and the person quits. */
 export function crewDay(day: number): void {
   const away = isAwayDay(day); if (away && !awayCharges(day)) return; // docked crew are on leave beyond the wage cap
   for (const c of P.assets.crew.slice()) {
-    if (P.trip && c.ship === FLAGSHIP) continue; // on a long haul (ISL-64): paid in advance, asleep or ageing by ship time (interstellar.ts)
+    if (P.trip && c.ship === FLAGSHIP && prepaidDay(c.id, day)) continue; // on a long haul (ISL-64): paid in advance, asleep or ageing by ship time (interstellar.ts)
     const aboardAnything = c.ship !== null;
     if (c.wage > 0 && P.credits >= c.wage) { addCredits(-c.wage); c.unpaid = 0; }
     else if (c.wage > 0 && !away) {

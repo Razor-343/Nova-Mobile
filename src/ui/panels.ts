@@ -84,7 +84,7 @@ function open(fn: () => string, post: (() => void) | null = null) {
 export function close() {
   if (mapOpen) { mapOpen = false; bus.emit('mapToggled', { open: false }); }
   render = null; after = null; disposeTurntable(); ov().classList.remove('open'); ov().innerHTML = '';
-  if (app.world) { app.world.paused = false; app.world.input.fire = app.world.input.fire2 = false; }
+  if (app.world) { app.world.paused = interstellarActive(); app.world.input.fire = app.world.input.fire2 = false; }
 }
 let lastHtml = '';
 function refresh(top = false) {

@@ -59,6 +59,11 @@ export function summarySkip(first: number, last: number): void {
   for (let d = first + stride - 1; d <= last; d += stride) warDay(d);
   warDay(last);
   pruneDepth(last);
+  // Stations and outposts keep running through the skipped span: the last TICK.catchUpCap chargeable days settle (away days count only where the
+  // offline rules charge them), so upkeep and production accrue at a bounded cost however long the haul.
+  const days: number[] = [];
+  for (let d = last; d >= first && days.length < TICK.catchUpCap; d--) if (!isAwayDay(d) || awayCharges(d)) days.push(d);
+  for (const d of days.reverse()) basesDay(d);
 }
 
 function tickDay(day: number): void {
