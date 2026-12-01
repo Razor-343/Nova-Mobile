@@ -122,11 +122,11 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
   const area: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
   const nav = a.nav, tgt = a.target;
   let used = 0; const edgeSpots: { x: number; y: number }[] = [], edgePlaced: { x: number; y: number }[] = []; // off-screen markers already placed this frame
-  // Edge markers also keep clear of the on-screen markers (a labelled one is up to LABEL_MAX wide; only the nearest few carry a label). Conservative: sized by view index, which is never below `used`.
+  // Edge markers also keep clear of the on-screen markers (a labelled one is up to LABEL_MAX wide; only the nearest few carry a label). Conservative: every eligible on-screen contact reserves label width.
   const edgeBlocks: Rect[] = blocks.slice();
-  frameViews.forEach((v, i) => {
+  frameViews.forEach(v => {
     const q = w.project(v.x, 0, v.z); if (!q || offscreen(q, W, H, inset) || blocks.some(b => q.x >= b.l && q.x <= b.r && q.y >= b.t && q.y <= b.b)) return;
-    const hw = (i < 6 || v.mission ? LABEL_MAX / 2 : 15) + 17;
+    const hw = LABEL_MAX / 2 + 17; // `used` (which gates the label) can be below the view index when earlier contacts are skipped, so reserve label width for every eligible on-screen contact
     edgeBlocks.push({ l: q.x - hw, r: q.x + hw, t: q.y - 15 - 17, b: q.y + 22 + 17 });
   });
   edgeSmooth.begin();
