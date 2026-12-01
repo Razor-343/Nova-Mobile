@@ -60,16 +60,19 @@ export class EdgeSmoother {
   constructor(private jumpPx: number) {}
   /** Call once per frame before `apply`. */
   begin(): void { this.frame++; }
-  /** Returns the point to draw: moves over `jumpPx` in one frame ease by `ease` (0..1) from the last point. */
+  /**
+   * Returns the point to draw: moves over `jumpPx` in one frame ease by `ease` (0..1) from the last point.
+   * The result is the retained per-contact entry (no per-frame allocation): read `x`/`y` before the next `apply` for the same id, don't keep it.
+   */
   apply(id: string, x: number, y: number, off: boolean, ease: number): { x: number; y: number } {
     let e = this.m.get(id);
-    if (!e) { e = { x, y, off, f: this.frame }; this.m.set(id, e); return { x, y }; }
+    if (!e) { e = { x, y, off, f: this.frame }; this.m.set(id, e); return e; }
     if (off && e.off) {
       const dx = x - e.x, dy = y - e.y;
       if (Math.abs(dx) + Math.abs(dy) > this.jumpPx) { x = e.x + dx * ease; y = e.y + dy * ease; }
     }
     e.x = x; e.y = y; e.off = off; e.f = this.frame;
-    return { x, y };
+    return e;
   }
   /** Drop contacts not placed this frame, so the map stays bounded by the marker count. */
   end(): void { for (const [k, e] of this.m) if (e.f !== this.frame) this.m.delete(k); }

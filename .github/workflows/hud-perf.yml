@@ -24,9 +24,11 @@ jobs:
       - name: Copy the perf spec into the baseline (it has no such spec)
         run: cp pr/e2e/hud-perf.spec.ts base/e2e/ && cp pr/playwright.config.ts base/
       - name: Measure (alternating, twice)
+        shell: bash
         run: |
+          set -o pipefail
           for round in 1 2; do
             for d in base pr; do
-              (cd $d && HUD_PERF=1 HUD_LABEL=$d-$round npx playwright test e2e/hud-perf.spec.ts 2>&1 | grep -E "HUD_PERF|passed|failed|Error" || true)
+              (cd $d && HUD_PERF=1 HUD_LABEL=$d-$round npx playwright test e2e/hud-perf.spec.ts 2>&1 | grep -E "HUD_PERF|passed|failed|Error")
             done
           done
