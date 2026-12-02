@@ -59,7 +59,7 @@ export function holdingView(site: Site): string {
     <div class="row"><span>Modules</span><b>${h.modules.length}/${moduleLimit(h)}</b></div>
     <div class="row"><span>Power</span><b class="${pw.draw > pw.supply ? 'warn' : ''}">${pw.draw}/${pw.supply}</b></div>
     <div class="row"><span>Staff / berths</span><b>${st.crew.length}/${st.berths}${st.idle ? ` (${st.idle} without a berth)` : ''}</b></div>
-    <div class="row"><span>Store</span><b>${used}/${cap} units</b></div>${bar(Math.min(1, used / cap), used >= cap ? '#ff5a4a' : '#6fe08a')}
+    <div class="row"><span>Store</span><b>${Math.round(used).toLocaleString()}/${cap.toLocaleString()} m³</b></div>${bar(Math.min(1, used / cap), used >= cap ? '#ff5a4a' : '#6fe08a')}
     <div class="row"><span>Defence</span><b>${defenceOf(h)}</b></div>
     <div class="row"><span>Raid chance</span><b>${(raidChance(h) * 100).toFixed(1)}% a day</b></div>
     <div class="row"><span>Upkeep</span><b>${cr(upkeepOf(h))} a day</b></div>

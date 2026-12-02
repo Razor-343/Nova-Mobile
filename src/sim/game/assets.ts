@@ -3,7 +3,9 @@
 // actions and on day ticks (worldTick.ts calls storageDay, crewDay and jobsDay). Nothing here is ever physically
 // simulated while the player is elsewhere: off-screen jobs are resolved in summary, once per cycle.
 import { COMMODITY, FACTION, MODULE, SHIP, autoFit } from '../../content/tables';
-import { CREW_ROLE_DEFS, CREW_TRAITS, CREW_WAGE_PER_SKILL, FLEET_LIMITS, FLEET_ROLE_DEFS, STORAGE } from '../../content/data/crew';
+import { CREW_ROLE_DEFS, CREW_TRAITS, CREW_WAGE_PER_SKILL, FLEET_LIMITS, FLEET_ROLE_DEFS } from '../../content/data/crew';
+import { ECON_FACTOR, PROPERTY, PropertyKind, SITE_KIND_FACTOR, STORAGE_RULES } from '../../content/data/volumes';
+import { cargoKey, cargoM3, commodityM3, moduleKey, moduleM3, modulesM3, shipKey, shipM3 } from './volume';
 import { GALAXY_SEED } from '../../content/expand';
 import { RNG, clamp, hashStr } from '../../core/util';
 import { bus } from '../../core/events';
@@ -21,7 +23,7 @@ import { applyWarEffort, claimants, systemOwner } from './war';
 import { hullAccess, moduleAccess, rankOf } from '../progression';
 import { awayCharges, clockState, dayAt, gameDay, isAwayDay } from '../clock';
 import {
-  CrewMember, CrewRole, FLAGSHIP, FleetRole, JobRole, JOB_ROLES, OwnedShip, StationStore, crewFx, emptyStore, storageCap,
+  CrewMember, CrewRole, FLAGSHIP, FleetRole, JobRole, JOB_ROLES, OwnedShip, Placement, PropertyLot, StationStore, crewFx, emptyStore,
 } from './holdings';
 
 export type Result = { ok: boolean; msg: string };
@@ -44,7 +46,7 @@ export const sysOfSite = (siteId: string): number => Number(siteId.split(':')[0]
 
 /** Resale value of an owned ship and its fittings, the same 70% / 60% the flown ship's trade-in uses. */
 export const ownedShipValue = (s: Pick<OwnedShip, 'ship' | 'mods'>): number =>
-  Math.round(SHIP[s.ship].cost * 0.7 + s.mods.reduce((n, m) => n + MODULE[m].cost * STORAGE.sellFraction, 0));
+  Math.round(SHIP[s.ship].cost * 0.7 + s.mods.reduce((n, m) => n + MODULE[m].cost * STORAGE_RULES.moduleSellFraction, 0));
 
 // ------------------------------------------------------------------ storage (B1)
 
@@ -55,26 +57,78 @@ const peekStore = (siteId: string): StationStore | undefined => P.assets.storage
 /** Ships parked at a site and not out on a job: they take hangar space. */
 export const parkedAt = (siteId: string): OwnedShip[] => P.assets.ships.filter(s => s.site === siteId && !s.job && !s.impounded);
 
-/** Units of space in use at a site: a module is 1, a tonne is 1, a parked hull is its size x STORAGE.shipUnits. */
+/** Cubic metres in use at a site: stored modules and cargo at their real volumes, plus the hangar floor of each parked hull. */
 export function storageUsed(siteId: string): number {
   const st = peekStore(siteId); let n = 0;
-  if (st) { n += st.mods.length; for (const k in st.cargo) n += st.cargo[k]; }
-  for (const s of parkedAt(siteId)) n += SHIP[s.ship].size * STORAGE.shipUnits;
-  return n;
+  if (st) n += modulesM3(st.mods) + cargoM3(st.cargo);
+  for (const s of parkedAt(siteId)) n += shipM3(s.ship);
+  return Math.round(n * 100) / 100;
 }
-export function storageCapOf(siteId: string): number { const f = findSite(siteId); return (f ? storageCap(f.site.kind) : STORAGE.defaultCap) + storageBonus(siteId); }
-/** The quartermaster aboard the flown ship trims the rent. */
-const feeMul = (): number => crewFx(crewOn(FLAGSHIP)).storageFee;
-/** Rent per day at a site right now (0 while within the free capacity). */
-export function rentPerDay(siteId: string): number {
-  const over = Math.max(0, storageUsed(siteId) - storageCapOf(siteId));
-  return Math.round(over * STORAGE.rentPerUnit * feeMul());
+/** Cubic metres of capacity at a site: the free personal storage at every station, the lots the player bought, and any holding modules. */
+export function storageCapOf(siteId: string): number {
+  return STORAGE_RULES.freeM3 + (peekStore(siteId)?.lots.reduce((n, l) => n + l.m3, 0) ?? 0) + storageBonus(siteId);
 }
+export const storageFree = (siteId: string): number => Math.max(0, storageCapOf(siteId) - storageUsed(siteId));
+const noRoom = (siteId: string, need: number): Result => fail(`Storage here is full (${storageUsed(siteId).toLocaleString()}/${storageCapOf(siteId).toLocaleString()} m³; this needs ${Math.ceil(need).toLocaleString()} m³). Buy a hangar lot or warehouse in the Storage tab.`);
+
+// ------------------------------------------------------------------ property (E7): lots bought once, sold back for a fraction
+
+/** Price of a new lot of `kind` at a site: its volume at the base price per m3, scaled by the kind of site and the station's economy. */
+export function lotPrice(site: Pick<Site, 'kind' | 'econ'>, kind: PropertyKind): number {
+  const d = PROPERTY[kind];
+  return Math.max(1, Math.round(d.m3 * d.perM3 * (SITE_KIND_FACTOR[site.kind] ?? 1) * (ECON_FACTOR[site.econ] ?? 1)));
+}
+export const lotsOf = (siteId: string): PropertyLot[] => peekStore(siteId)?.lots ?? [];
+/** Why a lot of this kind cannot be bought here, or ''. */
+export function lotBlock(site: Site, kind: PropertyKind): string {
+  const d = PROPERTY[kind]; if (!d) return 'Unknown property.';
+  if (lotsOf(site.id).filter(l => l.kind === kind).length >= d.maxPerSite) return `You already own ${d.maxPerSite} ${d.name.toLowerCase()}s here.`;
+  if (P.credits < lotPrice(site, kind)) return 'Not enough credits.';
+  return '';
+}
+/** Buys a hangar lot, warehouse or berth at this station: a one-time price, no rent. */
+export function buyLot(site: Site, kind: PropertyKind): Result {
+  const why = lotBlock(site, kind); if (why) return fail(why);
+  const d = PROPERTY[kind], price = lotPrice(site, kind);
+  addCredits(-price); storeAt(site.id).lots.push({ id: newId('l'), kind, m3: d.m3, paid: price });
+  logLine(`Bought a ${d.name.toLowerCase()} at ${site.name}`);
+  return ok(`${d.name} bought at ${site.name}: +${d.m3.toLocaleString()} m³ for ${price.toLocaleString()} cr.`);
+}
+/** What a lot sells back for: STORAGE_RULES.sellFraction of the price paid. */
+export const lotSellValue = (l: PropertyLot): number => Math.round(l.paid * STORAGE_RULES.sellFraction);
+/** Sells a lot back, unless what is stored would no longer fit. */
+export function sellLot(site: Site, lotId: string): Result {
+  const st = peekStore(site.id); const l = st?.lots.find(x => x.id === lotId); if (!st || !l) return fail('You do not own that.');
+  if (storageUsed(site.id) > storageCapOf(site.id) - l.m3) return fail(`Empty ${(storageUsed(site.id) - (storageCapOf(site.id) - l.m3)).toLocaleString()} m³ first: what you store here would no longer fit.`);
+  const gain = lotSellValue(l); addCredits(gain); st.lots = st.lots.filter(x => x !== l);
+  for (const k in st.place) if (st.place[k].lot === l.id) st.place[k] = { ...st.place[k], lot: null };
+  return ok(`${PROPERTY[l.kind].name} sold for ${gain.toLocaleString()} cr.`);
+}
+
+// ------------------------------------------------------------------ placement (E-D1 windows, E8 walkable warehouses)
+
+/** Item keys of everything the store holds, for validating placements. */
+export function storedKeys(siteId: string): Set<string> {
+  const st = peekStore(siteId), keys = new Set<string>();
+  if (st) { for (const m of st.mods) keys.add(moduleKey(m)); for (const c in st.cargo) if (st.cargo[c] > 0) keys.add(cargoKey(c)); }
+  for (const s of parkedAt(siteId)) keys.add(shipKey(s.id));
+  return keys;
+}
+/** Places a stored stack inside a lot (or the free storage when `lot` is null). Purely cosmetic: it never changes capacity. */
+export function setPlacement(siteId: string, key: string, p: Placement): Result {
+  if (!storedKeys(siteId).has(key)) return fail('That is not stored here.');
+  if (p.lot !== null && !lotsOf(siteId).some(l => l.id === p.lot)) return fail('You do not own that lot.');
+  if (![p.x, p.y, p.z, p.rot].every(Number.isFinite)) return fail('Bad position.');
+  storeAt(siteId).place[key] = { lot: p.lot, x: p.x, y: p.y, z: p.z, rot: p.rot };
+  return ok('Placed.');
+}
+export const placementOf = (siteId: string, key: string): Placement | undefined => (storedKeys(siteId).has(key) ? peekStore(siteId)?.place[key] : undefined);
 
 /** Unfitting sends the module to storage at this site. Selling it is a separate, explicit action (sellStoredModule). */
 export function unfitToStorage(site: Site, idx: number): Result {
   const why = unfitBlock(idx); if (why) return fail(why);
   const mods = P.mods.slice(); const [id] = mods.splice(idx, 1); if (!id) return fail('No such module.');
+  if (storageFree(site.id) < moduleM3(id)) return noRoom(site.id, moduleM3(id));
   const st = computeStats(SHIP[P.ship], mods);
   P.mods = mods; P.fuel = Math.min(P.fuel, st.fuelMax); storeAt(site.id).mods.push(id);
   return ok(`${MODULE[id].name} is in storage at ${site.name}.`);
@@ -89,7 +143,7 @@ export function fitFromStorage(site: Site, idx: number): Result {
 /** Sells a stored module at 60% of its list price. */
 export function sellStoredModule(site: Site, idx: number): Result {
   const st = peekStore(site.id); const id = st?.mods[idx]; if (!st || !id) return fail('Nothing stored there.');
-  st.mods.splice(idx, 1); const gain = Math.round(MODULE[id].cost * STORAGE.sellFraction); addCredits(gain);
+  st.mods.splice(idx, 1); const gain = Math.round(MODULE[id].cost * STORAGE_RULES.moduleSellFraction); addCredits(gain);
   return ok(`Sold ${MODULE[id].name} for ${gain.toLocaleString()} cr.`);
 }
 /** Buys a module straight into storage (outfitter: "buy to storage"). */
@@ -97,12 +151,14 @@ export function buyModuleToStorage(site: Site, id: string, cost: number): Result
   const m = MODULE[id]; if (!m) return fail('Unknown module.');
   const locked = moduleAccess(P, m); if (locked) return fail(locked);
   if (P.credits < cost) return fail('Not enough credits.');
+  if (storageFree(site.id) < moduleM3(id)) return noRoom(site.id, moduleM3(id));
   addCredits(-cost); storeAt(site.id).mods.push(id);
   return ok(`${m.name} is in storage at ${site.name}.`);
 }
 /** Moves cargo from the hold into storage. */
 export function stashCargo(site: Site, id: string, qty: number): Result {
-  const n = Math.min(Math.floor(qty), P.cargo[id] || 0); if (n <= 0) return fail('Nothing to store.');
+  let n = Math.min(Math.floor(qty), P.cargo[id] || 0); if (n <= 0) return fail('Nothing to store.');
+  n = Math.min(n, Math.floor(storageFree(site.id) / commodityM3(id) + 1e-9)); if (n <= 0) return noRoom(site.id, commodityM3(id));
   removeCargo(id, n); const st = storeAt(site.id); st.cargo[id] = (st.cargo[id] || 0) + n;
   return ok(`${n} t ${COMMODITY[id].name} stored.`);
 }
@@ -115,54 +171,20 @@ export function fetchCargo(site: Site, id: string, qty: number): Result {
 }
 /** Buys commodities at this market straight into storage, at the market's own prices. */
 export function buyCommodityToStorage(site: Site, id: string, qty: number): Result {
-  const q = tradeQuote(site, id, Math.max(0, Math.floor(qty)), 'buy', P.credits);
-  if (q.n <= 0) return fail('You cannot afford that.');
+  const room = Math.floor(storageFree(site.id) / commodityM3(id) + 1e-9);
+  const q = tradeQuote(site, id, Math.max(0, Math.min(Math.floor(qty), room)), 'buy', P.credits);
+  if (q.n <= 0) return room <= 0 ? noRoom(site.id, commodityM3(id)) : fail('You cannot afford that.');
   addCredits(-q.total); recordTrade(site, id, q.n, 'buy');
   const st = storeAt(site.id); st.cargo[id] = (st.cargo[id] || 0) + q.n;
   return ok(`${q.n} t ${COMMODITY[id].name} bought into storage.`);
 }
 
-/** Daily rent: paid from credits when possible, otherwise it accrues and the goods are impounded after STORAGE.impoundAfter days. Nothing is ever deleted. */
-export function storageDay(day: number): void {
-  const away = isAwayDay(day); if (away && !awayCharges(day)) return; // goods sit in storage while the pilot is away: rent is capped
-  // Every location that holds anything: stored goods, or hulls parked in the hangar (which may have no store record at all).
-  const sites = new Set(Object.keys(P.assets.storage)); for (const s of P.assets.ships) if (!s.job && !s.impounded) sites.add(s.site);
-  for (const siteId of sites) {
-    if (rentPerDay(siteId) <= 0 && !peekStore(siteId)) continue;
-    const st = storeAt(siteId); if (st.impound) continue;
-    st.owed += rentPerDay(siteId);
-    if (st.owed <= 0) { st.unpaid = 0; continue; }
-    if (P.credits >= st.owed) { addCredits(-st.owed); st.owed = 0; st.unpaid = 0; continue; }
-    if (away) continue; // no unpaid days (and no impound) pile up while the pilot is away
-    st.unpaid++;
-    if (st.unpaid >= STORAGE.impoundAfter) impound(siteId, day);
-  }
-}
-function impound(siteId: string, day: number): void {
-  const st = P.assets.storage[siteId];
-  const ships = parkedAt(siteId); for (const s of ships) s.impounded = true;
-  st.impound = { mods: st.mods, cargo: st.cargo, ships: ships.map(s => s.id) };
-  st.mods = []; st.cargo = {}; st.unpaid = 0;
-  pushNews({ day, kind: 'player', text: `Unpaid storage rent at ${siteLabel(siteId)}: ${P.name}'s goods are impounded until ${st.owed.toLocaleString()} cr is paid.`, sys: sysOfSite(siteId) });
-  logLine(`Goods at ${siteLabel(siteId)} impounded for unpaid rent`);
-}
-const goodsValue = (mods: string[], cargo: Record<string, number>): number =>
-  mods.reduce((n, m) => n + MODULE[m].cost * STORAGE.sellFraction, 0) + Object.keys(cargo).reduce((n, k) => n + COMMODITY[k].base * cargo[k], 0);
-/** What it costs to release the impound at a site: the rent owed plus a fraction of the goods' value. */
-export function impoundFee(siteId: string): number {
-  const st = peekStore(siteId); if (!st?.impound) return 0;
-  const ships = st.impound.ships.map(ownedShip).filter((s): s is OwnedShip => !!s);
-  const v = goodsValue(st.impound.mods, st.impound.cargo) + ships.reduce((n, s) => n + ownedShipValue(s), 0);
-  return Math.ceil(st.owed + v * STORAGE.impoundFee);
-}
-export function releaseImpound(siteId: string): Result {
-  const st = peekStore(siteId); if (!st?.impound) return fail('Nothing is impounded here.');
-  const fee = impoundFee(siteId); if (P.credits < fee) return fail(`Releasing the impound costs ${fee.toLocaleString()} cr.`);
-  addCredits(-fee);
-  st.mods.push(...st.impound.mods); for (const k in st.impound.cargo) st.cargo[k] = (st.cargo[k] || 0) + st.impound.cargo[k];
-  for (const id of st.impound.ships) { const s = ownedShip(id); if (s) s.impounded = false; }
-  st.impound = null; st.owed = 0; st.unpaid = 0;
-  return ok(`Impound released for ${fee.toLocaleString()} cr.`);
+/**
+ * Storage has no time-based fee (Addendum E7): the day tick no longer charges anything. Kept as the single hook for per-day storage rules,
+ * and as the place that frees any ship left flagged impounded by an older build.
+ */
+export function storageDay(_day: number): void {
+  for (const s of P.assets.ships) if (s.impounded) s.impounded = false;
 }
 
 // ------------------------------------------------------------------ owned ships (B1)
@@ -173,6 +195,7 @@ export const ownedCap = (): number => FLEET_LIMITS.ownedMax;
 export function buyShipParked(site: Site, id: string, quote: { mods: string[]; price: number }): Result {
   const d = SHIP[id]; if (!d) return fail('Unknown ship.');
   const locked = hullAccess(P, d); if (locked) return fail(`${locked}.`);
+  if (storageFree(site.id) < shipM3(id)) return noRoom(site.id, shipM3(id));
   if (P.assets.ships.length >= ownedCap()) return fail(`You already own ${ownedCap()} ships.`);
   if (P.credits < quote.price) return fail('Not enough credits.');
   const st = computeStats(d, quote.mods);
@@ -202,6 +225,7 @@ export function switchBlock(site: Site, s: OwnedShip): string {
 export function switchShip(site: Site, shipId: string): Result {
   const s = ownedShip(shipId); if (!s) return fail('No such ship.');
   const why = switchBlock(site, s); if (why) return fail(why);
+  const swapNeed = shipM3(P.ship) - shipM3(s.ship); if (swapNeed > storageFree(site.id)) return noRoom(site.id, swapNeed); // the ship you leave takes the berth the other frees
   const old: OwnedShip = { id: newId('s'), ship: P.ship, mods: P.mods, hull: P.hull, fuel: P.fuel, cargo: P.cargo, sys: site.sysId, site: site.id, insured: P.insured, captain: null, role: null, job: null, impounded: false };
   for (const c of P.assets.crew) { if (c.ship === FLAGSHIP) c.ship = old.id; else if (c.ship === s.id) c.ship = FLAGSHIP; }
   P.ship = s.ship; P.mods = s.mods; P.hull = s.hull; P.fuel = s.fuel; P.cargo = { ...s.cargo }; P.insured = s.insured;

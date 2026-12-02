@@ -17,7 +17,7 @@ export const CREW_ROLE_DEFS: readonly CrewRoleDef[] = [
   { id: 'marine', name: 'Marine', effect: 'Boarding strength', wage: 11 },
   { id: 'medic', name: 'Medic', effect: 'Crew survival and morale', wage: 10 },
   { id: 'scientist', name: 'Scientist', effect: 'Scanning and exploration', wage: 12 },
-  { id: 'quartermaster', name: 'Quartermaster', effect: 'Trade margins and storage fees', wage: 12 },
+  { id: 'quartermaster', name: 'Quartermaster', effect: 'Trade margins', wage: 12 },
 ];
 export const CREW_WAGE_PER_SKILL = 7;
 
@@ -31,20 +31,7 @@ export const CREW_TRAITS: readonly CrewTrait[] = [
   { id: 'green', name: 'Green', desc: 'Keen, cheap and still learning.', morale: 0.25, skillMul: 0.9, wageMul: 0.8 },
 ];
 
-/** Daily rent per unit of goods held above a station's free capacity (a credit sink, design 10.1). */
-export const STORAGE = {
-  rentPerUnit: 2,
-  /** Free capacity by site kind (units: 1 per module, 1 per tonne, shipSize x 8 per parked hull). Unlisted kinds use `defaultCap`. */
-  capByKind: { station: 80, city: 60, outpost: 30, orbital: 80, port: 60 } as Record<string, number>,
-  defaultCap: 40,
-  shipUnits: 8,
-  /** Unpaid days before the goods are impounded. */
-  impoundAfter: 5,
-  /** Releasing an impound costs the rent owed plus this fraction of the goods' value. */
-  impoundFee: 0.1,
-  /** Module resale value fraction (storage keeps the old 60%). */
-  sellFraction: 0.6,
-};
+/** Storage rules moved to content/data/volumes.ts (ISL-148): capacity is in cubic metres and nothing is charged by time. */
 
 /** Fleet limits (B3). Escorts fly with the player; jobs run off-screen. */
 export const FLEET_LIMITS = { jobBase: 8, jobPerRank: 1, jobMax: 24, ownedMax: 32, crewMax: 120 };
