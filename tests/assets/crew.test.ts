@@ -38,8 +38,8 @@ describe('B3 crew roles: each role has its own effect (pure)', () => {
     const f = crewFx([m('medic')]); expect(f.casualty).toBeLessThan(1); expect(f.moraleRegen).toBeGreaterThan(0); expect({ ...f, casualty: 1, moraleRegen: 0 }).toEqual(NO_FX);
   });
   it('scientist: better survey value', () => { const f = crewFx([m('scientist')]); expect(f.scan).toBeGreaterThan(1); expect({ ...f, scan: 1 }).toEqual(NO_FX); });
-  it('quartermaster: trade margin and cheaper storage', () => {
-    const f = crewFx([m('quartermaster')]); expect(f.tradeMargin).toBeGreaterThan(1); expect(f.storageFee).toBeLessThan(1); expect({ ...f, tradeMargin: 1, storageFee: 1 }).toEqual(NO_FX);
+  it('quartermaster: trade margin', () => {
+    const f = crewFx([m('quartermaster')]); expect(f.tradeMargin).toBeGreaterThan(1); expect({ ...f, tradeMargin: 1 }).toEqual(NO_FX);
   });
   it('every role in the content data has a definition, and effects grow with skill, then saturate at a cap', () => {
     expect(CREW_ROLE_DEFS.map(r => r.id).sort()).toEqual([...CREW_ROLES].sort());

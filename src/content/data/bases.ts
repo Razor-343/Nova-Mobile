@@ -25,7 +25,7 @@ export interface BaseModuleDef {
   power: number;
   /** Berths added for staff living at the holding. */
   berths?: number;
-  /** Extra free storage units. */
+  /** Extra free storage in cubic metres (ISL-148). */
   storage?: number;
   /** Services the site offers once this module runs (existing service ids). */
   services?: string[];
@@ -49,12 +49,12 @@ export const BASE_MODULES: readonly BaseModuleDef[] = [
   M({ id: 'refinery', name: 'Refinery', desc: 'Smelts ferrous ore into refined alloys.', where: 'both', cost: 22000,
     materials: { machinery: 8, alloys: 12 }, days: 4, crew: { engineer: 1 }, power: -5, maxLevel: 3, makes: { in: { ferrous: 4 }, out: { alloys: 3 } } }),
   M({ id: 'depot', name: 'Depot', desc: 'Warehouse space for the store.', where: 'outpost', cost: 6000,
-    materials: { alloys: 8 }, days: 2, crew: {}, power: -1, maxLevel: 3, storage: 60 }),
+    materials: { alloys: 8 }, days: 2, crew: {}, power: -1, maxLevel: 3, storage: 6000 }),
   M({ id: 'hab', name: 'Hab', desc: 'Prefab quarters. Staff need berths to live here.', where: 'outpost', cost: 9000,
     materials: { alloys: 6, polymers: 6 }, days: 2, crew: {}, power: -2, maxLevel: 1, berths: 2 }),
   // ---- station modules (B5). The core is the heart: power, berths and the dock lights.
   M({ id: 'core', name: 'Station core', desc: 'The hub every module bolts to. A small reactor, quarters and the docking lights.', where: 'station', cost: 60000,
-    materials: { alloys: 40, machinery: 20, electronics: 10 }, days: 8, crew: { engineer: 1 }, power: 20, berths: 4, storage: 40, services: ['fuel'], maxLevel: 1, limit: 1 }),
+    materials: { alloys: 40, machinery: 20, electronics: 10 }, days: 8, crew: { engineer: 1 }, power: 20, berths: 4, storage: 4000, services: ['fuel'], maxLevel: 1, limit: 1 }),
   M({ id: 'reactor', name: 'Reactor', desc: 'More power for more modules.', where: 'station', cost: 20000,
     materials: { alloys: 15, machinery: 8 }, days: 4, crew: {}, power: 16, maxLevel: 1 }),
   M({ id: 'dock', name: 'Dock', desc: 'Docking arms: ships can land, refuel and be repaired here.', where: 'station', cost: 18000,
@@ -62,7 +62,7 @@ export const BASE_MODULES: readonly BaseModuleDef[] = [
   M({ id: 'habitat', name: 'Habitat ring', desc: 'Quarters and a cantina: hire crew here, and house them.', where: 'station', cost: 25000,
     materials: { polymers: 12, alloys: 12 }, days: 5, crew: {}, power: -4, berths: 6, services: ['bar'], maxLevel: 1 }),
   M({ id: 'storage', name: 'Storage hold', desc: 'Bulk storage (Addendum B1).', where: 'station', cost: 12000,
-    materials: { alloys: 10 }, days: 3, crew: {}, power: -1, storage: 80, maxLevel: 1 }),
+    materials: { alloys: 10 }, days: 3, crew: {}, power: -1, storage: 8000, maxLevel: 1 }),
   M({ id: 'factory', name: 'Factory', desc: 'Presses alloys and polymers into machinery.', where: 'station', cost: 40000,
     materials: { machinery: 12, alloys: 18, electronics: 6 }, days: 6, crew: { engineer: 2 }, power: -6, maxLevel: 3, makes: { in: { alloys: 3, polymers: 1 }, out: { machinery: 3 } } }),
   M({ id: 'shipyard', name: 'Small shipyard', desc: 'Builds and sells small hulls (size 2 and under).', where: 'station', cost: 70000,

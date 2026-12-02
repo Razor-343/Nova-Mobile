@@ -8,11 +8,10 @@ import { P, newPlayer, setPlayer, SAVE_VERSION } from '../../src/sim/game/state'
 import { lastCatchUp, syncWorld, unpaidDays } from '../../src/sim/game/worldTick';
 import { DAY_MS, dayAt, gameDay, setGameDay, setWallClock, pulse } from '../../src/sim/clock';
 import { AWAY, TICK, WAGES } from '../../src/content/data/world';
-import { STORAGE } from '../../src/content/data/crew';
 import { SHIP } from '../../src/content/tables';
 import { migrateSave, MIGRATIONS } from '../../src/save/migrate';
 import { accept, arriveAt, finish } from '../../src/sim/game/missions';
-import { buyShipParked, assignCaptain, crewById, ownedShip, parkedShipQuote, rentPerDay, setFleetRole, storeAt, storageCapOf } from '../../src/sim/game/assets';
+import { buyShipParked, assignCaptain, crewById, ownedShip, parkedShipQuote, setFleetRole, storeAt, storageCapOf, storageUsed } from '../../src/sim/game/assets';
 import { missionStatus, startDialogue, currentDialogue, choose } from '../../src/sim/game/campaign';
 import { chainView, chooseChain } from '../../src/sim/game/chains';
 import { startExpedition } from '../../src/sim/game/expedition';
@@ -76,13 +75,10 @@ describe('protection while away', () => {
     awayFor(40); expect(P.credits).toBe(w * 10 - AWAY.chargeDays * w); expect(crewById(id)!.unpaid).toBe(0);
     P.credits = 0; awayFor(40); expect(crewById(id)).toBeDefined(); expect(crewById(id)!.unpaid).toBe(0); void c;
   });
-  it('storage rent is capped and nothing is impounded while away', () => {
-    const site = docked(); const st = storeAt(site.id); st.cargo.ferrous = storageCapOf(site.id) + 20; const rent = rentPerDay(site.id);
-    P.credits = rent * 100; awayFor(60); expect(P.credits).toBe(rent * 100 - AWAY.chargeDays * rent);
-    P.credits = 0; awayFor(60); expect(st.impound).toBeNull(); expect(st.unpaid).toBe(0); expect(st.mods).toBeDefined();
-    // the same debt in the foreground does impound (the rule is unchanged while the pilot is here)
-    stay(STORAGE.impoundAfter + 1);
-    expect(st.impound).not.toBeNull();
+  it('storage has no time-based fee: a store over capacity is never charged or impounded, present or away', () => {
+    const site = docked(); const st = storeAt(site.id); st.cargo.ferrous = 5000; expect(storageUsed(site.id)).toBeGreaterThan(storageCapOf(site.id));
+    P.credits = 0; awayFor(60); stay(10);
+    expect(P.credits).toBe(0); expect(st.cargo.ferrous).toBe(5000); expect((st as any).impound).toBeUndefined(); expect((st as any).owed).toBeUndefined();
   });
   it('nothing hostile touches an unattended ship: no raider losses or damage on job cycles while away, the old odds when present', () => {
     const run = (away: boolean) => {
@@ -136,7 +132,7 @@ describe('protection while away', () => {
 
 describe('save migration (v6, v7, v8 fixtures and a hand-damaged v9)', () => {
   const fixture = (n: string) => JSON.parse(readFileSync(`tests/fixtures/${n}.json`, 'utf8'));
-  it('is save version 10 with one migration per step', () => { expect(SAVE_VERSION).toBe(12); expect(MIGRATIONS.length).toBe(11); });
+  it('is save version 10 with one migration per step', () => { expect(SAVE_VERSION).toBe(13); expect(MIGRATIONS.length).toBe(12); });
   it.each([['save-v1', 9], ['save-v6', 42], ['save-v7-m5', 42], ['save-v8-m55', 15]])('%s: the day counter becomes a clock anchor that reads the same day', (name, day) => {
     const raw = fixture(name); const p = migrateSave(raw)!; expect(p).toBeTruthy(); expect(p.v).toBe(SAVE_VERSION);
     const d = Number.isFinite(raw.day) ? raw.day : 1; expect(d).toBe(day);

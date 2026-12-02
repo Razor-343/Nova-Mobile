@@ -5,13 +5,14 @@ import { galaxy } from '../sim/game/galaxy';
 import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, WorldEvent, DepthEntry } from '../sim/game/living';
 import { ClockState, newClock, dayAt, wallNow } from '../sim/clock';
 import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
-import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, Impound } from '../sim/game/holdings';
+import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, PropertyLot, Placement } from '../sim/game/holdings';
 import { BasesState, Holding, BaseModuleState, basesDefaults } from '../sim/game/baseTypes';
 import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
 import { GATE, isGateModule } from '../content/data/gateways';
 import { GatesState, Gate, GateAccess, gatesDefaults, newGate, openAccess } from '../sim/game/gateTypes';
 import { JOB_ITEM, JOB_RECIPE, JOB_RULES } from '../content/jobs';
 import { JobsState, JobEntry, jobsDefaults, emptyPaid } from '../sim/jobs';
+import { PROPERTY, PROPERTY_KINDS, type PropertyKind } from '../content/data/volumes';
 import { CREW_ROLES, CREW_TRAITS, FLEET_LIMITS } from '../content/data/crew';
 import { SKILL_TRACKS, REP_TIERS, estimateXp, emptyXp, escortCeiling } from '../sim/progression';
 import { storyDefaults, emptyRivalMemory, MISSION_STATUSES, StoryState, ObjectiveProgress, ChainProgress } from '../sim/game/storyState';
@@ -85,7 +86,30 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 9 -> 10 */ o => ({ ...o, v: 10, bases: isObj(o.bases) ? o.bases : basesDefaults(dayOfClock(isObj(o.gclock) ? o.gclock as ClockState : clockFromDay(o.day))) }), // outposts and stations (ISL-27)
   /* 10 -> 11 */ o => ({ ...o, v: 11, jobs: isObj(o.jobs) ? o.jobs : jobsDefaults() }), // industry jobs (ISL-66)
   /* 11 -> 12 */ o => ({ ...o, v: 12, dev: o.dev === true }), // developer-menu mark (ISL-142)
+  /* 12 -> 13 */ o => ({ ...o, v: 13, assets: storageByVolume(o.assets) }), // storage by volume, no time fees (ISL-148)
 ];
+
+/**
+ * v12 -> v13 (ISL-148): storage is measured in cubic metres and nothing accrues by time any more. Goods the old rules had impounded
+ * for unpaid rent go back into the store, rent owed and unpaid-day counters are dropped, and ships held in an impound are freed:
+ * no item is lost. Capacity itself is derived from content (free 1,000 m3 plus any lots), so there is nothing else to convert; a store
+ * that is over the new capacity keeps everything and simply cannot take more until the player buys property.
+ */
+export function storageByVolume(assets: unknown): unknown {
+  if (!isObj(assets)) return assets;
+  const storage: Record<string, unknown> = {};
+  if (isObj(assets.storage)) for (const k of Object.keys(assets.storage)) {
+    const e = assets.storage[k]; if (!isObj(e)) continue;
+    const mods: unknown[] = Array.isArray(e.mods) ? e.mods.slice() : [], cargo: Record<string, number> = numRecord(e.cargo);
+    if (isObj(e.impound)) {
+      if (Array.isArray(e.impound.mods)) mods.push(...e.impound.mods);
+      const ic = numRecord(e.impound.cargo); for (const c in ic) cargo[c] = (cargo[c] || 0) + ic[c];
+    }
+    storage[k] = { mods, cargo, lots: [], place: {} };
+  }
+  const ships = Array.isArray(assets.ships) ? assets.ships.map((s: unknown) => (isObj(s) ? { ...s, impounded: false } : s)) : assets.ships;
+  return { ...assets, storage, ships };
+}
 
 /**
  * Progression fields (ISL-24a) for a save that predates them: XP estimated from its record so a veteran keeps a fitting rank.
@@ -287,6 +311,29 @@ function cleanJob(j: unknown, nSys: number): FleetJob | null {
     next: Math.floor(num(j.next, 1, 0, 1e7)), done: Math.floor(num(j.done, 0, 0, 1e7)), earned: Math.floor(num(j.earned, 0, 0, 1e12)), last: String(j.last ?? '').slice(0, 160),
   };
 }
+const LOT_ID = /^l\d{1,9}$/;
+function cleanLots(v: unknown): PropertyLot[] {
+  const out: PropertyLot[] = [], seen = new Set<string>();
+  if (Array.isArray(v)) for (const l of v) {
+    if (!isObj(l) || typeof l.id !== 'string' || !LOT_ID.test(l.id) || seen.has(l.id) || !PROPERTY_KINDS.includes(l.kind)) continue;
+    seen.add(l.id); const kind: PropertyKind = l.kind;
+    out.push({ id: l.id, kind, m3: PROPERTY[kind].m3, paid: Math.floor(num(l.paid, 0, 0, PROPERTY[kind].m3 * PROPERTY[kind].perM3 * 2.5)) }); // size comes from content, never from the save
+    if (out.length >= PROPERTY[kind].maxPerSite * PROPERTY_KINDS.length) break;
+  }
+  return out;
+}
+const ITEM_KEY = /^([cms]):([\w-]{1,40})$/;
+function cleanPlace2(v: unknown, lots: PropertyLot[], shipIds: Set<string>): Record<string, Placement> {
+  const out: Record<string, Placement> = {};
+  if (!isObj(v)) return out;
+  for (const k of Object.keys(v).slice(0, 2000)) {
+    const m = ITEM_KEY.exec(k), p = v[k]; if (!m || !isObj(p)) continue;
+    if (m[1] === 'c' ? !COMMODITY[m[2]] : m[1] === 'm' ? !MODULE[m[2]] : !shipIds.has(m[2])) continue;
+    const lot = typeof p.lot === 'string' && lots.some(l => l.id === p.lot) ? p.lot : null;
+    out[k] = { lot, x: num(p.x, 0, -1e5, 1e5), y: num(p.y, 0, -1e5, 1e5), z: num(p.z, 0, -1e5, 1e5), rot: num(p.rot, 0, -360, 360) };
+  }
+  return out;
+}
 function cleanAssets(v: unknown, nSys: number, day: number): AssetsState {
   const out = assetsDefaults(day); if (!isObj(v)) return out;
   out.nextId = Math.floor(num(v.nextId, 1, 1, 1e9)); out.jobsDay = Math.floor(num(v.jobsDay, day, 0, 1e7));
@@ -300,7 +347,7 @@ function cleanAssets(v: unknown, nSys: number, day: number): AssetsState {
     out.ships.push({
       id: s.id, ship: s.ship, mods, hull: num(s.hull, st.hullMax, 1, st.hullMax), fuel: num(s.fuel, st.fuelMax, 0, st.fuelMax), cargo: goods(s.cargo),
       sys: s.sys, site: s.site, insured: s.insured === true, captain: typeof s.captain === 'string' ? s.captain : null,
-      role: job && JOB_ROLES.includes(s.role) ? job.role : null, job: job && JOB_ROLES.includes(s.role) ? job : null, impounded: s.impounded === true,
+      role: job && JOB_ROLES.includes(s.role) ? job.role : null, job: job && JOB_ROLES.includes(s.role) ? job : null, impounded: false,
     });
     if (out.ships.length >= FLEET_LIMITS.ownedMax) break;
   }
@@ -316,14 +363,11 @@ function cleanAssets(v: unknown, nSys: number, day: number): AssetsState {
     const e = v.storage[k]; if (!siteKnown(k, nSys) || !isObj(e)) continue;
     const st: StationStore = emptyStore();
     st.mods = strList(e.mods, m => !!MODULE[m], Infinity); st.cargo = goods(e.cargo);
-    st.owed = Math.floor(num(e.owed, 0, 0, 1e9)); st.unpaid = Math.floor(num(e.unpaid, 0, 0, 1e4));
-    if (isObj(e.impound)) {
-      const im: Impound = { mods: strList(e.impound.mods, m => !!MODULE[m], Infinity), cargo: goods(e.impound.cargo), ships: strList(e.impound.ships, x => ids.has(x), FLEET_LIMITS.ownedMax) };
-      if (im.mods.length || Object.keys(im.cargo).length || im.ships.length) st.impound = im;
-    }
+    st.lots = cleanLots(e.lots); st.place = cleanPlace2(e.place, st.lots, ids);
     out.storage[k] = st;
   }
-  for (const s of out.ships) if (s.impounded && !Object.values(out.storage).some(st => st.impound?.ships.includes(s.id))) s.impounded = false;
+  for (const s of out.ships) s.impounded = false; // the impound is retired (ISL-148)
+  for (const st of Object.values(out.storage)) for (const l of st.lots) { const n = Number(l.id.slice(1)); if (Number.isInteger(n) && n >= out.nextId) out.nextId = n + 1; }
   return out;
 }
 
