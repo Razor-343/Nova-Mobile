@@ -84,6 +84,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 8 -> 9 */ o => ({ ...o, v: 9, gclock: o.gclock ?? clockFromDay(o.day) }), // the day counter becomes a wall-clock anchor (ISL-65)
   /* 9 -> 10 */ o => ({ ...o, v: 10, bases: isObj(o.bases) ? o.bases : basesDefaults(dayOfClock(isObj(o.gclock) ? o.gclock as ClockState : clockFromDay(o.day))) }), // outposts and stations (ISL-27)
   /* 10 -> 11 */ o => ({ ...o, v: 11, jobs: isObj(o.jobs) ? o.jobs : jobsDefaults() }), // industry jobs (ISL-66)
+  /* 11 -> 12 */ o => ({ ...o, v: 12, dev: o.dev === true }), // developer-menu mark (ISL-142)
 ];
 
 /**
@@ -467,6 +468,7 @@ export function migrateSave(raw: unknown): Player | null {
     ...cleanInterstellar(o),
     ...(o.layout === 'real' ? { layout: 'real' as const, ...(typeof o.frame === 'string' && o.frame.startsWith(`${o.sys}:`) ? { frame: o.frame } : {}) } : {}),
   };
+  if (o.dev === true) p.dev = true;
   const gates = cleanGates(o.gates, p.bases, dayOfClock(gclock)); if (gates) p.gates = gates;
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);

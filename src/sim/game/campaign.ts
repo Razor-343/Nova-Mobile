@@ -284,6 +284,25 @@ export function advanceAct(): number {
   return s.act;
 }
 
+/** Developer menu (ISL-142): puts mission `id` into progress whatever its act, order, requirements and status. Returns '' or the reason it cannot. */
+export function forceStart(id: string): string {
+  const m = missionDef(id); if (!m) return 'Unknown mission';
+  if (missionStatus(id) === 'active') return 'Already in progress';
+  if (P.story.talk) P.story.talk = null;
+  accept(m);
+  return '';
+}
+/** Developer menu: meets the objective of the first running campaign mission that is not yet met. Returns its title, or null when none is waiting. */
+export function forceObjective(): string | null {
+  for (const m of activeMissions()) {
+    const pr = P.story.obj[m.id]; if (!pr || pr.met) continue;
+    pr.met = true; if (m.objective.kind === 'expedition') pr.n = Math.max(pr.n, m.objective.stages);
+    logLine(`Objective complete: ${m.title}.`);
+    return m.title;
+  }
+  return null;
+}
+
 /** Gives up on an active mission (or one dying aborted). It can be offered again unless the mission is `noRetry`. */
 export function abandon(id: string): boolean {
   const m = missionDef(id); if (!m || missionStatus(id) !== 'active') return false;
