@@ -134,7 +134,12 @@ export interface BuildCtx { pb: PartBuilder; plan: ShipPlan; L: number; r: RNG; 
 export const LOD_FROM_SIZE_CLASS = 5;
 
 export function buildShip(def: ShipDef, faction?: string, fit: Fit = NO_FIT, lod = 0): { geom: ShipGeom; plan: ShipPlan } {
-  const plan = planShip(def, faction), { L } = plan, far = lod > 0;
+  return buildFromPlan(def, planShip(def, faction), fit, lod);
+}
+
+/** The geometry of a given plan (buildShip is planShip, then this): a test or a tool can vary one plan field and build again. */
+export function buildFromPlan(def: ShipDef, plan: ShipPlan, fit: Fit = NO_FIT, lod = 0): { geom: ShipGeom; plan: ShipPlan } {
+  const { L } = plan, far = lod > 0;
   const r = new RNG(plan.seed ^ 0x5bd1e995);
   const pb = new PartBuilder(), engines: number[][] = [];
   const P = (z: Zone, g: THREE.BufferGeometry, x = 0, y = 0, zz = 0) => pb.part(z, g, x, y, zz);
@@ -291,7 +296,12 @@ export function buildShip(def: ShipDef, faction?: string, fit: Fit = NO_FIT, lod
   for (let i = 0; i < plan.radiators; i++) {
     const x = -L * 0.3 + i * L * 0.5 / Math.max(2, plan.radiators);
     if (plan.radLayout === 'dorsal') { P(Zone.Dark, box(L * 0.1, L * plan.radSpan, t), x, top + L * plan.radSpan * 0.5, 0); if (stacked || i % 2) P(Zone.Dark, box(L * 0.1, L * plan.radSpan, t), x, bot - L * plan.radSpan * 0.5, 0); }
-    else if (plan.radLayout === 'wrap') P(Zone.Dark, disc(Math.max(half, top) + L * plan.radSpan * 0.4, L * 0.006, far ? 8 : 12).rotateZ(Math.PI / 2), x, 0, 0);
+    else if (plan.radLayout === 'wrap') {
+      // a flat annulus around the hull body: sized off the body's own section, not the tower, wings or hab ring that raised `top`
+      // and `half` (a stacked cathedral once got a solid plate wider than the ship here). A twin hull wraps both hulls.
+      const bodyR = Math.max(W, H) * 0.5, inner = (plan.spine === 'twin' ? Math.max(bodyR, half) : bodyR) * 0.95, w = L * plan.radSpan * 0.5;
+      const g = ring(inner + w / 2, w / 2, far ? 8 : 12, 4).rotateZ(Math.PI / 2); g.scale(0.2, 1, 1); P(Zone.Dark, g, x, 0, 0);
+    }
     else if (plan.radLayout === 'tail') radial(Zone.Dark, box(L * 0.14, L * plan.radSpan * 0.8, t), -L * 0.38 + i * L * 0.04, Math.max(top, half) * 0.6 + L * plan.radSpan * 0.4, 0, radialN || 4, i % 2 ? Math.PI / 4 : 0);
     else if (radialN) radial(Zone.Dark, box(L * 0.1, t, L * plan.radSpan), x, 0, half + L * plan.radSpan * 0.5, radialN);
     else pb.pair(Zone.Dark, box(L * 0.1, t, L * plan.radSpan), x, top * 0.35 * (i % 2 ? -1 : 1), half + L * plan.radSpan * 0.5);

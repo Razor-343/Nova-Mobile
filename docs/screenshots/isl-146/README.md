@@ -1,6 +1,22 @@
 # ISL-146 gallery: silhouettes
 
-Side view above, top view below, every hull scaled to the same length (the software rasteriser from `src/render/silhouette.ts`, the one the distinctness test uses). The fully rendered turntable sheets (`makers-1`, `makers-2`, `variants`, `classes`, materials and lights) are produced by `e2e/gallery.spec.ts` in CI into `test-results/gallery-isl-146/` and uploaded as the `gallery-isl-146-shard-N` artifact of the e2e shard that ran the spec; the reviewed copies are committed here as `rendered-*.png` once that run has passed. The tile order of the rendered sheets is the same as the silhouette sheets below.
+Side view above, top view below, every hull scaled to the same length (the software rasteriser from `src/render/silhouette.ts`, the one the distinctness test uses). The fully rendered turntable sheets (`makers-1`, `makers-2`, `variants`, `classes`, materials and lights) are produced by `e2e/gallery.spec.ts` in CI into `test-results/gallery-isl-146/` and uploaded as the `gallery-isl-146-shard-N` artifact of the e2e shard that ran the spec; the reviewed copies are committed here as `rendered-*.png` (below, from CI run 46816105936 at `06feaed`, re-rendered by the next green run after the wrap-radiator fix). The tile order of the rendered sheets is the same as the silhouette sheets.
+
+## Rendered sheets (materials, lights, SwiftShader)
+
+30 manufacturers x 4 classes (frigate, cruiser, container, carrier), each tile labelled `maker · language · class`:
+
+![rendered makers 1](rendered-makers-1.png)
+
+![rendered makers 2](rendered-makers-2.png)
+
+Mk I to V of one frigate (row 1) and S to capital of one cruiser (row 2), all drawn at the same on-screen length so the fittings and proportions are what differ:
+
+![rendered variants](rendered-variants.png)
+
+One hull per real class with its length and crew:
+
+![rendered classes](rendered-classes.png)
 
 ## silhouettes-makers-1.png
 
