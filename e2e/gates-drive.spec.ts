@@ -13,7 +13,7 @@ async function shot(page: Page, name: string) { const p = `${SHOTS}/${name}.png`
 const close = (page: Page) => page.evaluate(() => document.querySelector<HTMLElement>('#overlay [data-a="close"]')?.click());
 
 test('gates on the system map match the galaxy map bearings; the drive is refused in the habitable zone, spools outside and flies the transit', async ({ browser }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   mkdirSync(SHOTS, { recursive: true });
   const ctx = await browser.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const page = await ctx.newPage(); const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
@@ -62,16 +62,29 @@ test('gates on the system map match the galaxy map bearings; the drive is refuse
   expect(out.msg).toMatch(/Spooling/);
   const hold = setInterval(() => { page.evaluate((br) => { const a = (window as any).__game?.world.arena; if (a && !a.inTransit()) { a.player.rot = br; a.player.vx = a.player.vz = 0; } }, out.br).catch(() => {}); }, 100);
   try {
-    await page.waitForFunction(() => (window as any).__game.world.arena.drive.charge > 0.4, null, { timeout: 60_000 });
+    // the spool runs on sim time, which a loaded software-GL runner slows several-fold: allow for it
+    await page.waitForFunction(() => (window as any).__game.world.arena.drive.charge > 0.4, null, { timeout: 150_000 });
     await page.evaluate(async () => { (await import('/src/ui/panels.ts')).systemScreen(); });
     await shot(page, 'drive-spool');
     await close(page);
-    await page.waitForFunction(() => (window as any).__game.world.arena.inTransit(), null, { timeout: 60_000 });
+    await page.waitForFunction(() => (window as any).__game.world.arena.inTransit(), null, { timeout: 150_000 });
   } finally { clearInterval(hold); }
 
   // The transit: the bubble view with the trip panel. Move the clock to mid-trip so the parallax field has swept and the target brightened.
   await expect(page.locator('#bubble')).toBeVisible();
   await expect(page.locator('#bubble-info')).toContainText('Interstellar drive');
+  // the trip panel keeps clear of the HUD that stays up in transit: the left column (status, readouts, menu buttons) and every visible button
+  const hits = await page.evaluate(() => {
+    const r = document.getElementById('bubble-info')!.getBoundingClientRect(), out: string[] = [];
+    const els = [document.getElementById('lcol'), ...document.querySelectorAll<HTMLElement>('#hud button')];
+    for (const e of els) {
+      if (!e) continue; const b = e.getBoundingClientRect(), cs = getComputedStyle(e);
+      if (!b.width || !b.height || cs.visibility === 'hidden' || cs.display === 'none') continue;
+      if (r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom) out.push(e.id || e.dataset.h || e.className);
+    }
+    return out;
+  });
+  expect(hits, 'HUD elements under the drive trip panel').toEqual([]);
   await shot(page, 'drive-transit-start');
   await page.evaluate(async () => {
     const C = await import('/src/sim/clock.ts'); const I = await import('/src/sim/game/interstellar.ts'); const P = (window as any).__game.P();
