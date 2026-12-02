@@ -196,5 +196,6 @@ addLocale('en', {
   'board.prize': '{pilot} flies the {ship} in your fleet', 'board.prisoners': '{n} prisoners taken', 'board.freed': '{n} captives freed',
   'board.rep': '{faction} standing {v}', 'board.lost': '{n} of the boarding party lost', 'board.hull': '{p}% hull lost in the fighting', 'board.hullHit': 'Hull damaged in the boarding: -{p}%',
   // quality
+  'hudLayout.reset': 'Reset HUD layout', 'hudLayout.label': 'HUD windows', 'hudLayout.done': 'HUD layout reset: windows are back in their default places.',
   'quality.label': 'Graphics quality', 'quality.low': 'Low', 'quality.medium': 'Medium', 'quality.high': 'High',
 });

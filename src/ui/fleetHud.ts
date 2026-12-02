@@ -7,6 +7,7 @@ import { WING_ORDERS, WingOrder, hullMaxOf } from '../sim/game/fleet';
 import { app } from './app';
 import { isOpen } from './panels';
 import { attr, cls, css, el, txt } from './dom';
+import { registerWindow, requestLayout } from './layout/manager';
 
 export const ORDER_LABEL: Record<WingOrder, string> = { attack: 'ATTACK', defend: 'DEFEND', hold: 'HOLD', mine: 'MINE', formation: 'FORM', dock: 'DOCK' };
 export const ORDER_TITLE: Record<WingOrder, string> = {
@@ -33,8 +34,10 @@ export function initFleetHud(world: World) {
     chips.push({ root, name, fill, ord });
   }
   menu = el('div', '', '', hud); menu.id = 'wingmenu'; menu.setAttribute('role', 'menu');
-  menuTitle = el('div', 'wm-title', '', menu);
-  orderBtns = WING_ORDERS.map(o => { const b = el('button', 'wm-btn', ORDER_LABEL[o], menu); b.dataset.order = o; b.title = ORDER_TITLE[o]; b.setAttribute('role', 'menuitem'); return b; });
+  const head = el('div', 'wm-head', '', menu); menuTitle = el('b', 'wm-title', '', head); const close = el('button', '', '✕', head);
+  const menuBody = el('div', 'wm-body', '', menu);
+  registerWindow({ id: 'fleet', title: 'Fleet orders', root: menu, titleBar: head, body: menuBody, closeBtn: close, size: { w: 244, h: 140 }, anchor: 'bc', floorW: 200, rowH: 40, minRows: 2, onClose: () => closeMenu() });
+  orderBtns = WING_ORDERS.map(o => { const b = el('button', 'wm-btn', ORDER_LABEL[o], menuBody); b.dataset.order = o; b.title = ORDER_TITLE[o]; b.setAttribute('role', 'menuitem'); return b; });
   row.addEventListener('click', e => {
     const b = (e.target as HTMLElement).closest('button.fl-chip') as HTMLElement | null; if (!b || isOpen()) return;
     const id = b === all ? '' : P.fleet[Number(b.dataset.slot)]?.id; if (id === undefined) return;
@@ -57,9 +60,9 @@ export function initFleetHud(world: World) {
 
 function openMenu(id: string) {
   selected = id; cls(menu, 'open', true);
-  txt(menuTitle, id ? P.fleet.find(f => f.id === id)?.name ?? '' : 'Whole fleet');
+  txt(menuTitle, id ? P.fleet.find(f => f.id === id)?.name ?? '' : 'Whole fleet'); requestLayout();
 }
-function closeMenu() { cls(menu, 'open', false); selected = ''; }
+function closeMenu() { cls(menu, 'open', false); selected = ''; requestLayout(); }
 
 /** Call every frame; refreshes at 4 Hz. */
 export function updateFleetHud() {
