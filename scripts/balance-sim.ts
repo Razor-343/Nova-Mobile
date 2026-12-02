@@ -58,6 +58,8 @@ const markets = (sys: number) => allSites(sys).filter(s => s.services.includes('
 const legalStock = (s: Site) => stock(s).filter(c => c !== 'relics');
 const ORES = ['ferrous', 'rareearth', 'ice', 'crystal'];
 
+interface Trip { o: Site; d: Site; plan: { c: string; q: number }[]; profit: number; rate: number }
+
 class Agent {
   clock = 0; site: Site; rng: RNG; v0: number; nextSample = 0;
   run: Run;
@@ -151,27 +153,27 @@ class Agent {
   /** Reward of carried contracts that complete on docking at `d`. */
   contractsAt(d: Site) { return P.missions.reduce((n, m) => n + (m.destSite === d.id && m.deadline >= gameDay() ? m.reward : 0), 0); }
 
-  trade() {
-    // A contract about to run out sets the destination (trading on the way): a missed deadline costs standing (-4), and
-    // with M3's reputation tiers (9.2) a Wary or Hostile faction marks up every price at its markets.
-    const due = P.missions.map(m => (m.destSite ? findSite(m.destSite)?.site : null) && m.deadline >= gameDay() ? { m, d: findSite(m.destSite!)!.site } : null)
-      .find(x => x && x.m.deadline - gameDay() <= travelDays(P.sys, x.d.sysId) + 2 * BALANCE.dockDays + 1)?.d;
-    if (!due) this.takeContracts();
-    const cap = cargoFree(); const origins = due ? [this.site] : markets(P.sys);
+  /** Recent rate (credits a day) of the trips the trader chose: the yardstick for "trade here has thinned". */
+  rate = 0;
+  /** Best trip loading at one of `origins` and selling within two jumps (or at `due`, a contract about to run out), with carried contracts. */
+  bestTrip(origins: Site[], due: Site | undefined): Trip | null {
+    const cap = cargoFree();
     const dests = due ? [due] : within(P.sys, 2).flatMap(markets);
     const cands: { o: Site; d: Site; c: string; m: number }[] = [];
-    const sells = dests.map(d => { const st = new Set(stock(d)); const m = new Map<string, number>(); return { d, st, m, days: 1 + travelDays(P.sys, d.sysId) }; });
+    const sells = dests.map(d => { const st = new Set(stock(d)); const m = new Map<string, number>(); return { d, st, m }; });
     const sellAt = (x: typeof sells[number], c: string) => { let v = x.m.get(c); if (v === undefined) x.m.set(c, v = sellUnit(x.d, c, depthValue(x.d, c, gameDay()))); return v; };
+    /** Days from here to load at o and sell at d. */
+    const tripDays = (o: Site, d: Site) => (o === this.site ? 0 : BALANCE.dockDays + travelDays(P.sys, o.sysId)) + BALANCE.dockDays + travelDays(o.sysId, d.sysId);
     for (const o of origins) for (const c of legalStock(o)) {
       const pb = buyUnit(o, c, depthValue(o, c, gameDay())); const w = Math.min(cap, depthScale(o, c));
       for (const x of sells) {
         if (x.d === o) continue;
         const ps = sellAt(x, c);
-        if (ps > pb) cands.push({ o, d: x.d, c, m: (ps - pb) * w / x.days });
+        if (ps > pb) cands.push({ o, d: x.d, c, m: (ps - pb) * w / tripDays(o, x.d) });
       }
     }
     cands.sort((a, b) => b.m - a.m);
-    let best: { o: Site; d: Site; plan: { c: string; q: number }[]; profit: number; rate: number } | null = null;
+    let best: Trip | null = null;
     for (const k of cands.slice(0, 10)) {
       const pick = this.bestQty(k.o, k.d, k.c, cap, P.credits); if (!pick) continue;
       const plan = [{ c: k.c, q: pick.q }]; let left = cap - pick.q, cash = P.credits - pick.buy, profit = pick.profit;
@@ -181,7 +183,7 @@ class Agent {
         const more = this.bestQty(x.o, x.d, x.c, left, cash); if (!more) continue;
         plan.push({ c: x.c, q: more.q }); left -= more.q; cash -= more.buy; profit += more.profit;
       }
-      const days = (k.o === this.site ? 0 : BALANCE.dockDays) + BALANCE.dockDays + travelDays(P.sys, k.d.sysId);
+      const days = tripDays(k.o, k.d);
       profit += this.contractsAt(k.d);
       const rate = profit / days;
       if (!best || rate > best.rate) best = { o: k.o, d: k.d, plan, profit, rate };
@@ -193,6 +195,19 @@ class Agent {
       const rate = this.contractsAt(d) / days;
       if (!best || rate > best.rate) best = { o: this.site, d, plan: [], profit: this.contractsAt(d), rate };
     }
+    return best;
+  }
+  trade() {
+    // A contract about to run out sets the destination (trading on the way): a missed deadline costs standing (-4), and
+    // with M3's reputation tiers (9.2) a Wary or Hostile faction marks up every price at its markets.
+    const due = P.missions.map(m => (m.destSite ? findSite(m.destSite)?.site : null) && m.deadline >= gameDay() ? { m, d: findSite(m.destSite!)!.site } : null)
+      .find(x => x && x.m.deadline - gameDay() <= travelDays(P.sys, x.d.sysId) + 2 * BALANCE.dockDays + 1)?.d;
+    if (!due) this.takeContracts();
+    // ISL-145: gate jumps are a flat cost, so a trader that only ever bought where it stood circled the few systems near it once
+    // their markets thinned. When the best trip from here pays under half its recent rate, it looks one gate over for the cargo too.
+    let best = this.bestTrip(due ? [this.site] : markets(P.sys), due);
+    if (!due && (!best || best.rate < 0.5 * this.rate)) { const wide = this.bestTrip(within(P.sys, 1).flatMap(markets), due); if (wide && (!best || wide.rate > best.rate)) best = wide; }
+    if (best && !due) this.rate = this.rate ? 0.8 * this.rate + 0.2 * best.rate : best.rate;
     if (due && (!best || best.d !== due)) best = { o: this.site, d: due, plan: [], profit: this.contractsAt(due), rate: 0 };
     if (!best || best.profit <= 0) { this.wander(); return; }
     if (best.o !== this.site) this.dock(best.o);
