@@ -157,4 +157,16 @@ const STOCK: Record<string, string[]> = {
 };
 for (const s of SHIPS) if (STOCK[s.id]) s.stdModules = STOCK[s.id];
 
-export const SHIP: Record<string, ShipDef> = Object.fromEntries(SHIPS.map(s => [s.id, s]));
+const HULLS: Record<string, ShipDef> = Object.fromEntries(SHIPS.map(s => [s.id, s]));
+let resolver: ((id: string) => ShipDef | undefined) | null = null;
+/**
+ * Lookup by hull id. Authored hulls and the registered yard variants are plain entries; any other id is handed to the resolver
+ * (expand.ts installs shipMakers.ts resolveMakerHull), so a manufacturer build bought and saved under its generated id loads
+ * again from the id alone. Enumerating SHIP still lists only the registered hulls.
+ */
+export const SHIP: Record<string, ShipDef> = new Proxy(HULLS, {
+  get: (t, k) => (typeof k === 'string' ? t[k] ?? resolver?.(k) : undefined),
+  has: (t, k) => (typeof k === 'string' && (k in t || !!resolver?.(k))),
+});
+/** Installs the fallback for ids not registered in SHIP (ISL-146). Returns the previous one. */
+export function setHullResolver(fn: ((id: string) => ShipDef | undefined) | null): ((id: string) => ShipDef | undefined) | null { const old = resolver; resolver = fn; return old; }

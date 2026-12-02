@@ -160,6 +160,7 @@ addLocale('en', {
   'yard.preview': 'Preview', 'yard.previewing': 'Shown', 'yard.price': 'Ship and standard fit', 'yard.tradeIn': 'Trade-in: your {ship} and fittings',
   'yard.youPay': 'You pay', 'yard.youReceive': 'You receive', 'yard.yours': 'Yours', 'yard.note': 'Stats are for the standard fit, with your cargo not counted.',
   'yard.turntableLabel': 'A {name} turning on a turntable', 'yard.no3d': '3D preview is not available on this device.', 'yard.none': 'No ships for sale here.',
+  'yard.classFacts': '{cls} class · about {len} m · crew {crew}', 'yard.builtBy': 'Built by {maker} in the {language} manner',
   // rank, perks, reputation (design 9)
   'rank.title': 'Pilot rank {n} of {max}', 'rank.xp': '{xp} / {next} XP', 'rank.max': 'Maximum rank', 'rank.titles': 'Titles',
   'rep.discount': 'Prices {pct}% lower', 'rep.markup': 'Prices {pct}% higher', 'rep.listPrice': 'List prices', 'rep.modules': 'Faction modules', 'rep.hulls': 'Faction hulls up to class {n}',
