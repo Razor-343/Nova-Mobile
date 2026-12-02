@@ -26,9 +26,12 @@ export interface RealDetail extends SysDetail {
 
 const FIELD_COLOR = 0x8a8378, COMET_COLOR = 0xcfe6f2;
 
+/** The real system of a galaxy system, with the stellar population of its place in a formed galaxy (ISL-145): use this, not realSystem, for a Sys. */
+export const realSystemOf = (sys: Sys): RealSystem => realSystem({ id: sys.id, seed: sys.seed, name: sys.name, pop: populationOf(sys.x, sys.y, sys.seed, !sys.dark) });
+
 /** Builds the game-unit detail of a galaxy system from its real layout. Pure in the system's seed. */
 export function realDetail(sys: Sys): RealDetail {
-  const rs = realSystem({ id: sys.id, seed: sys.seed, name: sys.name, pop: populationOf(sys.x, sys.y, sys.seed, !sys.dark) });
+  const rs = realSystemOf(sys);
   const r = new RNG(hashStr(`isl63-res:${sys.seed}`));
   const bodies: RealGameBody[] = [];
   const idxOf = new Map<string, number>();

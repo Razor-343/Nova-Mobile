@@ -18,6 +18,7 @@ import { driveBlock } from './jumpGates';
 import { depart, here, placeOf, quote, shownName, tripProgress, type PlaceRef, type Result, type Zone } from './interstellar';
 import { galaxySize, isScaled, neighbourSectors, sectorAtPoint, sectorSystems } from './galaxyScale';
 import { darkSystem, darkSystemsNear } from './darkSystems';
+import { starOf } from './starView';
 
 /** What the spool needs from the arena. `det` is null while adrift in deep space (no system to leave). */
 export interface DriveCtx { det: SysDetail | null; bodies: readonly Body[]; x: number; z: number; rot: number; star: { x: number; z: number }; thermal: ThermalSystem; zone: Zone | null }
@@ -109,7 +110,7 @@ export function starsAround(x: number, y: number, ly: number, target: PlaceRef |
   for (const s of near) {
     const dx = (s.x - x) * LY.perUnit, dy = (s.y - y) * LY.perUnit;
     if (dx * dx + dy * dy > ly * ly && s.id !== tid) continue;
-    out.push({ id: s.id, dx, dy, heat: s.star.heat, color: s.star.color, target: s.id === tid });
+    const v = starOf(s); out.push({ id: s.id, dx, dy, heat: v.heat, color: v.color, target: s.id === tid });
   }
   return out;
 }
