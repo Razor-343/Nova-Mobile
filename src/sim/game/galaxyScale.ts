@@ -11,7 +11,7 @@
 // capitals only ever need the sector and its 8 neighbours, so far sectors cost nothing until the player looks at them.
 // Nothing here is stored in a save: the galaxy diff (P.diff) stays the only record of what the player changed.
 import { RNG, hashStr, makeName } from '../../core/util';
-import { ARM_NAMES, LY_PER_UNIT, armIndexAt, densityAt, homePoint, shapeFor, type GalaxyShape } from './galaxyShape';
+import { ARM_NAMES, LY_PER_UNIT, armIndexAt, densityAt, galaxyLight, homePoint, shapeFor, type GalaxyLight, type GalaxyShape } from './galaxyShape';
 import { idOfUniqueName, uniqueBaseName, uniqueSystemName } from './galaxyNames';
 export { LY_PER_UNIT, unitsToLy } from './galaxyShape';
 import { FACTION, GALAXY_SEED, registerMinors } from '../../content/tables';
@@ -286,6 +286,8 @@ export const armSectorCount = (ai: number) => armStats().n[ai] ?? 0;
 export const discRadiusUnits = () => theGrid().shape?.rDisc ?? 0;
 /** Relative stellar density at a map position (real-shaped galaxies; 0 elsewhere). Drives the map's overview glow. */
 export const densityAtPoint = (x: number, y: number) => { const sh = theGrid().shape; return sh ? densityAt(sh, x, y) : 0; };
+/** The galaxy's light by population at a map position (real-shaped galaxies; null elsewhere). Drives the far map image (ISL-141). */
+export const lightAtPoint = (x: number, y: number): GalaxyLight | null => { const sh = theGrid().shape; return sh ? galaxyLight(sh, x, y) : null; };
 
 // ---------------------------------------------------------------- system names (global, unique)
 
@@ -315,7 +317,7 @@ export function systemIdOfName(name: string): number | null {
 
 // ---------------------------------------------------------------- layout (positions, stars)
 
-interface Layout { si: number; x: number[]; y: number[]; star: Sys['star'][]; seed: number[] }
+export interface Layout { si: number; x: number[]; y: number[]; star: Sys['star'][]; seed: number[] }
 const layouts = new Map<number, Layout>();
 /** Counts of the expensive per-sector computations done so far (layouts generated, summaries computed): tests read the difference across one map redraw. */
 export const scaleWork = { layouts: 0, summaries: 0 };

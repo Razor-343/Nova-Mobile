@@ -7,7 +7,8 @@ import {
 } from '../../src/sim/game/galaxyScale';
 import {
   CAPITAL_LABEL_K0, DETAIL_K0, DOT_K, FADE_K0, FADE_K1, ICON_K, LABEL_K0, LOD_SECTOR_K, LabelGrid, buildNext, clearWanted, detailAlpha, labelAlpha, laneStyle,
-  lodOf, markRadius, posX, posY, sectorAtScreen, smooth, starDotCount, starDotSize, systemMix, tintAlpha, visibleSectors, wantSector, zoomRange,
+  GIANT_LUM, crowdAlpha, fieldBrightness, fieldLoadAlpha, fieldZoomAlpha, FIELD_MAX_SECTORS, lumScale, pointAlpha, starSpacingPx,
+  lodOf, markRadius, posX, posY, sectorAtScreen, smooth, systemMix, tintAlpha, visibleSectors, wantSector, zoomRange,
 } from '../../src/ui/galaxyLod';
 
 afterEach(() => { setGalaxySize(LEGACY_SIZE); clearWanted(); });
@@ -54,10 +55,36 @@ describe('zoom ramps', () => {
     expect(labelAlpha(CAPITAL_LABEL_K0, 'capital')).toBe(0); expect(labelAlpha(0.3, 'capital')).toBe(1);
     for (const k of notches()) expect(labelAlpha(k, 'capital')).toBeGreaterThanOrEqual(labelAlpha(k, 'system'));
   });
-  it('overview star dots keep their density as a sector shrinks, and grow into the system dot', () => {
-    expect(starDotCount(3)).toBe(0); expect(starDotCount(1000)).toBe(100);
-    expect(starDotCount(20) / 400).toBeCloseTo(starDotCount(40) / 1600, 1);
-    expect(starDotSize(0.012)).toBe(1); expect(starDotSize(DOT_K)).toBe(2 * markRadius(DOT_K, false));
+  it('stars (ISL-141): points fade into the field and the field into the galaxy image, with no gap and no band switch', () => {
+    const ks = notches();
+    expect(pointAlpha(ks[0])).toBe(0); expect(pointAlpha(0.55)).toBe(1); expect(fieldZoomAlpha(ks[0])).toBe(1); expect(fieldZoomAlpha(0.55)).toBe(0);
+    expect(increasing(pointAlpha)).toBe(true); expect(increasing(k => -fieldZoomAlpha(k))).toBe(true);
+    for (let i = 0; i < ks.length; i++) {
+      // at every zoom the stars are drawn by the points, the field or both
+      expect(Math.max(pointAlpha(ks[i]), fieldZoomAlpha(ks[i])), `k=${ks[i]}`).toBeGreaterThan(0.75);
+      // one wheel notch never moves a layer by more than half its opacity
+      if (i) { expect(Math.abs(pointAlpha(ks[i]) - pointAlpha(ks[i - 1]))).toBeLessThan(0.5); expect(Math.abs(fieldZoomAlpha(ks[i]) - fieldZoomAlpha(ks[i - 1]))).toBeLessThan(0.5); }
+    }
+    // the field hands over to the image by the screen's sector count, smoothly
+    expect(fieldLoadAlpha(100)).toBe(1); expect(fieldLoadAlpha(FIELD_MAX_SECTORS)).toBe(0); expect(fieldLoadAlpha(FIELD_MAX_SECTORS * 0.8)).toBeGreaterThan(0.2);
+    // points start where stars are 6 px apart and are all on by 22 px
+    expect(starSpacingPx(0.1)).toBeCloseTo(16); expect(pointAlpha(6 / 160)).toBe(0); expect(pointAlpha(22 / 160)).toBe(1);
+  });
+  it('stars (ISL-141): opacity and brightness follow the on-screen density, so the view never saturates', () => {
+    // field: exposure against the screen's own mean; no count reaches full white, and denser bins stay brighter
+    for (const mean of [0.02, 0.5, 1, 4, 30]) {
+      expect(fieldBrightness(mean, mean)).toBeGreaterThan(0.35); expect(fieldBrightness(mean, mean)).toBeLessThan(0.6);
+      expect(fieldBrightness(1e6, mean)).toBeLessThanOrEqual(1); expect(fieldBrightness(3 * mean, mean)).toBeLessThan(0.9);
+      expect(fieldBrightness(2 * mean, mean)).toBeGreaterThan(fieldBrightness(mean, mean));
+    }
+    // points: alone at full opacity, among n at about 1/n, so a crowd sums to about one point's light
+    expect(crowdAlpha(1)).toBe(1); expect(crowdAlpha(0)).toBe(1);
+    for (const n of [2, 5, 20, 100]) { expect(crowdAlpha(n)).toBeLessThan(crowdAlpha(n - 1)); expect(n * crowdAlpha(n)).toBeLessThan(1.6); }
+    // size by luminosity: a red dwarf smaller than the Sun, a bright giant bigger, all within 0.6-1.6 of the base mark
+    expect(lumScale(0.001)).toBeLessThan(lumScale(1)); expect(lumScale(GIANT_LUM)).toBeGreaterThan(lumScale(1));
+    for (const l of [1e-6, 1e-3, 1, 1e3, 1e6]) { expect(lumScale(l)).toBeGreaterThanOrEqual(0.6); expect(lumScale(l)).toBeLessThanOrEqual(1.6); }
+  });
+  it('territory tint stays light', () => {
     expect(tintAlpha(0)).toBe(0); expect(tintAlpha(1)).toBeLessThan(0.4); expect(tintAlpha(0.5)).toBeLessThan(tintAlpha(1)); expect(tintAlpha(1, true)).toBeLessThan(0.1);
   });
 });

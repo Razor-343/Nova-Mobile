@@ -54,6 +54,43 @@ export function densityAt(s: GalaxyShape, x: number, y: number): number {
   return disc * (0.32 + (0.7 + 4.5 * (r / R) ** 2) * reach * arms) + bar + bulge;
 }
 
+/** Signed angular offset (in disc radii) of a point from arm k's centre line: positive on the arm's inner (concave) side. */
+function armSigned(k: number, r: number, theta: number, rDisc: number): number {
+  const u = Math.max(r / rDisc, R_ARM0);
+  return wrapPi(theta - (ARMS[k].a0 + COTAN * Math.log(u / R_ARM0))) * r / rDisc;
+}
+
+/** What the far galaxy map shows at a point (ISL-141): the same density, split into the light of its populations. All 0..1 except `density`. */
+export interface GalaxyLight {
+  /** densityAt at the point (the far map tone-maps its log against the centre's). */
+  density: number;
+  /** Share of the light from the old, warm bulge and bar population. */
+  old: number;
+  /** Young, blue arm population: strongest on the arm crest. */
+  young: number;
+  /** Dust lane absorption: a narrow band along each arm's inner edge, as in barred spirals seen face-on. */
+  dust: number;
+}
+/** The galaxy's own light at a map position, from the components of `densityAt` (docs/research/galaxy-shape.md, "Map image"). */
+export function galaxyLight(s: GalaxyShape, x: number, y: number): GalaxyLight {
+  const R = s.rDisc, r = Math.hypot(x, y), theta = Math.atan2(y, x);
+  const c = Math.cos(BAR_ANGLE), sn = Math.sin(BAR_ANGLE);
+  const bu = (x * c + y * sn) / (R * MW.barHalf / MW.disc), bv = (-x * sn + y * c) / (R * MW.barWidth / MW.disc);
+  const bar = 1.1 * Math.exp(-((Math.abs(bu) ** 2.6) + bv * bv));
+  const bulge = 2.2 * Math.exp(-((r / (R * MW.bulge / MW.disc)) ** 1.6));
+  const density = densityAt(s, x, y), old = Math.min(1, (bar + bulge) / Math.max(density, 1e-12));
+  const width = 0.045 + 0.03 * (r / R);
+  let young = 0, dust = 0;
+  for (let k = 0; k < ARMS.length; k++) {
+    const d = armSigned(k, r, theta, R);
+    young = Math.max(young, ARMS[k].w * Math.exp(-0.5 * (d / (0.6 * width)) ** 2));
+    dust = Math.max(dust, ARMS[k].w * Math.exp(-0.5 * ((d - 0.75 * width) / (0.28 * width)) ** 2));
+  }
+  // the arms' light starts where the arms leave the bar (inside it their centre lines would be radial spokes) and thins past the disc's edge
+  const fade = Math.max(0, Math.min(1, (r / R - R_ARM0) / 0.1)) * Math.min(1, Math.max(0, 1.15 - r / R));
+  return { density, old, young: young * fade, dust: dust * fade };
+}
+
 /** Which of ARM_NAMES a map position belongs to: 0 the core and bar, 1..4 the arm whose centre line is nearest. */
 export function armIndexAt(s: GalaxyShape, x: number, y: number): number {
   const R = s.rDisc, r = Math.hypot(x, y); if (r < R * 0.36) return 0;
