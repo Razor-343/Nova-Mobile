@@ -34,11 +34,21 @@ A long haul takes the pilot, crew aboard the flagship and passengers. Cryosleep 
 
 A Starshot-style light-sail probe (Lubin 2016, *JBIS* 69, 40; Breakthrough Starshot's design goal is 0.2 c) is launched at a dark system. The game flies it at 0.9 c so a nearby system is charted in months and not years of real time (gameplay-scaled; at 0.2 c a 10 ly trip would take 50 galaxy years, or two real years). The report comes home at the speed of light, so a probe's total time is d/beta + d. Collecting it charts the system (shown by name on the map) and pays survey data for each body.
 
+## Dark-star density and the interstellar range (ISL-141)
+
+Owner report (ISL-16, 2026-12-02): only one unconnected star was ever on the map. The cause had three parts. (1) The map and the planner showed dark systems within a fixed **30 ly**, while the grid made at most one per 36 ly cell, at a 0.7 chance, and dropped any within 62 units of a lane system. That left 0 to 2 within 30 ly of home at every galaxy size (measured: 180: 1, 600: 0, 2,000: 0, 10,000: 2, 100,000: 1, 1,000,000: 1). (2) The planner's list was cut at 12 rows, nearest first, lane systems included. (3) Dark ids only spanned +-100 cells (60,000 units), but the 1,000,000 galaxy reaches about 105,500 units, so its outer 40% had none.
+
+Now:
+- **Range.** `DARK.sightLy` = 45 ly is the interstellar range: the planner's reach (`destinations()`), and every dark star within it is on the map at every zoom and in the planner's list (no row cap for dark stars). Zoomed in (`DARK_K`), every dark star on screen is drawn and can be tapped as a target.
+- **Density.** Each cell has `DARK.perCell` = 4 slots, each rolling the same 0.7 chance in its own stream, with the same 62-unit separation from lane systems and from each other. That gives 5 to 11 unlit stars within 45 ly of home at every size (measured), about one gate-less star for every five to nine lane systems. Gameplay-scaled: in the real solar neighbourhood almost every star is "dark" (there are no gates), and Addendum E2's formation model will raise this share when it lands. Here it is set so the frontier is visible without crowding the lane map.
+- **Saves.** Slot 0 of a cell inside the old window keeps its original id and its original stream, so every dark system a save has visited or charted is the same star (`tests/fixtures/dark-slot0-isl64.json` pins 56 of them across 180, 10,000 and 1,000,000). Slots 1+ and cells outside the window use `DARK.extBase` ids (+-512 cells). Nothing in the save format changed.
+- **Cost.** The lane-separation check reads sector layouts (positions only) instead of building sectors, and the map generates at most `REDRAW_BUDGET.darkCells` new cells a redraw.
+
 ## Multiplayer-readiness (D5)
 
 1. One clock: trips and probes are wall-clock intervals from `sim/clock.ts`. Nothing speeds up or pauses.
 2. Determinism: dark systems, deep-space sites, contacts and their outcomes come from the galaxy seed and the trip seed (`hashStr`), never from `Math.random`. A reload cannot re-roll an outcome.
 3. Rules in the simulation: `src/sim/relativity.ts`, `deepSpace.ts`, `darkSystems.ts`, `interstellar.ts` are UI-free; the panel only formats.
 4. World and pilot state: dark systems and deep-space sites are world content (derived from the seed, not saved). The trip, the deep-space position and the survey (found sites, probes, charted systems) are pilot state in `Player.trip`, `Player.deep`, `Player.survey`.
-5. Stable ids: dark systems (`DARK.idBase` + cell), sites (`ds:cx:cy:k`, `oort:sys:k`, `bc:a:b:k`), probes (`prN`).
+5. Stable ids: dark systems (`DARK.idBase` + cell for slot 0 in the original window, `DARK.extBase` + cell and slot otherwise), sites (`ds:cx:cy:k`, `oort:sys:k`, `bc:a:b:k`), probes (`prN`).
 6. No networking, accounts or servers.

@@ -5,11 +5,14 @@ import { ShipDef } from '../content/tables';
 import { keep } from './dispose';
 import { hullMaterials } from './materials';
 import { RNG, makeNoise, TAU } from '../core/util';
-import { buildShip, ShipGeom } from './shipGrammar';
+import { buildShip, ShipGeom as GrammarGeom, LOD_FROM_SIZE_CLASS } from './shipGrammar';
 import { Fit, NO_FIT, fitOf, fitKey } from './shipFit';
 import { stationGeometry } from './stationGen';
 
-export type { ShipGeom };
+/** A ship's merged geometry plus, for capital ships (ISL-146), the far-away level of detail drawn past LOD_DISTANCE lengths. */
+export interface ShipGeom extends GrammarGeom { lod?: { body: THREE.BufferGeometry; lights: THREE.BufferGeometry | null } }
+/** Distance, in hull lengths, past which a capital ship switches to its far mesh. */
+export const LOD_DISTANCE = 14;
 const texCache = new Map<string, THREE.Texture>();
 
 export function glowTexture(): THREE.Texture {
@@ -36,20 +39,28 @@ export class ShipKit {
     return g;
   }
   get size() { return this.geo.size; }
-  dispose() { for (const g of this.geo.values()) { g.body.dispose(); g.lights?.dispose(); } this.geo.clear(); }
+  dispose() { for (const g of this.geo.values()) { g.body.dispose(); g.lights?.dispose(); g.lod?.body.dispose(); g.lod?.lights?.dispose(); } this.geo.clear(); }
 }
 
-/** Merged ship geometry for a hull: faction style and fitted modules shape it, the livery colours do not. Owned by a ShipKit. */
+/** Merged ship geometry for a hull: faction style and fitted modules shape it, the livery colours do not. Owned by a ShipKit. Capital ships also get their far mesh. */
 export function shipGeometry(def: ShipDef, faction?: string, fit: Fit = NO_FIT): ShipGeom {
   const { geom } = buildShip(def, faction, fit);
-  return { ...geom, body: keep(geom.body), lights: geom.lights ? keep(geom.lights) : null };
+  const out: ShipGeom = { ...geom, body: keep(geom.body), lights: geom.lights ? keep(geom.lights) : null };
+  if (def.sizeClass >= LOD_FROM_SIZE_CLASS) { const far = buildShip(def, faction, fit, 1).geom; out.lod = { body: keep(far.body), lights: far.lights ? keep(far.lights) : null }; }
+  return out;
 }
 
-/** A ship as a group of two meshes (hull, lights). The geometry is shared with the kit and never disposed with the ship. */
+/**
+ * A ship as a group of two meshes (hull, lights). The geometry is shared with the kit and never disposed with the ship.
+ * A capital ship's group holds a THREE.LOD instead: the full meshes up close, the far meshes beyond LOD_DISTANCE lengths (ISL-146).
+ */
 export function shipMesh(def: ShipDef, faction: string, kit: ShipKit, lit = true, mods?: readonly string[]): THREE.Group {
   const g = kit.get(def, faction, mods), mats = hullMaterials(faction), grp = new THREE.Group();
-  grp.add(new THREE.Mesh(g.body, mats.body));
-  if (lit && g.lights) grp.add(new THREE.Mesh(g.lights, mats.lights));
+  const level = (body: THREE.BufferGeometry, lights: THREE.BufferGeometry | null) => {
+    const lv = new THREE.Group(); lv.add(new THREE.Mesh(body, mats.body)); if (lit && lights) lv.add(new THREE.Mesh(lights, mats.lights)); return lv;
+  };
+  if (g.lod) { const lod = new THREE.LOD(); lod.addLevel(level(g.body, g.lights), 0); lod.addLevel(level(g.lod.body, g.lod.lights), g.len * LOD_DISTANCE); grp.add(lod); }
+  else { grp.add(new THREE.Mesh(g.body, mats.body)); if (lit && g.lights) grp.add(new THREE.Mesh(g.lights, mats.lights)); }
   grp.userData.len = g.len; grp.userData.engines = g.engines; grp.userData.fit = mods ? fitKey(fitOf(mods)) : '-';
   grp.rotation.order = 'YXZ';
   return grp;

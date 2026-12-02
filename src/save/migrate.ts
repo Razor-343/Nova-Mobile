@@ -4,7 +4,7 @@ import { clamp } from '../core/util';
 import { galaxy } from '../sim/game/galaxy';
 import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, WorldEvent, DepthEntry } from '../sim/game/living';
 import { ClockState, newClock, dayAt, wallNow } from '../sim/clock';
-import { Player, Mission, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
+import { Player, Mission, GenInfo, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, PropertyLot, Placement } from '../sim/game/holdings';
 import { BasesState, Holding, BaseModuleState, basesDefaults } from '../sim/game/baseTypes';
 import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
@@ -23,6 +23,9 @@ import { CONTACT, type ContactKind } from '../content/data/interstellar';
 import { repairObjectives } from '../sim/game/campaign';
 import { ENDINGS, PATRON_FACTIONS } from '../content/schema';
 import type { RivalMemory } from '../content/schema';
+import { archetype, twistOf, complication, arcTheme, type GenStep, type ArcState } from '../content/gen/missions';
+import { ARC_LIMITS, REWARD } from '../content/data/missionGen';
+import { setStep } from '../sim/game/missionGen';
 
 /** Runs `f` with `p` as the active player (codex helpers act on state.P), then restores the previous one. */
 function withPlayer(p: Player, f: () => void): void { const prev = P; setPlayer(p); try { f(); } finally { if (prev) setPlayer(prev); } }
@@ -33,10 +36,52 @@ const numRecord = (v: unknown, keep: (k: string) => boolean = () => true): Recor
   if (isObj(v)) for (const k in v) if (keep(k) && typeof v[k] === 'number' && Number.isFinite(v[k])) out[k] = v[k];
   return out;
 };
-const MISSION_TYPES = ['delivery', 'passenger', 'bounty', 'mining', 'survey', 'smuggle'];
+const MISSION_TYPES = ['delivery', 'passenger', 'bounty', 'mining', 'survey', 'smuggle', 'gen'];
+
+const GEN_KINDS = ['dock', 'carry', 'bring', 'pax', 'scan', 'kill'];
+const GEN_FX = ['deliveryPay', 'paxPay', 'bounty', 'miningPay', 'surveyPay'];
+const safeText = (v: unknown, max: number): string => String(v ?? '').replace(/[<>&"`]/g, '').slice(0, max);
+/** A generated contract's objective record (ISL-144). Anything the sim dereferences is checked; a bad record drops the whole contract. */
+function cleanGen(g: unknown): GenInfo | null {
+  if (!isObj(g) || !archetype(g.a) || !twistOf(g.tw) || !Array.isArray(g.steps) || g.steps.length < 1 || g.steps.length > 4) return null;
+  if (!Number.isInteger(g.at) || g.at < 0 || g.at >= g.steps.length || !SKILL_TRACKS.includes(g.trk) || !GEN_FX.includes(g.fx)) return null;
+  const steps: GenStep[] = [];
+  for (const s of g.steps) {
+    if (!isObj(s) || !GEN_KINDS.includes(s.k) || !Number.isInteger(s.sys) || s.sys < 0 || !systemExists(s.sys)) return null;
+    const st: GenStep = { k: s.k, sys: s.sys, sysName: safeText(s.sysName, 60), place: safeText(s.place, 80), txt: safeText(s.txt, 200) };
+    if (['dock', 'carry', 'pax', 'bring'].includes(s.k)) { if (typeof s.site !== 'string' || !s.site) return null; st.site = safeText(s.site, 40); }
+    if (s.k === 'scan') { if (typeof s.body !== 'string' || !s.body) return null; st.body = safeText(s.body, 40); }
+    if (s.k === 'carry' || s.k === 'bring') { if (!isObj(s.cargo) || !COMMODITY[s.cargo.id] || !(s.cargo.qty > 0) || !Number.isFinite(s.cargo.qty)) return null; st.cargo = { id: s.cargo.id, qty: Math.floor(s.cargo.qty) }; }
+    if (s.k === 'pax') { if (!(Number.isFinite(s.pax) && s.pax > 0)) return null; st.pax = Math.floor(s.pax); }
+    if (s.k === 'kill') { if (!SHIP[s.ship] || typeof s.target !== 'string') return null; st.ship = s.ship; st.target = safeText(s.target, 60); if (Number.isFinite(s.escorts)) st.escorts = clamp(Math.floor(s.escorts), 0, 5); }
+    steps.push(st);
+  }
+  const out: GenInfo = { a: g.a, c: (Array.isArray(g.c) ? g.c : []).filter((x: unknown) => typeof x === 'string' && !!complication(x as string)).slice(0, 4), tw: g.tw, at: g.at, steps, patron: safeText(g.patron, 60), role: safeText(g.role, 40), trk: g.trk, fx: g.fx };
+  if (isObj(g.arc) && typeof g.arc.id === 'string' && arcTheme(g.arc.th) && Number.isInteger(g.arc.n) && Number.isInteger(g.arc.of) && g.arc.n >= 1 && g.arc.of >= g.arc.n && g.arc.of <= 10) out.arc = { id: safeText(g.arc.id, 40), th: g.arc.th, n: g.arc.n, of: g.arc.of };
+  return out;
+}
+/** Arcs in progress (ISL-144, v13): small records, at most ARC_LIMITS.maxActive. */
+function cleanArcs(v: unknown): ArcState[] {
+  const out: ArcState[] = [];
+  for (const a of Array.isArray(v) ? v : []) {
+    if (!isObj(a) || typeof a.id !== 'string' || !arcTheme(a.th) || !Number.isInteger(a.n) || !Number.isInteger(a.of) || a.n < 1 || a.n >= a.of || a.of > 10) continue;
+    if (!Number.isInteger(a.sys) || !systemExists(a.sys) || typeof a.site !== 'string' || !FACTION[a.f] || !Number.isFinite(a.d)) continue;
+    out.push({ id: safeText(a.id, 40), th: a.th, n: a.n, of: a.of, sys: a.sys, site: safeText(a.site, 40), f: a.f, d: Math.floor(a.d) });
+    if (out.length >= ARC_LIMITS.maxActive) break;
+  }
+  return out;
+}
 
 function cleanMission(m: unknown): Mission | null {
   if (!isObj(m) || typeof m.id !== 'string' || !MISSION_TYPES.includes(m.type)) return null;
+  if (m.type === 'gen') {
+    const gen = cleanGen(m.gen);
+    if (!gen || !Number.isFinite(m.reward) || !Number.isFinite(m.deadline) || !FACTION[m.faction]) return null;
+    const out: Mission = { id: safeText(m.id, 80), type: 'gen', title: safeText(m.title, 120), desc: safeText(m.desc, 600), faction: m.faction, reward: Math.max(0, Math.min(REWARD.cap, Math.floor(m.reward))), deadline: m.deadline, destSys: gen.steps[gen.at].sys, destName: '', gen };
+    if (Number.isInteger(m.minRank) && m.minRank >= 1) out.minRank = m.minRank;
+    setStep(out, gen.at);
+    return out;
+  }
   if (!Number.isFinite(m.reward) || !Number.isFinite(m.deadline) || !Number.isInteger(m.destSys) || !FACTION[m.faction]) return null;
   let cargo: Mission['cargo'];
   if (m.cargo !== undefined) {
@@ -87,6 +132,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 10 -> 11 */ o => ({ ...o, v: 11, jobs: isObj(o.jobs) ? o.jobs : jobsDefaults() }), // industry jobs (ISL-66)
   /* 11 -> 12 */ o => ({ ...o, v: 12, dev: o.dev === true }), // developer-menu mark (ISL-142)
   /* 12 -> 13 */ o => ({ ...o, v: 13, assets: storageByVolume(o.assets) }), // storage by volume, no time fees (ISL-148)
+  /* 13 -> 14 */ o => ({ ...o, v: 14, arcs: Array.isArray(o.arcs) ? o.arcs : [] }), // generated-mission arcs (ISL-144)
 ];
 
 /**
@@ -496,6 +542,7 @@ export function migrateSave(raw: unknown): Player | null {
     v: SAVE_VERSION, name: cleanName(o.name), credits: Math.floor(num(o.credits, 0, 0, 1e12)), ship: def.id, mods, cargo,
     hull: hull > 0 ? Math.min(hull, st.hullMax) : Math.ceil(st.hullMax * 0.25), fuel: num(o.fuel, st.fuelMax, 0, st.fuelMax),
     sys: o.sys, rep, missions: (Array.isArray(o.missions) ? o.missions : []).map(cleanMission).filter((m: Mission | null): m is Mission => !!m).slice(0, 8),
+    arcs: cleanArcs(o.arcs),
     visited: (Array.isArray(o.visited) ? o.visited : []).filter((n: unknown) => systemExists(n as number)),
     scanned: numRecord(o.scanned), data: num(o.data, 0, 0, 1e12), clock: num(o.clock, 0, 0),
     kills: Math.floor(num(o.kills, 0, 0)),

@@ -77,6 +77,7 @@ addLocale('en', {
   'cmb.track.missile': 'MSL', 'cmb.track.torpedo': 'TORP', 'cmb.track.rocket': 'RKT', 'cmb.track.slug': 'SLUG',
   'cmb.ring.pd': 'Point-defence envelope', 'cmb.ring.gun': 'Gun envelope', 'cmb.ring.missile': 'Missile envelope', 'cmb.ring.threat': 'Hostile reach',
   'hud.menu': 'Menu', 'hud.shake': 'SHAKE', 'hud.damageNumbers': 'DMG#', 'hud.shakeOn': 'Screen shake on', 'hud.shakeOff': 'Screen shake off', 'hud.dmgOn': 'Damage numbers on', 'hud.dmgOff': 'Damage numbers off', 'hud.incoming': 'Incoming missile',
+  'interior.enter': 'INSIDE', 'interior.exit': 'LEAVE', 'interior.hint': 'Left side: move · right side: look · WASD, Q/E or Space/C in zero-g, Esc to leave', 'interior.zerog': 'Zero-g', 'interior.gravity': 'Docked',
   'hud.face': 'FACE', 'hud.faceOn': 'Face target: the nose follows the lead point', 'hud.faceOff': 'Face target off', 'hud.frame': 'FRAME', 'hud.frameOn': 'Combat framing on', 'hud.frameOff': 'Combat framing off', 'hud.zoomIn': 'Zoom in', 'hud.zoomOut': 'Zoom out',
   'hud.reticle': 'Ship ring: chevron = nose, circle = where you are drifting, cross = reverse drift, wedge = where guns can follow',
   // in-flight menu
@@ -160,6 +161,7 @@ addLocale('en', {
   'yard.preview': 'Preview', 'yard.previewing': 'Shown', 'yard.price': 'Ship and standard fit', 'yard.tradeIn': 'Trade-in: your {ship} and fittings',
   'yard.youPay': 'You pay', 'yard.youReceive': 'You receive', 'yard.yours': 'Yours', 'yard.note': 'Stats are for the standard fit, with your cargo not counted.',
   'yard.turntableLabel': 'A {name} turning on a turntable', 'yard.no3d': '3D preview is not available on this device.', 'yard.none': 'No ships for sale here.',
+  'yard.classFacts': '{cls} class · about {len} m · crew {crew}', 'yard.builtBy': 'Built by {maker} in the {language} manner',
   // rank, perks, reputation (design 9)
   'rank.title': 'Pilot rank {n} of {max}', 'rank.xp': '{xp} / {next} XP', 'rank.max': 'Maximum rank', 'rank.titles': 'Titles',
   'rep.discount': 'Prices {pct}% lower', 'rep.markup': 'Prices {pct}% higher', 'rep.listPrice': 'List prices', 'rep.modules': 'Faction modules', 'rep.hulls': 'Faction hulls up to class {n}',

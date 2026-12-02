@@ -1,4 +1,5 @@
 import { test, expect, Page } from '@playwright/test';
+import { evidence } from './evidence';
 
 // ISL-61: Act I missions 1 and 2 played through the UI, the way the owner got stuck in ISL-16: accept at a station,
 // travel, finish the objective (deliver; search the wreck), see "Ready to report" and press Report in. Runs against the
@@ -33,7 +34,14 @@ async function enter(page: Page, siteId?: string) {
   // A system can greet the player with a hail on arrival; it pauses the game over the context button. Close it.
   for (let i = 0; i < 6; i++) {
     const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click();
-    try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; }
+    try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) {
+      // On the CI runner's software GL the compositor can stall for seconds (the same stall that times out page.screenshot across
+      // branches). The click is then delivered but its acknowledgement is late, so Playwright reports a timeout for a press that landed:
+      // the context button holds focus and the screen it opens is up. Accept that as the press, instead of retrying into the overlay.
+      const landed = await page.evaluate(() => document.activeElement?.id === 'k-ctx' && !!document.querySelector('#overlay.open'));
+      if (landed) break;
+      if (i === 5) throw e;
+    }
   }
   if (siteId) { const land = page.locator(`#overlay button[data-a="land"][data-v="${siteId}"]`).last(); if (await land.count()) await land.click(); }
 }
@@ -95,7 +103,7 @@ test('Act I missions 1 and 2 play through the UI: deliver, then search the wreck
   const card = page.locator('#overlay .story-active');
   await expect(card).toContainText('Search the wreck'); await expect(card).toContainText('stage 1 of 2');
   await expect(card.locator('.tag')).toHaveText('In progress'); await expect(card.locator('button[data-a="cmtalk"]')).toHaveCount(0);
-  await page.screenshot({ path: info.outputPath('wrong-crate-active.png') });
+  await evidence(page, info, 'wrong-crate-active');
   await closeMenu(page);
 
   // ---- Travel to the wreck's system and search it: the campaign chain runs, however many other chains are about.
@@ -108,7 +116,8 @@ test('Act I missions 1 and 2 play through the UI: deliver, then search the wreck
   }
   await expect(page.locator('#overlay button[data-a="evdone"]')).toBeVisible();
   await expect(page.locator('#overlay')).toContainText('Report back');
-  await page.screenshot({ path: info.outputPath('wrong-crate-searched.png') });
+  // Evidence, not an assertion: at 95116f1 this capture stalled on the runner's compositor twice (page responsive, assertions green).
+  await evidence(page, info, 'wrong-crate-searched');
   await page.locator('#overlay button[data-a="evdone"]').click();
   await closeMenu(page);
 
@@ -116,7 +125,7 @@ test('Act I missions 1 and 2 play through the UI: deliver, then search the wreck
   await openMissions(page);
   const ready = page.locator('#overlay .story-active');
   await expect(ready.locator('.tag')).toHaveText('Ready to report'); await expect(ready).toContainText('Report to Ilse');
-  await page.screenshot({ path: info.outputPath('wrong-crate-ready.png') });
+  await evidence(page, info, 'wrong-crate-ready');
   await ready.locator('button[data-a="cmtalk"]').click(); await finishTalk(page);
   const done = await story(page);
   expect(done.missions['a1_02_wrong_crate']).toBe('done'); expect(done.flags).toContain('a1_relic');
