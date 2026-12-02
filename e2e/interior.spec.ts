@@ -94,12 +94,17 @@ test('interior: frame time and memory on the mobile profile for each hull size c
     const classes = [...new Set<number>(SHIPS.map((s: any) => s.sizeClass))].sort();
     for (const c of classes) {
       const hull = SHIPS.filter((s: any) => s.sizeClass === c).pop(); P.ship = hull.id; P.mods = [...fam.values()];
+      const sample = async () => { // 10 warm-up frames, then 60 measured
+        for (let i = 0; i < 10; i++) await new Promise(r => requestAnimationFrame(() => r(null)));
+        const dts: number[] = []; let last = performance.now();
+        for (let i = 0; i < 60; i++) { await new Promise(r => requestAnimationFrame(() => r(null))); const n = performance.now(); dts.push(n - last); last = n; }
+        dts.sort((a, b) => a - b); return { median: dts[30], p95: dts[57] };
+      };
+      g.world.player.vx = g.world.player.vz = 0;
+      const ext = await sample(); // baseline: exterior scene, same hull, ship at rest, same page and throttle
       if (!g.interior.enter()) { out.push({ c, hull: hull.id, blocked: g.interior.block() }); continue; }
-      for (let i = 0; i < 10; i++) await new Promise(r => requestAnimationFrame(() => r(null))); // warm up
-      const dts: number[] = []; let last = performance.now();
-      for (let i = 0; i < 60; i++) { await new Promise(r => requestAnimationFrame(() => r(null))); const n = performance.now(); dts.push(n - last); last = n; }
-      dts.sort((a, b) => a - b); const stats = g.interior.stats(); g.interior.exit();
-      out.push({ c, hull: hull.id, median: dts[30], p95: dts[57], ...stats });
+      const int = await sample(); const stats = g.interior.stats(); g.interior.exit();
+      out.push({ c, hull: hull.id, median: int.median, p95: int.p95, extMedian: ext.median, extP95: ext.p95, medianRatio: int.median / ext.median, p95Ratio: int.p95 / ext.p95, ...stats });
     }
     P.ship = own.ship; P.mods = own.mods; return out;
   });
@@ -109,6 +114,9 @@ test('interior: frame time and memory on the mobile profile for each hull size c
     expect(r.blocked, `${r.hull} could not enter`).toBeUndefined();
     expect(r.bytes).toBeLessThan(150 * 1024 * 1024); // design 11.1 GPU budget
     expect(r.triangles).toBeLessThan(60_000);
-    expect(r.median, `${r.hull} median frame ms`).toBeLessThan(200); // software GL at 4x throttle: regression gate only
+    expect(r.median, `${r.hull} median frame ms (hang guard)`).toBeLessThan(200);
+    // Relative gate: software GL makes absolute ms meaningless, so compare against the exterior baseline measured in the same run.
+    expect(r.median, `${r.hull} interior median ${r.median} vs exterior ${r.extMedian}`).toBeLessThanOrEqual(1.25 * r.extMedian + 4);
+    expect(r.p95, `${r.hull} interior p95 ${r.p95} vs exterior ${r.extP95}`).toBeLessThanOrEqual(1.5 * r.extP95 + 8);
   }
 });
