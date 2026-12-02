@@ -11,7 +11,7 @@ import { applyWarEffort, atWar, claimants, systemOwner } from './war';
 import { syncWorld } from './worldTick';
 import { campaignArrive } from './campaign';
 import { gameDay } from '../clock';
-import { genBoard, genFollowUps, genDock, needsScanner, nearbySystems, finishGen } from './missionGen';
+import { genBoard, genFollowUps, genDock, needsScanner, nearbySystems, finishGen, genAcceptBlock } from './missionGen';
 
 export function offers(site: Site): Mission[] {
   const epoch = Math.floor(gameDay() / 4);
@@ -142,6 +142,7 @@ export function acceptBlock(m: Mission): string {
   if (m.cargo && m.type !== 'mining' && m.cargo.qty > cargoFree()) return 'Not enough cargo space';
   if (m.pax && m.pax > stats().cabins - paxUsed()) return 'Not enough cabins';
   if (m.type === 'survey' && !stats().scan) return 'Needs a survey scanner';
+  if (m.type === 'gen') { const b = genAcceptBlock(m); if (b) return b; }
   if (needsScanner(m) && !stats().scan) return 'Needs a survey scanner';
   return '';
 }

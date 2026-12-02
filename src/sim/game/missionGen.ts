@@ -15,7 +15,7 @@ import { GenCache } from '../../content/gen/cache';
 import { Site, galaxy, allSites, systemDetail, GALAXY_SEED } from './galaxy';
 import { galaxySize, onGalaxyReset } from './galaxyScale';
 import { systemOwner } from './war';
-import { GenInfo, Mission, P, addCredits, adjustRep, logLine, removeCargo } from './state';
+import { GenInfo, Mission, P, addCredits, adjustRep, cargoFree, logLine, paxUsed, removeCargo, stats } from './state';
 import { gameDay } from '../clock';
 
 /** Systems within `maxJumps` lane jumps of `from`, excluding it (breadth first). */
@@ -110,11 +110,32 @@ export const needsScanner = (m: Mission): boolean => !!m.gen?.steps.some(s => s.
 
 export const currentStep = (m: Mission): GenStep | undefined => m.gen?.steps[m.gen.at];
 
+/** Why step `st` cannot be loaded now ('' if it can). `m` is excluded from the totals, since its own current step is being replaced. */
+export function stepBlock(m: Mission, st: GenStep): string {
+  if (st.k === 'carry' && st.cargo) {
+    const own = m.cargo?.qty ?? 0;
+    if (st.cargo.qty > cargoFree() + own) return `Not enough cargo space for ${st.cargo.qty} t`;
+  }
+  if (st.k === 'pax' && st.pax) {
+    const own = m.pax ?? 0;
+    if (st.pax > stats().cabins - paxUsed() + own) return `Not enough cabins for ${st.pax} passengers`;
+  }
+  return '';
+}
+
+/** Why a generated contract cannot be accepted: the tightest step anywhere in it must fit (a later step cannot be left unloadable). */
+export function genAcceptBlock(m: Mission): string {
+  for (const st of m.gen?.steps ?? []) { const b = stepBlock({ ...m, cargo: undefined, pax: undefined }, st); if (b) return b; }
+  return '';
+}
+
 /** Advances `m` one step; the last step finishes it. Returns the messages. */
 function advance(m: Mission): string[] {
   const gi = m.gen!; const st = gi.steps[gi.at];
-  if (st.k === 'bring') removeCargo(st.cargo!.id, st.cargo!.qty);
   if (gi.at + 1 >= gi.steps.length) return [finishGen(m)];
+  const blocked = stepBlock(m, gi.steps[gi.at + 1]);
+  if (blocked) return [`${m.title}: ${blocked}. Make room and dock again to continue.`];
+  if (st.k === 'bring') removeCargo(st.cargo!.id, st.cargo!.qty);
   setStep(m, gi.at + 1);
   bus.emit('missionUpdated', { id: m.id, state: 'accepted' });
   return [`${m.title}: step ${gi.at} of ${gi.steps.length} done. Next: ${gi.steps[gi.at].txt}`];

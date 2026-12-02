@@ -107,13 +107,24 @@ class Placer {
     }
     return undefined;
   }
+  private bodyIn(c: GenSystem[]): Resolved | undefined {
+    const cands = c.slice();
+    for (let tries = 0; tries < 4 && cands.length; tries++) {
+      const sys = cands.splice(this.r.int(0, cands.length - 1), 1)[0];
+      const bs = this.w.bodiesOf(sys.id).filter(b => !this.used.has(b.id));
+      if (bs.length) { const body = this.r.pick(bs.slice()); this.used.add(body.id); return { sys, body }; }
+    }
+    return undefined;
+  }
   resolve(t: StepT): Resolved | undefined {
     const w = this.w;
     switch (t.at) {
       case 'here': return { sys: w.system, site: w.site };
       case 'home': return { sys: w.system };
       case 'port': return this.port(this.within(1), dockable);
-      case 'far': return this.port(this.within(Math.min(2, this.maxJ)), dockable) ?? this.port(this.within(1), dockable);
+      case 'far':
+        if (t.k === 'scan') return this.bodyIn(this.within(1, Math.min(2, this.maxJ)));
+        return this.port(this.within(Math.min(2, this.maxJ)), dockable) ?? this.port(this.within(1), dockable);
       case 'remote': return this.port(this.within(1), s => hasMarket(s) && !isBlack(s) && ['outpost', 'dig', 'colony'].includes(s.kind)) ?? this.port(this.within(1), dockable);
       case 'rival': {
         const f = w.faction(this.patronFac); const foes = new Set(f?.enemies ?? []);
@@ -123,13 +134,7 @@ class Placer {
       case 'near': { const sys = this.pickSys(this.within(1)); return sys ? { sys } : undefined; }
       case 'body': case 'dark': {
         const pool = t.at === 'dark' ? this.within(1).filter(s => s.dark || s.faction === 'none') : [];
-        const cands = (pool.length ? pool : this.within(t.at === 'dark' ? 1 : 0)).slice();
-        for (let tries = 0; tries < 4 && cands.length; tries++) {
-          const sys = cands.splice(this.r.int(0, cands.length - 1), 1)[0];
-          const bs = w.bodiesOf(sys.id).filter(b => !this.used.has(b.id));
-          if (bs.length) { const body = this.r.pick(bs.slice()); this.used.add(body.id); return { sys, body }; }
-        }
-        return undefined;
+        return this.bodyIn(pool.length ? pool : this.within(t.at === 'dark' ? 1 : 0));
       }
     }
   }
@@ -189,6 +194,7 @@ function build(w: GenWorld, r: RNG, a: Archetype, id: string, o: Options = {}): 
 
   for (const t of a.steps) {
     const res = placer.resolve(t); if (!res) return undefined;
+    if (t.k === 'scan' && !res.body) return undefined;
     // consecutive steps at the same place would complete on one event; keep them apart
     if (res.site && res.site.id === prevSite && t.at !== 'here') return undefined;
     const place = res.site?.name ?? res.body?.name ?? res.sys.name;

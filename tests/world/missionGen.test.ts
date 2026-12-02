@@ -4,8 +4,8 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { RNG, hashStr } from '../../src/core/util';
 import { galaxy, allSites, findSite } from '../../src/sim/game/galaxy';
 import { setGalaxySize, LEGACY_SIZE, SECTOR_SYSTEMS, sectorGrid, cellAt, sectorOf } from '../../src/sim/game/galaxyScale';
-import { newPlayer, P, setPlayer, SAVE_VERSION } from '../../src/sim/game/state';
-import { accept, arriveAt, offers } from '../../src/sim/game/missions';
+import { newPlayer, P, setPlayer, SAVE_VERSION, stats } from '../../src/sim/game/state';
+import { accept, acceptBlock, arriveAt, offers } from '../../src/sim/game/missions';
 import { genBoard, genFollowUps, genKilled, genScan, toMission, worldFor, currentStep } from '../../src/sim/game/missionGen';
 import { ARCHETYPES, COMPLICATIONS, ARC_LIMITS, REWARD } from '../../src/content/data/missionGen';
 import { generateBoard, generateMission, boardEpoch, type GenMission } from '../../src/content/gen/missions';
@@ -88,12 +88,16 @@ describe('every archetype can be completed', () => {
       newPlayer('Gen', 0);
       const host = findHost(a.id); expect(host, `no host for ${a.id}`).not.toBeNull();
       const { g } = host!; const m = toMission(g, gameDay());
+      P.mods.push('cabins3'); // rescue and passenger steps need berths; acceptance now reserves them
       accept(m); const before = P.credits;
       for (let i = 0; i < g.steps.length; i++) {
         expect(P.missions.some(x => x.id === m.id), `${a.id} active at step ${i}`).toBe(true);
         const st = currentStep(P.missions.find(x => x.id === m.id)!)!;
-        if (st.k === 'scan') genScan(st.body!);
-        else if (st.k === 'kill') genKilled(P.missions.find(x => x.id === m.id)!);
+        if (st.k === 'scan') {
+          expect(st.body, `${a.id} scan step has a body`).toBeTruthy();
+          expect(worldFor(asSite(host!.site)).bodiesOf(st.sys).some(b => b.id === st.body), `${a.id} body exists in system ${st.sys}`).toBe(true);
+          genScan(st.body!);
+        } else if (st.k === 'kill') genKilled(P.missions.find(x => x.id === m.id)!);
         else {
           if (st.k === 'bring') P.cargo[st.cargo!.id] = st.cargo!.qty;
           const f = findSite(st.site!)!; P.sys = f.site.sysId; arriveAt(f.site);
@@ -163,6 +167,38 @@ describe('save v12', () => {
     expect(migrateSave(json)!.missions).toHaveLength(0);
     const json2 = JSON.parse(JSON.stringify(P)); json2.missions[0].title = '<img src=x onerror=alert(1)>';
     expect(migrateSave(json2)!.missions[0].title).not.toContain('<');
+  });
+});
+
+describe('review fixes', () => {
+  it('survey-pair: every scan step names a real body, and the contract survives a save round trip', () => {
+    newPlayer('Gen', 0);
+    const host = findHost('survey-pair')!; expect(host).toBeTruthy();
+    for (const st of host.g.steps) expect(st.body).toBeTruthy();
+    const m = toMission(host.g, gameDay()); accept(m);
+    const back = migrateSave(JSON.parse(JSON.stringify(P)))!;
+    const kept = back.missions.find(x => x.id === m.id); expect(kept?.gen?.steps.map(x => x.body)).toEqual(host.g.steps.map(x => x.body));
+  });
+  it('no generated mission anywhere has a scan step without a body', () => {
+    newPlayer('Gen', 0);
+    for (let sys = 0; sys < 60; sys++) for (const s of allSites(sys)) {
+      if (!s.services.includes('missions') || !FACTION[s.faction]) continue;
+      for (const g of generateBoard(worldFor(asSite(s)), 3)) for (const st of g.steps) if (st.k === 'scan') expect(st.body, g.id).toBeTruthy();
+    }
+  });
+  it('capacity: acceptance reserves the tightest step, and a transition waits for room', () => {
+    newPlayer('Gen', 0);
+    const host = findHost('rescue-stranded')!; expect(host).toBeTruthy();
+    const m = toMission({ ...host.g, minRank: 1 }, gameDay()); // clear the rank gate so the capacity check is what blocks
+    const pax = host.g.steps.find(x => x.k === 'pax')!.pax!;
+    expect(stats().cabins).toBeLessThan(pax);
+    expect(acceptBlock(m)).toMatch(/cabins/);
+    // acceptance is refused up front; if it is forced anyway, the transition must not load passengers
+    accept(m); const mm = P.missions.find(x => x.id === m.id)!;
+    const f = findSite(currentStep(mm)!.site!)!; P.sys = f.site.sysId; arriveAt(f.site);
+    expect(mm.gen!.at).toBe(0); expect(mm.pax ?? 0).toBe(0);
+    // with berths fitted, acceptance passes and the transition proceeds
+    P.mods.push('cabins3'); expect(acceptBlock(toMission({ ...host.g, minRank: 1 }, gameDay()))).toBe('');
   });
 });
 
