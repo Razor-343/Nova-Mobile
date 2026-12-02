@@ -1,6 +1,6 @@
 // ISL-71: framing camera, safe rect and reticle maths (pure functions).
 import { describe, it, expect } from 'vitest';
-import { frameCombat, groundCam, pickFramingTarget, safeRect, shipPixels, MIN_SHIP_PX, BIAS_MAX, BIAS_MIN, CAM_H_MIN, CAM_H_MAX } from '../../src/render/combatCamera';
+import { frameCombat, fitRect, FIT_EXTENT_MIN, groundCam, pickFramingTarget, safeRect, shipPixels, MIN_SHIP_PX, BIAS_MAX, BIAS_MIN, CAM_H_MIN, CAM_H_MAX } from '../../src/render/combatCamera';
 import { RETICLE_R, MIN_HULL_PX, hullMarkerPx, needsHullMarker, bracketSize, BRACKET_MIN, inFiringArc, reticleShape } from '../../src/ui/reticle';
 
 const VIEWS = {
@@ -59,6 +59,21 @@ describe('frameCombat', () => {
       for (const r of [a, b, c]) { const cam = groundCam(r.cx, r.cz, r.h, FOV, v.W, v.H), s = cam.project(300, -200)!; expect(s.x).toBeGreaterThan(safe.l); expect(s.x).toBeLessThan(safe.r); expect(s.y).toBeGreaterThan(safe.t); expect(s.y).toBeLessThan(safe.b); }
     });
   }
+});
+
+describe('thin safe rect', () => {
+  const W = 390, H = 844, player = { x: 0, z: 0 }, target = { x: 400, z: 300 };
+  const run = (t: number, b: number, bias = 1) => frameCombat({ player, target, W, H, safe: { l: 8, t, r: W - 8, b }, fov: FOV, shipLen: LEN, bias });
+  it('fitRect widens a thin rect about its middle and leaves a roomy one alone', () => {
+    expect(fitRect({ l: 8, t: 400, r: 382, b: 450 })).toEqual({ l: 8, t: 370, r: 382, b: 480 });
+    expect(fitRect({ l: 8, t: 100, r: 382, b: 500 })).toEqual({ l: 8, t: 100, r: 382, b: 500 });
+    expect(FIT_EXTENT_MIN).toBe(110);
+  });
+  it('a few px of reflow on a thin gap does not swing the fitted height, so the zoom bias still shows', () => {
+    const a = run(400, 450), b = run(400, 436);
+    expect(Math.max(a.hFit, b.hFit) / Math.min(a.hFit, b.hFit)).toBeLessThan(1.15);
+    expect(run(400, 450, 0.85).h).toBeLessThan(a.h * 0.95);
+  });
 });
 
 describe('safeRect', () => {

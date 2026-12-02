@@ -83,10 +83,19 @@ function centre(i: FrameInput, h: number, start: { x: number; z: number }): { x:
   return { x: cx, z: cz };
 }
 
+/** Smallest width and height (px) the fit test treats the safe rect as having. The fitted height grows without bound as the rect thins, so a HUD reflow of a few px on a crowded screen swung it by a factor of two and swamped the player's zoom bias. The rect itself (and so the aim point) is untouched; only the fit tolerance is widened about its middle. */
+export const FIT_EXTENT_MIN = 110;
+export function fitRect(s: Rect): Rect {
+  const grow = (lo: number, hi: number) => { const half = Math.max((hi - lo) / 2, FIT_EXTENT_MIN / 2), m = (lo + hi) / 2; return [m - half, m + half]; };
+  const [l, r] = grow(s.l, s.r), [t, b] = grow(s.t, s.b);
+  return { l, t, r, b };
+}
+
 function fits(i: FrameInput, h: number, c: { x: number; z: number }): boolean {
-  const px = (i.safe.r - i.safe.l) * (i.pad ?? 0.08), py = (i.safe.b - i.safe.t) * (i.pad ?? 0.08);
+  const f = fitRect(i.safe);
+  const px = (f.r - f.l) * (i.pad ?? 0.08), py = (f.b - f.t) * (i.pad ?? 0.08);
   const cam = groundCam(c.x, c.z, h, i.fov, i.W, i.H);
-  return [i.player, i.target].every(p => { const s = cam.project(p.x, p.z); return !!s && s.x >= i.safe.l + px && s.x <= i.safe.r - px && s.y >= i.safe.t + py && s.y <= i.safe.b - py; });
+  return [i.player, i.target].every(p => { const s = cam.project(p.x, p.z); return !!s && s.x >= f.l + px && s.x <= f.r - px && s.y >= f.t + py && s.y <= f.b - py; });
 }
 
 /** Camera centre and height that keep the player and the target both inside the safe rect (smallest height that fits, then the player's bias, then the ship-size cap). */

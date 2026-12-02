@@ -15,6 +15,7 @@ import { interstellarActive } from './ui/interstellarPanel';
 import { takeEncounter } from './sim/game/arenaBoarding';
 import { pollRivalHail } from './ui/rivalHail';
 import { initHud, updateHud } from './ui/hud';
+import { stopLayout } from './ui/layout/manager';
 import { finish } from './sim/game/missions';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
@@ -23,8 +24,10 @@ import { tickRoute } from './ui/routeAuto';
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
 app.toast = (msg: string) => {
-  const d = document.createElement('div'); d.textContent = msg; toastEl.appendChild(d);
-  while (toastEl.children.length > 4) toastEl.firstChild!.remove();
+  const d = document.createElement('div'); d.textContent = msg; d.title = msg; toastEl.appendChild(d);
+  // The toast lane has a fixed box (layout system, ISL-72): drop the oldest toasts until the newest fit.
+  const full = () => [...toastEl.children].reduce((h, c) => h + (c as HTMLElement).offsetHeight + 4, -4) > toastEl.clientHeight + 0.5;
+  while (toastEl.children.length > 1 && (toastEl.children.length > 4 || full())) toastEl.firstChild!.remove();
   setTimeout(() => d.classList.add('out'), 3200); setTimeout(() => d.remove(), 3800);
 };
 
@@ -60,16 +63,21 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
   syncWorld(); pumpInterstellar(app.toast); // a trip that ended, or a hold that began, while the game was closed
   if (lastCatchUp.away > 0) setTimeout(() => app.toast(t('start.awayReturn', { days: String(lastCatchUp.away), time: formatReal(realMs(lastCatchUp.away)) })), 900);
   let last = performance.now(), lastSync = last;
+  let stopped = false;
   const loop = (now: number) => {
+    if (stopped) return;
     if (now - lastSync >= 1000) { lastSync = now; syncWorld(); pumpInterstellar(app.toast); } // the galaxy day rolls over on the wall clock, not on player actions (ISL-65)
     const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
     if (!world.paused && !interstellarActive()) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); const board = takeEncounter(world.arena); if (board) openBoarding(board); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
+  /** Test teardown: stops the render loop, the HUD layout tick and every CSS animation / backdrop blur, and releases the WebGL context, so a software-GL page with a huge canvas closes promptly
+   *  (an infinite tab-hint pulse over the blurred overlay kept the software compositor busy at 2552x1351). */
+  const stop = () => { stopped = true; document.documentElement.classList.add('stopped'); stopLayout(); const r = world.renderer; r.dispose(); r.forceContextLoss(); };
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, plotRoute, extendRoute, routeFull: (a: number, b: number) => isScaled(galaxySize()) ? routeScaled(a, b) : route(a, b) }; // debug handle, dev server only
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop, plotRoute, extendRoute, routeFull: (a: number, b: number) => isScaled(galaxySize()) ? routeScaled(a, b) : route(a, b) }; // debug handle, dev server only
 };
 
 // Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.
