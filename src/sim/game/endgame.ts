@@ -10,6 +10,7 @@ import { SHIPS } from '../../content/data/hulls';
 import { STRONGHOLDS, STRONGHOLDS_PER_WEEK, CODEX_ROUTE_ONLY, STRONGHOLD_REPEAT_PAY, GOALS, VOID_STORM, type StrongholdDef, type GoalDef } from '../../content/data/exploration';
 import { rankOf, addXp } from '../progression';
 import { galaxy, GALAXY_SEED } from './galaxy';
+import { galaxySize } from './galaxyScale';
 import { P, addCredits, addCargo, logLine } from './state';
 import { gateRegion } from './storyPlaces';
 import { codexView, noteFind } from './codex';
@@ -148,7 +149,7 @@ export interface GoalView { def: GoalDef; have: number; need: number; met: boole
 function counts(g: GoalDef): { have: number; need: number } {
   if (g.kind === 'hulls') return { have: hullsFlown(), need: Math.min(g.need, hullIds.length) };
   const set = g.kind === 'codex' ? collectibleCodex() : [];
-  const total = g.kind === 'codex' ? set.length : galaxy().length;
+  const total = g.kind === 'codex' ? set.length : galaxySize();   // the nominal system count (a real-shaped galaxy's ids are sparse, so its array length is larger)
   const have = g.kind === 'codex' ? set.filter(c => c.unlocked).length : new Set(P.visited).size;
   return { have, need: Math.max(1, Math.ceil(total * g.need)) };
 }

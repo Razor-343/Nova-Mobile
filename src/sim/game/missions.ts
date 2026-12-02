@@ -1,7 +1,7 @@
 // Mission generation and completion. Offers are seeded per site and change every few days.
 import { RNG, makeName } from '../../core/util';
 import { COMMODITY, FACTION, SHIPS } from '../../content/tables';
-import { Site, galaxy, allSites, systemDetail, route } from './galaxy';
+import { Site, galaxy, allSites, systemDetail, route, routeJumps } from './galaxy';
 import { P, Mission, adjustRep, addCredits, removeCargo, cargoFree, stats, paxUsed, logLine } from './state';
 import { bus } from '../../core/events';
 import { perkFx, addXp, missionAccess, factionTier, tierIndex } from '../progression';
@@ -188,4 +188,4 @@ export function arriveAt(site: Site): string[] {
   msgs.push(...campaignArrive(site));
   return msgs;
 }
-export function jumpsTo(sysId: number): number { return sysId === P.sys ? 0 : route(P.sys, sysId).length; }
+export function jumpsTo(sysId: number): number { return routeJumps(P.sys, sysId); }

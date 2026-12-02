@@ -1,9 +1,11 @@
 // ISL-27 (design 8.6 outposts, Addendum B5 player-built stations): content tables. Data only, no sim, no DOM.
 // Validated by validateBases() below (tests/bases.test.ts). Original IP, no external assets.
+import { GATE_SIZES, GateSizeId } from './gateways';
 
 export type BaseModuleId =
   | 'rig' | 'refinery' | 'depot' | 'hab'                                           // outpost structures (8.6)
-  | 'core' | 'reactor' | 'dock' | 'habitat' | 'storage' | 'factory' | 'shipyard' | 'turret' | 'sensor' | 'market';   // station modules (B5)
+  | 'core' | 'reactor' | 'dock' | 'habitat' | 'storage' | 'factory' | 'shipyard' | 'turret' | 'sensor' | 'market'   // station modules (B5)
+  | GateSizeId;                                                                      // player gateways (ISL-67, D4)
 
 export type BaseRole = 'engineer' | 'gunner' | 'quartermaster' | 'scientist' | 'pilot';
 /** Which holding a module can be built on: a ground outpost, an orbital or upgraded station, or both. */
@@ -71,6 +73,9 @@ export const BASE_MODULES: readonly BaseModuleDef[] = [
     materials: { electronics: 6, alloys: 4 }, days: 3, crew: { scientist: 1 }, power: -2, warning: 0.6, maxLevel: 1, limit: 1 }),
   M({ id: 'market', name: 'Market', desc: 'Makes the station a market node: traffic buys the store\'s goods and prices around it shift.', where: 'station', cost: 30000,
     materials: { electronics: 6, machinery: 6 }, days: 4, crew: { quartermaster: 1 }, power: -3, services: ['market'], maxLevel: 1, limit: 1 }),
+  // ---- player gateways (D4): the most construction in the game. One gate per station (sim/game/gateways.ts enforces it across sizes).
+  ...GATE_SIZES.map(g => M({ id: g.id, name: g.name, desc: `${g.desc} Linked to a gate at another star, it opens an instant crossing.`, where: 'station', cost: g.cost,
+    materials: g.materials, days: g.days, crew: { engineer: 2 }, power: g.power, maxLevel: 1, limit: 1 })),
 ];
 export const BASE_MODULE: Record<string, BaseModuleDef> = Object.fromEntries(BASE_MODULES.map(m => [m.id, m]));
 

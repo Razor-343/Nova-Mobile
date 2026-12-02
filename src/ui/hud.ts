@@ -3,6 +3,7 @@ import { app } from './app';
 import { World, isShip, Ship, Roid } from '../render/scene';
 import { FACTION } from '../content/tables';
 import { Body, galaxy } from '../sim/game/galaxy';
+import { routePlotting } from '../sim/game/navigation';
 import { P } from '../sim/game/state';
 import { approach, galaxyScreen, systemScreen, menuScreen, isOpen } from './panels';
 import { clamp, fmt, hex } from '../core/util';
@@ -313,6 +314,7 @@ function slowUpdate() {
   const n = w.nav, hop = w.nextHop();
   if (n) { css($('navbox'), 'display', 'block'); txt($('n-name'), n.name); txt($('n-sub'), `${dist(Math.max(0, Math.hypot(n.x - p.x, n.z - p.z) - n.radius))}${w.autopilot ? ' · AUTOPILOT' : ''}`); }
   else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
+  else if (routePlotting(P.sys, P.routeTo)) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), i18n('route.plotting')); }
   else css($('navbox'), 'display', 'none');
   css($('readouts'), 'display', $('tgt').style.display === 'block' || $('navbox').style.display === 'block' ? 'flex' : 'none');
   // The readouts' size and visibility change here; re-lay out now rather than on the 120 ms safety tick, or a freshly shown #tgt sits over #navbox until then.

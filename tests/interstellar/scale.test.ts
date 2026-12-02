@@ -1,6 +1,6 @@
 // ISL-64 AC1: a real light-year scale at every galaxy size, and the densities of deep-space content per light-year.
 import { afterEach, describe, expect, it } from 'vitest';
-import { galaxy } from '../../src/sim/game/galaxy';
+import { galaxy, type Sys } from '../../src/sim/game/galaxy';
 import { GALAXY_SIZES, LEGACY_SIZE, setGalaxySize } from '../../src/sim/game/galaxyScale';
 import { LY, CONTACTS } from '../../src/content/data/interstellar';
 import { cellSites, sitesAlong, DEEP_CELL_LY, siteById, reachLy, oortSites, beaconsBetween } from '../../src/sim/game/deepSpace';
@@ -10,11 +10,14 @@ import { lyBetween } from '../../src/sim/game/interstellar';
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 afterEach(() => { setGalaxySize(LEGACY_SIZE); });
 
+/** The first `m` systems by id. Real-shaped galaxies number sectors by grid cell, so some ids hold no system and `g[i]` is undefined there. */
+const firstSystems = (g: Sys[], m: number): Sys[] => { const out: Sys[] = []; for (let i = 0; out.length < m && i < g.length; i++) { const s = g[i]; if (s) out.push(s); } return out; };
+
 describe('the light-year scale (AC1)', () => {
   for (const n of GALAXY_SIZES) {
     it(`${n} systems: neighbour spacing is typically 3 to 10 ly, median 4 to 7`, () => {
       setGalaxySize(n); const g = galaxy(), m = Math.min(n, 800), pts: [number, number][] = [];
-      for (let i = 0; i < m; i++) pts.push([g[i].x, g[i].y]);
+      for (const s of firstSystems(g, m)) pts.push([s.x, s.y]);
       const nn = pts.map((p, i) => { let b = Infinity; for (let j = 0; j < m; j++) if (j !== i) b = Math.min(b, Math.hypot(p[0] - pts[j][0], p[1] - pts[j][1])); return b * LY.perUnit; }).sort((a, b) => a - b);
       const q = (f: number) => nn[Math.floor(f * (nn.length - 1))];
       expect(q(0.05)).toBeGreaterThanOrEqual(3); expect(q(0.9)).toBeLessThanOrEqual(10); expect(q(0.5)).toBeGreaterThan(4); expect(q(0.5)).toBeLessThan(7);

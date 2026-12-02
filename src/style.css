@@ -214,7 +214,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .perks { list-style:none; margin:6px 0 0; padding:0; } .perks li { padding:3px 0; opacity:.5; font-size:13px; } .perks li.got { opacity:1; } .perks li.got b { color:#6fe08a; }
 .tier { white-space:nowrap; } .tier.hostile { color:#ff6a5a; } .tier.wary { color:#ffa860; } .tier.trusted { color:#6fe08a; } .tier.honoured { color:var(--pay); }
 .ginfo { align-items:flex-start; max-height:44vh; overflow-y:auto; } .gtxt { min-width:0; flex:1; } .gchain { margin-top:6px; font-size:12px; } .gchain .leg { color:#b8c6de; padding:1px 0; } .gchain .leg.out { color:#ff8a70; }
-.gopts { display:flex; gap:6px; padding:0 14px 8px; } .gopts .tg { padding:6px 12px; background:#101a2c; border:1px solid var(--line); border-radius:8px; color:var(--dim); min-height:36px; } .gopts .tg.on { background:#17335e; color:#fff; border-color:#3f6cb8; }
+.gopts { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; padding:0 14px 8px; } .gopts .tg { padding:6px 12px; background:#101a2c; border:1px solid var(--line); border-radius:8px; color:var(--dim); min-height:36px; } .gopts .tg.on { background:#17335e; color:#fff; border-color:#3f6cb8; }
 @media (max-width:720px) { .mrow { flex-direction:column; align-items:stretch; } .mact { max-width:none; justify-content:flex-start; } }
 /* ---------- Wingmen (ISL-40): fleet chips, command menu, cantina cards ---------- */
 #fleet { display:none; gap:3px; text-shadow:0 1px 3px #000; }

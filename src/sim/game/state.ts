@@ -15,6 +15,7 @@ import { startCodex } from './storyContent';
 import { ClockState, bindClock, newClock, gameDay } from '../clock';
 import { AssetsState, assetsDefaults, crewFx, FLAGSHIP } from './holdings';
 import { BasesState, basesDefaults } from './baseTypes';
+import type { GatesState } from './gateTypes';
 import { JobsState, jobsDefaults } from '../jobs';
 import type { SurveyState, Trip } from './interstellar';
 
@@ -88,6 +89,8 @@ export interface Player extends LivingState {
   deep?: { id: string };
   /** ISL-64: deep-space sites found, probes and charted dark systems. */
   survey?: SurveyState;
+  /** ISL-67 (optional, no version bump): player-built gateways, kept in their own world section (sim/game/gateways.ts). */
+  gates?: GatesState;
 }
 
 export interface Stats {

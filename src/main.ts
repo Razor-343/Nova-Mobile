@@ -3,7 +3,7 @@ import './style.css';
 import { app } from './ui/app';
 import { World } from './render/scene';
 import { galaxy, hubStart, route, systemDetail } from './sim/game/galaxy';
-import { LEGACY_SIZE, generatedSectors, homeSystemId, isScaled, setGalaxySize } from './sim/game/galaxyScale';
+import { LEGACY_SIZE, extendRoute, generatedSectors, galaxySize, homeSystemId, isScaled, plotRoute, routeScaled, setGalaxySize } from './sim/game/galaxyScale';
 import { P, newPlayer } from './sim/game/state';
 import { syncWorld, lastCatchUp, registerWorldHandlers } from './sim/game/worldTick';
 import { formatReal, realMs } from './sim/clock';
@@ -77,7 +77,7 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
   const stop = () => { stopped = true; document.documentElement.classList.add('stopped'); stopLayout(); const r = world.renderer; r.dispose(); r.forceContextLoss(); };
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop }; // debug handle, dev server only
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop, plotRoute, extendRoute, routeFull: (a: number, b: number) => isScaled(galaxySize()) ? routeScaled(a, b) : route(a, b) }; // debug handle, dev server only
 };
 
 // Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.

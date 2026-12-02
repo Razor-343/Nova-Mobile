@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import '../world/helpers';
 import { newPlayer, P } from '../../src/sim/game/state';
-import { LEGACY_SIZE, setGalaxySize, GALAXY_SIZES } from '../../src/sim/game/galaxyScale';
+import { LEGACY_SIZE, setGalaxySize, GALAXY_SIZES, homeSystemId } from '../../src/sim/game/galaxyScale';
 import { Arena, DEFAULT_BUDGETS } from '../../src/sim/game/arena';
 import { allSites, galaxy, systemDetail, route } from '../../src/sim/game/galaxy';
 import { darkSystemsNear } from '../../src/sim/game/darkSystems';
@@ -23,10 +23,10 @@ for (const size of GALAXY_SIZES) for (const layout of ['legacy', 'real'] as cons
   describe(`dark system at ${size} systems, ${layout} layout`, () => {
     it('loads, simulates, lists sites, offers and prices, ticks days and saves', () => {
       setGalaxySize(size); newPlayer('Dark', 0, layout);
-      const at = galaxy()[0], id = darkSystemsNear(at.x, at.y, 80)[0]; expect(id).toBeGreaterThan(0);
+      const at = galaxy()[homeSystemId()], id = darkSystemsNear(at.x, at.y, 80)[0]; expect(id).toBeGreaterThan(0);
       P.sys = id; P.pos = null; delete P.frame; P.visited.push(id);
       const det = systemDetail(id); expect(det.bodies.length).toBeGreaterThan(0);
-      const a = new Arena(DEFAULT_BUDGETS); a.load(id, 0);
+      const a = new Arena(DEFAULT_BUDGETS); a.load(id, homeSystemId());
       for (let i = 0; i < 120; i++) a.step(1 / 60);
       expect(a.det.sys.id).toBe(id); expect(a.jumpLimit()).toBeGreaterThan(0);
       expect(a.nextHop()).toBe(-1); // no lanes: the lane jump drive has nowhere to go
