@@ -35,9 +35,10 @@ describe('payouts at every galaxy size', () => {
   for (const size of GALAXY_SIZES) {
     it(`${size} systems: surveys, firsts and contracts stay between 1 cr and 3x the starter ship`, () => {
       const home = start(size); const limit = 3 * shipValue();
-      let bodies = 0, contracts = 0, maxSurvey = 0;
-      // A scientist-grade fit: the largest multiplier a pilot can reach on the survey path.
-      for (const id of sampleSystems(size, home, 60)) {
+      let bodies = 0, contracts = 0, maxSurvey = 0, maxReward = 0;
+      // A scientist-grade fit: the largest multiplier a pilot can reach on the survey path (three Mk III scanners and three Mk II probe launchers).
+      P.mods = [...P.mods, 'scanner3', 'scanner3', 'scanner3', 'probes2', 'probes2', 'probes2'];
+      for (const id of sampleSystems(size, home, 400)) {
         const det = systemDetail(id) as RealDetail;
         for (const b of det.bodies) {
           if (b.kind === 'station' || b.kind === 'derelict') continue;
@@ -48,14 +49,15 @@ describe('payouts at every galaxy size', () => {
           if (b.kind === 'field' && b.realKind === 'patch') expect(surveyBase(b), 'a field pays per segment, not by orbit').toBe(SURVEY.field);
         }
       }
-      for (const id of sampleSystems(size, home, 40)) for (const s of allSites(id)) {
+      for (const id of sampleSystems(size, home, 300)) for (const s of allSites(id)) {
         if (!s.services.includes('market')) continue;
         for (const day of [0, 4, 8, 12]) {
           setGameDay(day);
-          for (const m of offers(s)) { contracts++; expect(m.reward, m.id).toBeGreaterThan(0); expect(m.reward, m.id + ' ' + m.type + ' ' + m.title).toBeLessThanOrEqual(limit); }
+          for (const m of offers(s)) { contracts++; maxReward = Math.max(maxReward, m.reward); expect(m.reward, m.id).toBeGreaterThan(0); expect(m.reward, m.id + ' ' + m.type + ' ' + m.title).toBeLessThanOrEqual(limit); }
         }
       }
-      expect(bodies).toBeGreaterThan(100); expect(contracts).toBeGreaterThan(100);
+      console.log(`[ISL-139 audit] ${size} systems: ${bodies} bodies (max survey ${maxSurvey} cr), ${contracts} contract offers, max reward ${maxReward} cr`);
+      expect(bodies).toBeGreaterThanOrEqual(2000); expect(contracts).toBeGreaterThanOrEqual(2000);
     });
   }
   it('the worst case (ceiling plus both firsts) is inside the limit', () => {
