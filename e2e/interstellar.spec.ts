@@ -45,7 +45,7 @@ test('supercruise leg and a sub-light long haul: a safe-hold contact each, arriv
     const at = g.galaxy()[P.sys]; const darks = D.darkSystemsNear(at.x, at.y, 40);
     for (const id of darks) for (let n = 0; n < 60; n++) {
       I.survey().trips = n; const q = I.quote('supercruise', { k: 'sys', id }, 'oort', undefined, true);   // quoted as the flown drive (ISL-145)
-      if (q.ok && q.contacts.length) return { id, trips: n, ly: q.ly, legs: q.legs, contacts: q.contacts.length };
+      if (q.ok && q.contacts.some((c: any) => !c.opt)) return { id, trips: n, ly: q.ly, legs: q.legs, contacts: q.contacts.length };   // a contact that holds (ISL-145: `opt` ones are passed)
     }
     return null;
   });
@@ -64,8 +64,8 @@ test('supercruise leg and a sub-light long haul: a safe-hold contact each, arriv
   await expect(page.locator('#bubble-info')).toContainText('Interstellar drive'); // the drive bubble
   await expect(page.locator('#bubble-info')).toContainText('arrives in');
   await page.screenshot({ path: `${SHOTS}/supercruise-underway.png` });
-  // The app is "closed" until the contact is reached: the trip stops in a safe hold and waits.
-  const c1 = await page.evaluate(async () => { const P = (window as any).__game.P(); const c = P.trip.contacts[0]; return { at: c.at, start: P.trip.start }; });
+  // The app is "closed" until the first contact that holds is reached (ISL-145: the passing `opt` ones do not): the trip stops in a safe hold and waits.
+  const c1 = await page.evaluate(async () => { const P = (window as any).__game.P(); const c = P.trip.contacts.find((x: any) => !x.opt); return { at: c.at, start: P.trip.start }; });
   await skip(page, c1.at + 3 * 3_600_000);
   await expect(page.locator('#overlay')).toContainText('Safe hold', { timeout: 8000 });
   await page.screenshot({ path: `${SHOTS}/safe-hold.png` });
@@ -86,7 +86,7 @@ test('supercruise leg and a sub-light long haul: a safe-hold contact each, arriv
   const t2 = await page.evaluate(async () => {
     const I = await import('/src/sim/game/interstellar.ts'); const D = await import('/src/sim/game/darkSystems.ts'); const g = (window as any).__game, P = g.P();
     const at = g.galaxy()[P.sys]; const cands = [...D.darkSystemsNear(at.x, at.y, 60), ...I.destinations(60).filter((d: any) => d.ref.k === 'sys').map((d: any) => d.ref.id)].filter((i: number) => i !== P.sys);
-    for (const id of cands) { const q = I.quote('sublight', { k: 'sys', id }, 'oort'); if (q.ok && q.contacts.length && q.galaxyYears < 80) return { id, ly: q.ly, ship: q.shipYears, galaxy: q.galaxyYears, contacts: q.contacts.length }; }
+    for (const id of cands) { const q = I.quote('sublight', { k: 'sys', id }, 'oort'); if (q.ok && q.contacts.some((c: any) => !c.opt) && q.galaxyYears < 80) return { id, ly: q.ly, ship: q.shipYears, galaxy: q.galaxyYears, contacts: q.contacts.length }; }
     return null;
   });
   expect(t2, 'a sub-light haul with a contact the sensors see').not.toBeNull();
@@ -98,7 +98,7 @@ test('supercruise leg and a sub-light long haul: a safe-hold contact each, arriv
   await page.screenshot({ path: `${SHOTS}/longhaul-plan.png` });
   await page.locator('#overlay [data-a="istlgo"]').click();
   await expect(page.locator('#overlay')).toContainText('Long haul');
-  const c2 = await page.evaluate(() => { const P = (window as any).__game.P(); return { at: P.trip.contacts[0].at, ms: P.trip.travelMs, kind: P.trip.contacts[0].kind }; });
+  const c2 = await page.evaluate(() => { const P = (window as any).__game.P(), c = P.trip.contacts.find((x: any) => !x.opt); return { at: c.at, ms: P.trip.travelMs, kind: c.kind }; });
   await skip(page, 24 * 3_600_000 * 400 + c2.at); // far past the end: the contact still holds the ship
   await expect(page.locator('#overlay')).toContainText('Safe hold', { timeout: 8000 });
   expect(await page.evaluate(() => (window as any).__game.P().trip !== undefined)).toBe(true);
