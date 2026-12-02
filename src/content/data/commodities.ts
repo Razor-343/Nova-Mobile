@@ -24,13 +24,13 @@ export const COMMODITIES: Commodity[] = [
 export const COMMODITY: Record<string, Commodity> = Object.fromEntries(COMMODITIES.map(c => [c.id, c]));
 
 /** Price multipliers where a settlement makes a commodity (out) and where it needs it (in): the trade spread (10.2). */
-export const ECON_SPREAD = { out: 0.8, in: 1.4 };
+export const ECON_SPREAD = { out: 0.8, in: 1.5 };
 /**
  * In-system margin (ISL-145): where one system holds both a market that makes a commodity and one that needs it, local haulers
  * close most of the gap (the markets are hours apart, not jumps), so both ends keep only `share` of their spread. A system without
  * such a pair, including every system with a single market, prices exactly as without it.
  */
-export const IN_SYSTEM_MARGIN = { share: 1 };
+export const IN_SYSTEM_MARGIN = { share: 0.6 };
 
 /** What each kind of settlement makes cheaply (out) and pays extra for (in). */
 export const ECON: Record<string, Economy> = {

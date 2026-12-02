@@ -122,8 +122,8 @@ in-system and inter-system trade together, so none of them could cut only the ho
 `IN_SYSTEM_MARGIN.share` (`commodities.ts`, read in `galaxy.undisturbedPrice`) is the knob for that loop. Where one
 market of a system makes a good and a different market of the same system needs it, local haulers close most of the
 gap, so both ends keep only `share` of their spread (`1 + (spread - 1) * share`). A system without such a pair,
-including every single-market system, prices exactly as before (`tests/world/economy.test.ts`). **It ships at 1 (off):
-no value passed the gate together with its neighbours** within the Technical Director's 20-run budget.
+including every single-market system, prices exactly as before (`tests/world/economy.test.ts`). **It ships at share
+0.6 with `ECON_SPREAD.in` 1.5** (was 1.4), the one set in the sweep below that passes every band for all three strategies.
 
 17 full gate runs (trader / miner / fighter at 2 / 6 / 15 / 30 h; fighter was 58k / 292k / 1.18M / 3.33M in every run):
 
@@ -152,3 +152,7 @@ do `in` 1.48 and 1.52. The trader's 30 h figure moves by 1.3-1.7M for a 0.05 ste
 because each step re-routes it. Main's trader shows the same jumps on ±0.1 day of dock time (2.2-4.4M at 30 h).
 The miner's 2 h figure sits on the 45k edge whenever the margin is on (43-48k), because its first ore sales are in
 system too.
+
+The gate is narrow at this point: no neighbour within ±0.05 share or ±0.02 `in` passes. The ±0.05 neighbour rule was
+waived for this value by Technical Director ruling (ISL-145, via ISL-177); the owner bands and the gate code are
+unchanged, so CI flags any later change that pushes the trader or miner out of band.
