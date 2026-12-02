@@ -6,7 +6,7 @@ import { P, stats } from '../sim/game/state';
 import { cr, esc } from '../core/util';
 import { gameDay, wallNow } from '../sim/clock';
 import { save } from '../save/store';
-import { SUPERCRUISE, PROBE } from '../content/data/interstellar';
+import { DARK, SUPERCRUISE, PROBE } from '../content/data/interstellar';
 import {
   PlaceRef, Zone, shownName, chooseHold, collectProbes, depart, destinations, holdView, here, launchProbe, placeOf, probeQuote, quote, samePlace, settleTrip, signalChain,
   survey, tripEnd, tripProgress, type Quote, type TripEvent,
@@ -63,11 +63,11 @@ function planner(prefix = ''): string {
   h += `<div class="btns">${btn('Interstellar drive', 'istlmode', 'supercruise', 'sm' + (mode === 'supercruise' ? ' pri' : ''))}${btn('Sub-light long haul', 'istlmode', 'sublight', 'sm' + (mode === 'sublight' ? ' pri' : ''))}</div>`;
   h += `<div class="dim">${mode === 'supercruise' ? `Warp between the stars in legs of 30 to 60 minutes of real time (30 at the nearest neighbour, 60 at ${SUPERCRUISE.maxLegLy} ly). Uses fuel. Runs while the game is closed.` : 'A relativistic flip-and-burn at your drive acceleration. Ship time and galaxy time differ; the trip runs in real time for days or months, even with the game closed.'}</div>`;
   const list = destinations();
-  h += `<h3>Destination</h3><div class="col">` + (list.length ? list.slice(0, 12).map(d => {
+  h += `<h3>Destination</h3><div class="col">` + (list.length ? list.filter((d, i) => i < 12 || d.tag === 'unlit' || d.tag === 'dark').map(d => {
     const on = sel && samePlace(sel, d.ref);
     const tag = d.tag === 'lane' ? '' : d.tag === 'dark' ? ' · dark system' : d.tag === 'unlit' ? ' · uncharted' : ` · ${KIND_LABEL[d.kind!]}`;
     return btn(`${esc(d.name)} · ${fmtLy(d.ly)}${tag}`, 'istlsel', d.tag === 'site' ? `d:${d.ref.id}` : `s:${d.ref.id}`, 'wide' + (on ? ' pri' : ''));
-  }).join('') : '<div class="dim">Nothing charted within 45 ly.</div>') + `</div>`;
+  }).join('') : `<div class="dim">Nothing charted within ${DARK.sightLy} ly.</div>`) + `</div>`;
   if (sel && at) {
     if (!placeOf(sel)) sel = null;
     else {

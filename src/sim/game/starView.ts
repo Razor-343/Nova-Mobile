@@ -34,6 +34,8 @@ function codexClass(s: Star): string {
 export const heatOf = (lumSun: number): number => Math.min(1.9, Math.max(0.6, 1 + 0.2 * Math.log10(Math.max(lumSun, 1e-9))));
 
 const cache = new Map<number, StarView>();
+/** Map browsing at 1,000,000 systems reads many stars: the cache is bounded (each entry is rebuilt from its seed on demand). */
+const CACHE = 50_000;
 
 /** The star of `sys` on the running layout. */
 export function starOf(sys: Sys): StarView {
@@ -42,7 +44,19 @@ export function starOf(sys: Sys): StarView {
   if (!v) {
     const s = primaryStar(sys.seed, sys.name);
     v = { cls: s.label, color: s.color, heat: heatOf(s.lum), codex: codexClass(s) };
+    if (cache.size >= CACHE) cache.clear();
     cache.set(sys.seed, v);
   }
   return v;
+}
+
+/** Luminosity (Sun = 1) a legacy star's heat stands for: the inverse of heatOf. */
+const lumOfHeat = (heat: number): number => 10 ** ((heat - 1) / 0.2);
+/**
+ * What the galaxy map draws for a star (ISL-141): its light colour and luminosity, from the system's seed and the legacy star the
+ * sector layout rolled, without building the system. The same star `starOf` reports for the system, on either layout.
+ */
+export function starLight(seed: number, legacy: Sys['star']): { color: number; lum: number } {
+  if (!isReal()) return { color: legacy.color, lum: lumOfHeat(legacy.heat) };
+  const s = primaryStar(seed); return { color: s.color, lum: s.lum };
 }

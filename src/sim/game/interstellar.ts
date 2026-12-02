@@ -7,7 +7,7 @@
 // Rules live here as pure-ish functions (they read the player state like the rest of sim/game), the UI only displays them (D5.3).
 // Multiplayer-readiness (D5): one clock, deterministic from (seed, trip seed), stable ids, pilot state in `Player.trip/deep/survey`.
 import { COMMODITY, SHIP } from '../../content/tables';
-import { BEACON, CONTACT, CONTACTS, CONTACT_CHOICES, HAUL, LY, PROBE, SIGNAL_CHAINS, SUPERCRUISE, type ContactKind } from '../../content/data/interstellar';
+import { BEACON, CONTACT, CONTACTS, CONTACT_CHOICES, DARK, HAUL, LY, PROBE, SIGNAL_CHAINS, SUPERCRUISE, type ContactKind } from '../../content/data/interstellar';
 import { XP } from '../../content/data/progression';
 import type { ChainChoice } from '../../content/schema';
 import { RNG, hashStr } from '../../core/util';
@@ -363,10 +363,11 @@ export function collectProbes(now = wallNow()): number[] {
   return done;
 }
 
-/** Dark systems a pilot can see on the map: charted or visited ones anywhere, and unlit stars near the pilot's position. */
+/** Dark systems a pilot can see on the map: charted or visited ones anywhere, and every unlit star within interstellar range
+ *  (DARK.sightLy, the planner's reach). ISL-141: this was a fixed 30 ly against one dark system per 36 ly cell, so a pilot saw 0-2. */
 export function knownDarkSystems(): { id: number; charted: boolean }[] {
   const at = placeOf(here()); if (!at) return [];
-  const ids = new Set<number>([...survey().charted, ...P.visited.filter(isDarkId), ...darkSystemsNear(at.x, at.y, 30)]);
+  const ids = new Set<number>([...survey().charted, ...P.visited.filter(isDarkId), ...darkSystemsNear(at.x, at.y, DARK.sightLy)]);
   return [...ids].filter(id => !!darkSystem(id)).map(id => ({ id, charted: survey().charted.includes(id) || P.visited.includes(id) })).sort((a, b) => a.id - b.id);
 }
 
@@ -374,8 +375,8 @@ export function knownDarkSystems(): { id: number; charted: boolean }[] {
 // ---------------------------------------------------------------- destinations
 
 export interface Destination { ref: PlaceRef; name: string; ly: number; tag: 'lane' | 'dark' | 'unlit' | 'site'; kind?: ContactKind; }
-/** Where a pilot can go from here: the nearest lane systems, dark systems (charted ones named, others shown as unlit stars) and the deep-space sites found, nearest first. */
-export function destinations(maxLy = 45, perKind = 6): Destination[] {
+/** Where a pilot can go from here: the nearest lane systems, every dark system in range (charted ones named, others shown as unlit stars) and the deep-space sites found, nearest first. */
+export function destinations(maxLy = DARK.sightLy, perKind = 6): Destination[] {
   const at = placeOf(here()); if (!at) return [];
   const out: Destination[] = [];
   const lane: Sys[] = [];
