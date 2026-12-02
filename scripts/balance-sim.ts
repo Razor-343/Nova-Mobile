@@ -49,12 +49,14 @@ export interface Run {
 
 /** Days of jumping along the shortest route. */
 export const travelDays = (from: number, to: number) => route(from, to).reduce((n, s, i, a) => n + jumpDays(i ? a[i - 1] : from, s), 0);
-/** Systems within `n` jumps of `sys` (including it). */
-export function within(sys: number, n: number): number[] {
-  const g = galaxy(); const seen = new Set([sys]); let f = [sys];
-  for (let j = 0; j < n; j++) { const nx: number[] = []; for (const s of f) for (const l of g[s].links) if (!seen.has(l)) { seen.add(l); nx.push(l); } f = nx; }
-  return [...seen];
+/** Systems within `n` jumps of `sys` (including it), with the jumps to each: the length of the shortest route, found once by the walk. */
+export function hopsWithin(sys: number, n: number): Map<number, number> {
+  const g = galaxy(); const seen = new Map([[sys, 0]]); let f = [sys];
+  for (let j = 0; j < n; j++) { const nx: number[] = []; for (const s of f) for (const l of g[s].links) if (!seen.has(l)) { seen.set(l, j + 1); nx.push(l); } f = nx; }
+  return seen;
 }
+/** Systems within `n` jumps of `sys` (including it). */
+export const within = (sys: number, n: number): number[] => [...hopsWithin(sys, n).keys()];
 export const markets = (sys: number) => allSites(sys).filter(s => s.services.includes('market') && !s.services.includes('black'));
 const legalStock = (s: Site) => stock(s).filter(c => c !== 'relics');
 const ORES = ['ferrous', 'rareearth', 'ice', 'crystal'];
@@ -335,9 +337,12 @@ export class Agent {
     // No contract: sweep the most dangerous system in reach. A hunter moves to the frontier once and works it, so the
     // trip is amortised over `huntStay` sweeps; it needs a market within a jump to rearm and repair, and when that market is
     // in the next system every sweep pays the jump there and back (ISL-145: on the gate network that is the common case).
-    const g = galaxy(); const rearm = (s: number) => (markets(s).length ? 0 : 2 * jumpDays(s, s));
-    const score = (s: number) => g[s].danger / (BALANCE.fighter.huntDays + travelDays(P.sys, s) / BALANCE.fighter.huntStay + rearm(s));
-    const to = within(P.sys, BALANCE.fighter.huntRange).filter(s => within(s, 1).some(x => markets(x).length)).sort((a, b) => score(b) - score(a) || a - b)[0] ?? P.sys;
+    // Every gate jump takes the same time, so the trip to a system is its jumps from the walk (no route search per candidate: on the gate
+    // network ten jumps reach thousands of systems).
+    const g = galaxy(); const rearm = (s: number) => (markets(s).length ? 0 : 2 * jumpDays(s, s)); const hops = hopsWithin(P.sys, BALANCE.fighter.huntRange);
+    const score = new Map<number, number>();
+    for (const [s, h] of hops) if (within(s, 1).some(x => markets(x).length)) score.set(s, g[s].danger / (BALANCE.fighter.huntDays + h * jumpDays(P.sys, s) / BALANCE.fighter.huntStay + rearm(s)));
+    const to = [...score.keys()].sort((a, b) => score.get(b)! - score.get(a)! || a - b)[0] ?? P.sys;
     if (to !== P.sys) this.travel(to);
     const n = Math.round(BALANCE.fighter.huntKillsPerDanger * g[to].danger * BALANCE.fighter.huntDays / 3);
     this.advance(Math.max(0, BALANCE.fighter.huntDays - n * BALANCE.fighter.killDays));

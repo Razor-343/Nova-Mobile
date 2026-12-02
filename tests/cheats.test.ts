@@ -209,15 +209,16 @@ describe('story', () => {
     expect(C.startAnomaly('nope').ok).toBe(false);
   });
   it('infinite fuel lets an interstellar trip cost more than a full tank, and does not drain it', () => {
+    // ISL-145: supercruise is the flown drive, so the trips are quoted and started as the drive does (flown = true).
     C.setInfiniteFuel(false); P.fuel = computeStats(SHIP[P.ship], P.mods).fuelMax;
     const tank = P.fuel; let far: number | null = null, cost = 0;
-    for (const s of galaxy()) { if (s.id === P.sys) continue; const q = quote('supercruise', { k: 'sys', id: s.id }, 'interstellar'); if (q.fuel > tank) { far = s.id; cost = q.fuel; break; } }
+    for (const s of galaxy()) { if (s.id === P.sys) continue; const q = quote('supercruise', { k: 'sys', id: s.id }, 'interstellar', undefined, true); if (q.fuel > tank) { far = s.id; cost = q.fuel; break; } }
     expect(far, 'a trip dearer than one tank').not.toBeNull();
     const to = { k: 'sys', id: far! } as const;
-    expect(quote('supercruise', to, 'interstellar').why).toMatch(/Needs .* fuel/);
+    expect(quote('supercruise', to, 'interstellar', undefined, true).why).toMatch(/Needs .* fuel/);
     C.setInfiniteFuel(true); P.fuel = 0;
-    const q = quote('supercruise', to, 'interstellar'); expect(q.why).not.toMatch(/Needs .* fuel/); expect(cost).toBeGreaterThan(tank);
-    P.credits = 1e9; expect(depart(q).ok).toBe(true); expect(P.fuel).toBe(0);
+    const q = quote('supercruise', to, 'interstellar', undefined, true); expect(q.why).not.toMatch(/Needs .* fuel/); expect(cost).toBeGreaterThan(tank);
+    P.credits = 1e9; expect(depart(q, true).ok).toBe(true); expect(P.fuel).toBe(0);
   });
   it('lists every kind of thing the menu can offer', () => {
     const c = C.catalogue(); for (const k of Object.keys(c) as (keyof typeof c)[]) expect(c[k].length, k).toBeGreaterThan(0);
