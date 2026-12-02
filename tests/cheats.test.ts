@@ -227,7 +227,7 @@ describe('story', () => {
 
 describe('save format', () => {
   it('the new version has its migration, and a v11 save loads unmarked', () => {
-    expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); expect(SAVE_VERSION).toBe(12);
+    expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); expect(SAVE_VERSION).toBe(13);
     const v11 = { ...JSON.parse(JSON.stringify(P)), v: 11 }; delete v11.dev;
     expect(migrateRaw(v11)!.dev).toBe(false);
     const p = migrateSave(v11)!; expect(p.v).toBe(SAVE_VERSION); expect(p.dev).toBeUndefined(); expect(p.credits).toBe(P.credits);
