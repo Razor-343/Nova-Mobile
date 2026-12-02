@@ -18,7 +18,7 @@ import { P, addCargo, addCredits, cargoFree, cargoUsed, computeStats, logLine, s
 import { FLAGSHIP, CrewMember, crewPower } from './holdings';
 import { beforeSale, crewOn, crewWage, storeAt } from './assets';
 import { Holding } from './baseTypes';
-import { holdingById, holdingSiteId, powerOf, runStates, staffOf } from './bases';
+import { constructionBlock, holdingById, holdingSiteId, powerOf, runStates, staffOf } from './bases';
 import { galaxy } from './galaxy';
 import { systemOwner } from './war';
 import { unlockCodex } from './codex';
@@ -316,7 +316,8 @@ export function patchHull(): Result {
   return ok('Patched the hull with spare parts.');
 }
 /** Sells fabricated items at a station market (the caller checks the player is docked at one). */
-export function sellItem(id: string, qty: number): Result {
+export function sellItem(id: string, qty: number, siteId = ''): Result {
+  const cb = constructionBlock(siteId); if (cb) return fail(cb);
   const it = JOB_ITEM[id], have = P.jobs.stock[id] ?? 0; const n = Math.min(Math.floor(qty), have);
   if (!it || n <= 0) return fail('Nothing to sell.');
   P.jobs.stock[id] -= n; if (P.jobs.stock[id] <= 0) delete P.jobs.stock[id];

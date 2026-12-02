@@ -14,7 +14,7 @@ import { galaxySize, isFarRoute, isScaled, sampleRoute } from './galaxyScale';
 import { Site, allSites, findSite, galaxy, route, routeJumps, systemDetail } from './galaxy';
 import { P, addCargo, addCredits, cargoUsed, computeStats, installBlock, logLine, paxUsed, removeCargo, localPriceMul, unfitBlock } from './state';
 import { tradeQuote } from './economy';
-import { storageBonus } from './bases';
+import { constructionBlock, storageBonus } from './bases';
 import { recordTrade } from './market';
 import { pushNews } from './news';
 import { Wingman } from './living';
@@ -82,13 +82,14 @@ export const lotsOf = (siteId: string): PropertyLot[] => peekStore(siteId)?.lots
 /** Why a lot of this kind cannot be bought here, or ''. */
 export function lotBlock(site: Site, kind: PropertyKind): string {
   const d = PROPERTY[kind]; if (!d) return 'Unknown property.';
+  const cb = constructionBlock(site.id); if (cb) return cb;
   if (lotsOf(site.id).filter(l => l.kind === kind).length >= d.maxPerSite) return `You already own ${d.maxPerSite} ${d.name.toLowerCase()}s here.`;
   if (P.credits < lotPrice(site, kind)) return 'Not enough credits.';
   return '';
 }
 /** Buys a hangar lot, warehouse or berth at this station: a one-time price, no rent. */
 export function buyLot(site: Site, kind: PropertyKind): Result {
-  const why = lotBlock(site, kind); if (why) return fail(why);
+  const why = constructionBlock(site.id) || lotBlock(site, kind); if (why) return fail(why);
   const d = PROPERTY[kind], price = lotPrice(site, kind);
   addCredits(-price); storeAt(site.id).lots.push({ id: newId('l'), kind, m3: d.m3, paid: price });
   logLine(`Bought a ${d.name.toLowerCase()} at ${site.name}`);
@@ -126,6 +127,7 @@ export const placementOf = (siteId: string, key: string): Placement | undefined 
 
 /** Unfitting sends the module to storage at this site. Selling it is a separate, explicit action (sellStoredModule). */
 export function unfitToStorage(site: Site, idx: number): Result {
+  const cb = constructionBlock(site.id); if (cb) return fail(cb);
   const why = unfitBlock(idx); if (why) return fail(why);
   const mods = P.mods.slice(); const [id] = mods.splice(idx, 1); if (!id) return fail('No such module.');
   if (storageFree(site.id) < moduleM3(id)) return noRoom(site.id, moduleM3(id));
@@ -135,6 +137,7 @@ export function unfitToStorage(site: Site, idx: number): Result {
 }
 /** Installs a stored module. */
 export function fitFromStorage(site: Site, idx: number): Result {
+  const cb = constructionBlock(site.id); if (cb) return fail(cb);
   const st = peekStore(site.id); const id = st?.mods[idx]; if (!st || !id) return fail('Nothing stored there.');
   const why = installBlock(SHIP[P.ship], P.mods, MODULE[id]); if (why) return fail(why);
   st.mods.splice(idx, 1); P.mods.push(id);
@@ -142,6 +145,7 @@ export function fitFromStorage(site: Site, idx: number): Result {
 }
 /** Sells a stored module at 60% of its list price. */
 export function sellStoredModule(site: Site, idx: number): Result {
+  const cb = constructionBlock(site.id); if (cb) return fail(cb);
   const st = peekStore(site.id); const id = st?.mods[idx]; if (!st || !id) return fail('Nothing stored there.');
   st.mods.splice(idx, 1); const gain = Math.round(MODULE[id].cost * STORAGE_RULES.moduleSellFraction); addCredits(gain);
   return ok(`Sold ${MODULE[id].name} for ${gain.toLocaleString()} cr.`);
@@ -149,6 +153,7 @@ export function sellStoredModule(site: Site, idx: number): Result {
 /** Buys a module straight into storage (outfitter: "buy to storage"). */
 export function buyModuleToStorage(site: Site, id: string, cost: number): Result {
   const m = MODULE[id]; if (!m) return fail('Unknown module.');
+  const cb = constructionBlock(site.id); if (cb) return fail(cb);
   const locked = moduleAccess(P, m); if (locked) return fail(locked);
   if (P.credits < cost) return fail('Not enough credits.');
   if (storageFree(site.id) < moduleM3(id)) return noRoom(site.id, moduleM3(id));
@@ -171,6 +176,7 @@ export function fetchCargo(site: Site, id: string, qty: number): Result {
 }
 /** Buys commodities at this market straight into storage, at the market's own prices. */
 export function buyCommodityToStorage(site: Site, id: string, qty: number): Result {
+  const cb = constructionBlock(site.id); if (cb) return fail(cb);
   const room = Math.floor(storageFree(site.id) / commodityM3(id) + 1e-9);
   const q = tradeQuote(site, id, Math.max(0, Math.min(Math.floor(qty), room)), 'buy', P.credits);
   if (q.n <= 0) return room <= 0 ? noRoom(site.id, commodityM3(id)) : fail('You cannot afford that.');
@@ -194,6 +200,7 @@ export const ownedCap = (): number => FLEET_LIMITS.ownedMax;
 /** Buys a hull with its standard fit and parks it at this site, keeping the ship you fly. No trade-in. */
 export function buyShipParked(site: Site, id: string, quote: { mods: string[]; price: number }): Result {
   const d = SHIP[id]; if (!d) return fail('Unknown ship.');
+  const cb = constructionBlock(site.id); if (cb) return fail(cb);
   const locked = hullAccess(P, d); if (locked) return fail(`${locked}.`);
   if (storageFree(site.id) < shipM3(id)) return noRoom(site.id, shipM3(id));
   if (P.assets.ships.length >= ownedCap()) return fail(`You already own ${ownedCap()} ships.`);
@@ -242,6 +249,7 @@ export function switchShip(site: Site, shipId: string): Result {
 export const beforeSale = { settle: (): void => {} };
 /** Sells a parked ship at its resale value. Its cargo goes to storage; its crew step ashore. */
 export function sellOwnedShip(site: Site, shipId: string): Result {
+  const cb = constructionBlock(site.id); if (cb) return fail(cb);
   const s = ownedShip(shipId); if (!s) return fail('No such ship.');
   if (s.site !== site.id) return fail('That ship is parked elsewhere.');
   if (s.job) return fail('Recall the ship from its job first.');
@@ -258,6 +266,7 @@ export function sellOwnedShip(site: Site, shipId: string): Result {
 /** Cost to repair a parked ship's hull (3 cr per point, like a wingman). */
 export const shipRepairCost = (s: OwnedShip): number => Math.ceil(Math.max(0, computeStats(SHIP[s.ship], s.mods).hullMax - s.hull) * 3);
 export function repairOwnedShip(site: Site, shipId: string): Result {
+  const cb = constructionBlock(site.id); if (cb) return fail(cb);
   const s = ownedShip(shipId); if (!s || s.site !== site.id) return fail('No such ship here.');
   const c = shipRepairCost(s); if (c <= 0) return fail('That ship is undamaged.');
   if (P.credits < c) return fail('Cannot afford the repairs.');
@@ -296,7 +305,7 @@ export function hireCrewBlock(c: CrewCandidate): string {
 }
 /** Hires a candidate. They wait ashore at the site until sent aboard a ship. */
 export function hireCrew(site: Site, c: CrewCandidate): Result {
-  const why = hireCrewBlock(c); if (why) return fail(why);
+  const why = constructionBlock(site.id) || hireCrewBlock(c); if (why) return fail(why);
   addCredits(-c.fee);
   P.assets.crew.push({ id: c.id, name: c.name, portrait: c.portrait, role: c.role, skill: c.skill, xp: 0, wage: c.wage, morale: 70, traits: c.traits.slice(), ship: null, at: site.id, hiredDay: gameDay(), unpaid: 0 });
   logLine(`Hired ${c.name} (${crewRoleName(c.role)})`);
