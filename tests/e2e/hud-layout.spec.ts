@@ -207,11 +207,15 @@ for (const vp of PHONES.filter(v => v.height > v.width)) {
       for (let i = 0; i < 20; i++) { problems = await hudProblems(page, `menu sheet ${state} @ ${vp.name}`, [...HUD_SELECTORS, MENU_SHEET]); if (!problems.length) break; await page.waitForTimeout(250); }
       expect(problems, problems.join('\n')).toEqual([]);
       // The player's reticle stays visible, inside the screen and clear of the sheet (overlap above skips hidden elements, so assert visibility explicitly).
-      const ring = await page.locator('#rt-ring').boundingBox(), sh = await sheet();
-      expect(ring, `reticle visible (${state} @ ${vp.name})`).not.toBeNull();
-      expect(await page.evaluate(() => getComputedStyle(document.getElementById('reticle')!).visibility), `reticle not hidden (${state})`).toBe('visible');
-      expect(ring!.x, 'reticle inside the screen').toBeGreaterThanOrEqual(0); expect(ring!.y).toBeGreaterThanOrEqual(0);
-      expect(ring!.x + ring!.width).toBeLessThanOrEqual(vp.width); expect(ring!.y + ring!.height).toBeLessThanOrEqual(sh.y + 1);
+      // The camera eases toward the new free area after the sheet resizes, so poll until the ring has settled.
+      await expect.poll(async () => {
+        const ring = await page.locator('#rt-ring').boundingBox(), sh = await sheet();
+        const hidden = await page.evaluate(() => getComputedStyle(document.getElementById('reticle')!).visibility !== 'visible');
+        if (!ring) return 'reticle not visible'; if (hidden) return 'reticle hidden';
+        if (ring.x < 0 || ring.y < 0 || ring.x + ring.width > vp.width) return `reticle outside the screen (${ring.x.toFixed(0)},${ring.y.toFixed(0)})`;
+        if (ring.y + ring.height > sh.y + 1) return `reticle bottom ${ring.y + ring.height} below sheet top ${sh.y}`;
+        return 'ok';
+      }, { message: `reticle visible, inside the screen and above the sheet (${state} @ ${vp.name})`, timeout: 8000 }).toBe('ok');
     };
     await settle();
     const half = await sheet(); expect(half.height).toBeGreaterThanOrEqual(vp.height * 0.5 - 1); expect(half.height).toBeLessThanOrEqual(vp.height * 0.5 + 1);
