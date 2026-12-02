@@ -5,7 +5,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import '../../src/sim/game/galaxy';
 import { LEGACY_SIZE, mapExtent, scaleWork, setGalaxySize, sectorOf } from '../../src/sim/game/galaxyScale';
 import {
-  LabelGrid, MAX_VISIBLE_CELLS, REDRAW_BUDGET, beginRedraw, buildNext, clearWanted, drawOverview, drawStarDots, systemMix, visibleSectors, wantSector, wantedSectors, zoomRange,
+  LabelGrid, MAX_VISIBLE_CELLS, REDRAW_BUDGET, beginRedraw, buildNext, clearWanted, darkInView, drawOverview, lastStars, systemMix, visibleSectors, wantSector, zoomRange,
   type MapView,
 } from '../../src/ui/galaxyLod';
 
@@ -23,7 +23,7 @@ afterEach(() => { setGalaxySize(LEGACY_SIZE); clearWanted(); });
 
 const W = 412, H = 915;
 /** A wheel-zoom sweep: out to the far limit and back in, at a few places (home, the core, a far arm), one redraw per notch, caches kept between redraws. */
-function sweep(size: number, visit: (k: number, work: { layouts: number; summaries: number; prims: number; cells: number }) => void): void {
+function sweep(size: number, visit: (k: number, work: { layouts: number; summaries: number; prims: number; cells: number; points: number }) => void): void {
   setGalaxySize(size);
   const [kMin, kMax] = zoomRange(), e = mapExtent(), labels = new LabelGrid();
   const ks: number[] = []; for (let k = kMax; k > kMin; k *= 0.87) ks.push(k); ks.push(kMin); for (let k = kMin; k < kMax; k *= 1.15) ks.push(k);
@@ -31,13 +31,11 @@ function sweep(size: number, visit: (k: number, work: { layouts: number; summari
     const v: MapView = { x: px, y: py, k }; const l0 = scaleWork.layouts, s0 = scaleWork.summaries; prims = 0;
     beginRedraw(); labels.reset(W, H);
     const mix = systemMix(k, true);
+    // the overview and the star layers (image, field, points) at every zoom; then the dark stars on screen, as the map draws them
     drawOverview(stubCtx(), W, H, v, { alpha: 1 - mix, me: 0, day: 0, diff: {}, labels, deadline: Infinity });
-    if (mix > 0.004) {   // the systems half of the cross-fade: sectors not built yet are asked for and drawn as dots
-      clearWanted(); const secs: number[] = [];
-      for (const si of visibleSectors(v, W, H, 40, secs)) wantSector(si);
-      drawStarDots(stubCtx(), W, H, v, wantedSectors(), mix);
-    }
-    visit(k, { layouts: scaleWork.layouts - l0, summaries: scaleWork.summaries - s0, prims, cells: visibleSectors(v, W, H, 2, []).length });
+    darkInView(v, W, H);
+    if (mix > 0.004) { clearWanted(); const secs: number[] = []; for (const si of visibleSectors(v, W, H, 40, secs)) wantSector(si); }   // built off the draw, by buildNext
+    visit(k, { layouts: scaleWork.layouts - l0, summaries: scaleWork.summaries - s0, prims, cells: visibleSectors(v, W, H, 2, []).length, points: lastStars.points });
   }
 }
 
