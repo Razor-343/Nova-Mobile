@@ -187,7 +187,7 @@ for (const vp of PHONES) for (const panel of PANELS) {
     expect(errors).toEqual([]);
   });
 }
-// ISL-161: the portrait menu sheet is dragged by its top handle from half height to full (the free height) and back, like the window sheets, with no overlap in any state.
+// ISL-161: the portrait menu sheet is dragged by its top handle from half height to full (capped at 55% of the screen so a band stays clear for the reticle) and back, like the window sheets, with no overlap in any state.
 for (const vp of PHONES.filter(v => v.height > v.width)) {
   test(`HUD phone panel: the menu sheet drags half -> full -> half @ ${vp.name}`, async ({ hudPage: page }, info) => {
     test.setTimeout(180_000);
@@ -217,7 +217,7 @@ for (const vp of PHONES.filter(v => v.height > v.width)) {
     const half = await sheet(); expect(half.height).toBeGreaterThanOrEqual(vp.height * 0.5 - 1); expect(half.height).toBeLessThanOrEqual(vp.height * 0.5 + 1);
     await check('half');
     await dragTo(0);
-    const full = await sheet(); expect(full.height, 'dragging the handle up grows the sheet').toBeGreaterThan(half.height + 60);
+    const full = await sheet(); expect(full.height, 'dragging the handle up grows the sheet').toBeGreaterThan(half.height + 20);
     expect(full.y + full.height, 'the bottom edge stays above the dock').toBeCloseTo(half.y + half.height, 0);
     await check('full');
     await page.screenshot({ path: info.outputPath(`menu-sheet-full-${vp.name}.png`) });
