@@ -147,6 +147,12 @@ function save(id: string, r: { x: number; y: number; w: number; h: number }) {
   stored = withWindow(stored, window.innerWidth, window.innerHeight, id, r);
   try { storage()?.setItem(HUD_LAYOUT_KEY, serializeStored(stored)); } catch { /* private mode: layout still holds for this session */ }
 }
+/** Snaps a window to the left or right edge of the free area, full height, keeping its width; saved like any other move. */
+export function dockWindow(id: string, side: 'left' | 'right'): void {
+  const p = lastPlaced[id]; if (!p) return;
+  const b = lastBounds, w = Math.min(p.w, (b.r - b.l) / 2);
+  save(id, { x: side === 'left' ? b.l : b.r - w, y: b.t, w, h: b.b - b.t }); runLayout();
+}
 /** "Reset HUD layout": forget every stored window position and size and re-lay out. */
 export function resetHudLayout(): void {
   stored = {}; live.clear(); try { storage()?.removeItem(HUD_LAYOUT_KEY); } catch { /* ignore */ }

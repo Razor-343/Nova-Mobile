@@ -11,12 +11,16 @@ import { bar, btn } from './widgets';
 import { modInfo } from './outfitter';
 import { gameDay } from '../sim/clock';
 import { JOB_ITEM } from '../content/jobs';
+import { fitId, holdId, lotId, shipHoldId, storeId } from '../sim/game/containers';
 
 export function storageView(site: Site): string {
   const st = P.assets.storage[site.id], used = storageUsed(site.id), cap = storageCapOf(site.id);
   const m3 = (n: number) => `${fmt(Math.round(n))} m³`;
   let h = `<div class="card"><div class="row"><span>Storage here</span><b>${m3(used)} / ${m3(cap)}</b></div>${bar(Math.min(1, used / cap), used >= cap ? '#ff5a4a' : '#6fe08a')}
     <div class="dim">Every station gives you ${m3(STORAGE_RULES.freeM3)} free. Goods take their real volume (a tonne of ${COMMODITY.food.name.toLowerCase()} is ${commodityM3('food')} m³, a parked ship takes its hangar floor). There are no time-based fees: to store more, buy property below.</div></div>`;
+  h += `<h3>Windows</h3><p class="dim">Each container opens in its own window. Drag items between windows, or tick several and use the arrow on a row.</p><div class="btns">${btn('Hold', 'invopen', holdId, 'sm')}${btn('Storage', 'invopen', storeId(site.id), 'sm pri')}${btn('Fitting', 'invopen', fitId, 'sm')}`
+    + (st?.lots ?? []).map((l, i) => btn(`Lot ${i + 1} · ${m3(l.m3)}`, 'invopen', lotId(site.id, l.id), 'sm')).join('')
+    + P.assets.ships.filter(s => s.site === site.id && !s.job).map(s => btn(`${SHIP[s.ship].name} hold`, 'invopen', shipHoldId(s.id), 'sm')).join('') + '</div>';
   h += '<h3>Property here</h3><p class="dim">A one-time purchase, priced by size and this station\'s economy. You can sell it back for ' + Math.round(STORAGE_RULES.sellFraction * 100) + '% of the price paid, once what you store still fits.</p>';
   for (const l of st?.lots ?? []) h += `<div class="card site"><div><b>${esc(PROPERTY[l.kind].name)}</b><div class="dim">${m3(l.m3)} · paid ${cr(l.paid)}</div></div><div class="col r">${btn(`Sell · ${cr(lotSellValue(l))}`, 'slotsell', l.id, 'sm')}</div></div>`;
   for (const k of PROPERTY_KINDS) {

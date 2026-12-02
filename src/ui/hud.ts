@@ -13,6 +13,7 @@ import { txt, css } from './dom';
 import { initCombatHud, updateCombatHud } from './combatHud';
 import { arcAlpha, avoidRects, combatState, edgePoint, offscreen, popupMotion, screenAngle, Rect } from '../render/hudmath';
 import { initFleetHud, updateFleetHud } from './fleetHud';
+import { initInvWindows } from './invWindows';
 import { RETICLE_R, hullMarkerPx, needsHullMarker, bracketSize, inFiringArc, reticleShape, wedgePath, wrapAngle } from './reticle';
 import { TOUCH_GIMBAL, GIMBAL } from '../sim/game/arena';
 import { safeRect } from '../render/combatCamera';
@@ -126,7 +127,7 @@ export function initHud(world: World) {
   $('touch').addEventListener('pointerdown', () => closeRadial());
   $('k-ctx').addEventListener('click', contextAction);
   hold($('k-fire'), v => w.input.fire = v); hold($('k-msl'), v => w.input.fire2 = v);
-  initTouch(); initKeys(); initCombatHud(w); initFleetHud(w); initContactsHud(w);
+  initTouch(); initKeys(); initCombatHud(w); initFleetHud(w); initContactsHud(w); initInvWindows();
   initHudLayout();
 }
 
