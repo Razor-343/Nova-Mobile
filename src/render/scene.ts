@@ -3,6 +3,8 @@
 // owns the camera and the system backdrop, and never writes game state back.
 // Play happens on the y=0 plane. Planets and stars sit below it so ships pass over them.
 import * as THREE from 'three';
+import { gateMesh } from './gateMesh';
+import { GATE_RING_GU } from '../sim/game/jumpGates';
 import { SHIP, SHIPS } from '../content/tables';
 import { Body, SysDetail } from '../sim/game/galaxy';
 import { starOf } from '../sim/game/starView';
@@ -48,6 +50,8 @@ export class World {
   renderer: THREE.WebGLRenderer;
   readonly arena = new Arena(profileOf(getQuality()));
   bodyMesh: THREE.Object3D[] = [];
+  /** ISL-145: one ring per Antecedent gate, positioned from the star every frame. */
+  gateMesh: THREE.Object3D[] = [];
   camH = 260; camHNow = 260;
   /** Combat framing camera (ISL-71): the player's zoom as a multiplier on the framed height, and the HUD-free screen rect the HUD measures. */
   combatBias = 1; safeRect: Rect | null = null;
@@ -204,7 +208,7 @@ export class World {
     this.kit.dispose(); this.kit = new ShipKit();
     this.projectiles?.dispose(); this.projectiles = null;
     this.combatOverlay?.dispose(); this.combatOverlay = null;
-    this.shipMesh.clear(); this.pickupMesh.clear(); this.bodyMesh = []; this.popups.clear(); this.damageDirs.length = 0;
+    this.shipMesh.clear(); this.pickupMesh.clear(); this.bodyMesh = []; this.gateMesh = []; this.popups.clear(); this.damageDirs.length = 0;
     this.arena.budgets = profileOf(getQuality());
     this.arena.load(sysId, from, via);
     const det = this.det, sys = det.sys, q = getQuality(), real = !!this.arena.real;
@@ -227,6 +231,7 @@ export class World {
     this.scene.add(this.sun); this.scene.add(this.sun.target);
 
     for (const b of det.bodies) { const m = this.makeBodyMesh(b); this.scene.add(m); this.bodyMesh.push(m); }
+    for (const g of this.arena.gates) { const m = gateMesh(GATE_RING_GU, g.bearing, g.trunk); m.userData.gateId = g.id; this.scene.add(m); this.gateMesh.push(m); }
     this.basesV = basesVersion();
     this.roidField = new RoidField(this.arena.roids, real ? 24 : 0); this.scene.add(this.roidField.group);
     if (real && det.bodies.some(b => b.kind === 'field')) { this.beltRocks = new BeltRocks(BELT_ROCKS[q]); this.scene.add(this.beltRocks.mesh); }
@@ -441,6 +446,10 @@ export class World {
     this.sun.position.set(ix + sx / sl * 1000, 700, iz + sz / sl * 1000); this.sun.target.position.set(ix, 0, iz);
     const sun = new THREE.Vector3();
     this.syncBodies();
+    for (let i = 0; i < this.gateMesh.length; i++) {
+      const g = this.arena.gates[i], m = this.gateMesh[i]; if (!g) continue;
+      const at = this.arena.gatePos(g); m.position.set(at.x, 0, at.z); (m.userData.ring as THREE.Object3D).rotation.z += dt * 0.15;
+    }
     for (let i = 0; i < this.det.bodies.length; i++) {
       const b = this.det.bodies[i], m = this.bodyMesh[i];
       m.position.set(b.x, BODY_SINK(b), b.z);

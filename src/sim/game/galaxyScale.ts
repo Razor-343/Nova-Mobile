@@ -19,7 +19,7 @@ import type { Sys } from './galaxy';
 import { primaryStar, realSystem } from './systemGen';
 import { FORMATION } from '../../content/data/formation';
 import { JUMPGATE } from '../../content/data/jumpgates';
-import { type Population, type Where, gateCount, isFormed, onFormedChange, populationAt } from './formation';
+import { type Population, type Where, coreHole, gateCount, globularClusters, isFormed, onFormedChange, populationAt } from './formation';
 import { type Wants, hubOf, linksFrom, mstEdges, nearestLists, preference, rngEdges } from './gateNet';
 import { STARS, weighted } from './galaxy';
 
@@ -509,6 +509,25 @@ export function populationOf(x: number, y: number, seed: number, gated = true): 
   if (!isFormed()) return undefined;
   return { ...populationAt(seed, whereAt(x, y)), gated };
 }
+
+/** A galactic landmark on the map (ISL-145, formation.ts): a globular cluster in the halo or the central black hole. Map units. */
+export interface MapLandmark { id: string; kind: 'cluster' | 'core'; name: string; x: number; y: number; massSun: number }
+let landmarkCache: { key: string; list: MapLandmark[] } | null = null;
+/** The landmarks of a formed galaxy of the running size (none before ISL-145): kpc scaled to the map by the disc radius. */
+export function mapLandmarks(): MapLandmark[] {
+  if (!isFormed()) return [];
+  const key = `${size}`; if (landmarkCache?.key === key) return landmarkCache.list;
+  let R: number, squash = 1;
+  if (!isScaled(size)) { R = LEGACY180.radius; squash = LEGACY180.squash; }
+  else { const g = theGrid(); R = g.shape ? g.shape.rDisc : Math.max(CELL, g.extent); }
+  const per = R / FORMATION.discRadiusKpc, r = new RNG(`${GALAXY_SEED}|${size}|landmarks`);
+  const list = [coreHole(), ...globularClusters(size, hashStr(`${GALAXY_SEED}|${size}|gc`))].map(l => ({
+    id: l.id, kind: l.kind, massSun: l.massSun, x: l.xKpc * per, y: l.yKpc * per * squash,
+    name: l.kind === 'core' ? 'The Heart (central black hole)' : `${makeName(r)} Cluster`,
+  }));
+  landmarkCache = { key, list }; return list;
+}
+onFormedChange(() => { landmarkCache = null; });
 
 /** Gate count, mass and hub of every star in a sector (the primaries the system generator builds for the same seeds). */
 interface SectorStars { cap: Int8Array; mass: Float64Array; hub: number }

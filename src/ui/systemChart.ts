@@ -56,6 +56,18 @@ export function drawSystemChart(arena: Arena): void {
   // orbits of planets and dwarf planets
   x.strokeStyle = 'rgba(120,150,200,0.22)';
   for (const b of planets) { x.beginPath(); x.arc(cx, cy, map(b.orbit!.aAU), 0, 7); x.stroke(); }
+  // ISL-145: the habitable zone (no interstellar drive inside its outer edge) and the Antecedent gates, each on the bearing of the
+  // system it leads to, so a gate's direction here is that system's direction on the galaxy map.
+  band(det.real.hzAU[0], det.real.hzAU[1], 'rgba(90,210,130,0.13)');
+  x.fillStyle = 'rgba(120,230,160,0.75)'; x.fillText('habitable zone', cx, cy + map(det.real.hzAU[1]) + 12);
+  for (const g of arena.gates) {
+    const at = arena.gatePos(g), [gx, gy] = pt(at.x, at.z), nav = arena.nav?.id === g.id || arena.nav?.id === `route-gate:${g.to}`;
+    x.strokeStyle = g.trunk ? 'rgba(255,196,106,0.35)' : 'rgba(127,216,255,0.3)'; x.lineWidth = 1; x.setLineDash([3, 4]); x.beginPath(); x.moveTo(cx, cy); x.lineTo(gx, gy); x.stroke(); x.setLineDash([]);
+    x.strokeStyle = g.trunk ? '#ffc46a' : '#7fd8ff'; x.lineWidth = nav ? 3 : 2; x.beginPath(); x.arc(gx, gy, g.trunk ? 6 : 5, 0, 7); x.stroke();
+    x.fillStyle = 'rgba(200,230,255,0.85)'; x.fillText(g.name, gx, gy + (Math.sin(g.bearing) > 0 ? 16 : -9));
+  }
+  const db = arena.drive.bearing();
+  if (db !== null) { x.strokeStyle = 'rgba(255,120,220,0.8)'; x.lineWidth = 2; x.beginPath(); x.moveTo(cx + Math.cos(db) * map(det.real.hzAU[1]), cy + Math.sin(db) * map(det.real.hzAU[1])); x.lineTo(cx + Math.cos(db) * R, cy + Math.sin(db) * R); x.stroke(); x.fillStyle = 'rgba(255,150,230,0.9)'; x.fillText(`drive: ${arena.drive.targetName()}`, cx + Math.cos(db) * (R - 30), cy + Math.sin(db) * (R - 30)); }
   // bodies: stars, planets, dwarfs; moons and stations as satellites a few pixels out from their world
   for (const b of det.bodies) {
     if (b.kind === 'field' || b.kind === 'derelict') continue;

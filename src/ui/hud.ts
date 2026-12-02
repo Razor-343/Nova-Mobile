@@ -1,5 +1,6 @@
 // Flight HUD: touch stick, action buttons, status bars, radar, on-screen markers, keyboard.
 import { app } from './app';
+import { drawBubble } from './driveBubble';
 import { World, isShip, Ship, Roid } from '../render/scene';
 import { FACTION } from '../content/tables';
 import { Body, galaxy } from '../sim/game/galaxy';
@@ -242,6 +243,7 @@ export function updateHud() {
   const setW = (id: string, v: number) => css($(id), 'width', clamp(v * 100, 0, 100).toFixed(1) + '%');
   setW('b-sh', st.shieldMax ? p.shield / st.shieldMax : 0); setW('b-hu', p.hull / st.hullMax); setW('b-en', p.energy / st.ecap); setW('b-fu', P.fuel / st.fuelMax); setW('b-dv', w.deltaV() / w.deltaVFull());
   const now = performance.now();
+  if (drawBubble(w)) return;   // ISL-145: in the drive bubble the system left behind is not shown
   if (now - lastSlow >= SLOW_MS) { lastSlow = now; slowUpdate(); }
   drawRadar(); drawMarkers(); updateContactsHud(insetCache); drawArcs(); drawPopups();
 }

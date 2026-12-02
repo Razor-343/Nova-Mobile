@@ -69,6 +69,7 @@ import { planRoute, reachable, bestMargin } from './routeModel';
 import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, tutorialBlock, acceptTutorial, showTip, setTips } from './tutorial/runtime';
 import { KM_PER_GU, hudDistance } from '../sim/game/scale';
 import { boundaryRows, drawSystemChart } from './systemChart';
+import { mapLandmarks } from '../sim/game/galaxyScale';
 import { gameDay, deadlineText } from '../sim/clock';
 
 const ov = () => document.getElementById('overlay')!;
@@ -699,9 +700,17 @@ function systemRender(): string {
     // Bodies orbit the star (parent 0) or a world; the companion star and planets are top-level rows.
     for (const b of det.bodies) { if (b.idx === 0 || (b.parent > 0 && det.bodies[b.parent].kind !== 'star') || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && c.idx !== b.idx && known(c)) h += rowFor(c, true); }
   } else for (const b of det.bodies) { if (b.parent >= 0) continue; if (b.kind === 'star' || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && known(c)) h += rowFor(c, true); }
-  h += contactRows(w);
+  h += gateRows(w) + contactRows(w);
   return frame(`${sys.name} system`, 'Setting a course engages the autopilot, which uses cruise drive on long legs.', h, btn('Close', 'close', '', 'big'));
 }
+/** ISL-145: the system's Antecedent gates, each with its bearing (the same as the destination's direction on the galaxy map). Fly into one to jump. */
+function gateRows(w: typeof app.world): string {
+  const p = w.player, real = !!w.arena.real; if (!w.gates.length) return '<p class="dim">No Antecedent gate stands here: only the interstellar drive leaves this system.</p>';
+  const deg = (b: number) => Math.round(((-b * 180 / Math.PI) % 360 + 360) % 360);   // compass on the map: east 0, counter-clockwise
+  return '<h3>Gates</h3>' + w.gates.map(g => { const at = w.arena.gatePos(g), d = Math.hypot(at.x - p.x, at.z - p.z);
+    return `<div class="card site"><div><b>${esc(g.name)}</b> ${g.trunk ? '<span class="tag">Trunk</span>' : ''}<div class="dim">Bearing ${deg(g.bearing)}° · ${real ? hudDistance(d * KM_PER_GU) : `${fmt(d)} u`}</div></div>${btn('Set course', 'gcourse', g.to, 'sm pri')}</div>`; }).join('');
+}
+acts.gcourse = to => { const w = app.world, g = w.arena.gateTo(+to); if (!g) return; w.nav = w.arena.gateBody(g); w.autopilot = true; close(); app.toast(`Autopilot: ${g.name}`); };
 /** System-map rows for contacts that are not system bodies: wrecks, anomalies and scan sites, mission sites, unidentified returns. */
 function contactRows(w: typeof app.world): string {
   const p = w.player, vs = w.arena.sensors.view(p.x, p.z).filter(v => v.kind === 'mission' || (v.bodyIdx === undefined && v.shipId === undefined));
@@ -864,6 +873,13 @@ function galaxyDraw() {
       x.strokeStyle = k.charted ? '#c9a0ff' : 'rgba(170,150,200,0.65)'; x.lineWidth = 1.5; x.setLineDash(k.charted ? [] : [2, 3]);
       x.beginPath(); x.arc(px, py, 3.5 + 3 * grow, 0, 7); x.stroke(); x.setLineDash([]);
       if (k.charted && !pri.has(k.id) && mapLabels.place(px, py - 10 + 3, textWidth(d.name, 11), 13)) { x.fillStyle = 'rgba(201,160,255,0.9)'; haloText(x, d.name, px, py - 10); }
+    }
+    // galactic landmarks (ISL-145): the halo's globular clusters and the central black hole of a formed galaxy
+    for (const l of mapLandmarks()) {
+      const px = sx(l.x), py = sy(l.y); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue;
+      if (l.kind === 'core') { x.fillStyle = '#000'; x.strokeStyle = '#ff9a4a'; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 6 + 4 * grow, 0, 7); x.fill(); x.stroke(); }
+      else { const gr = x.createRadialGradient(px, py, 0, px, py, 9 + 5 * grow); gr.addColorStop(0, 'rgba(255,236,190,0.9)'); gr.addColorStop(1, 'rgba(255,236,190,0)'); x.fillStyle = gr; x.beginPath(); x.arc(px, py, 9 + 5 * grow, 0, 7); x.fill(); }
+      if (mapLabels.place(px, py - 14 + 3, textWidth(l.name, 11), 13)) { x.fillStyle = l.kind === 'core' ? 'rgba(255,170,110,0.9)' : 'rgba(255,236,190,0.85)'; haloText(x, l.name, px, py - 14); }
     }
     // the scale: how far a light-year is at this zoom (ISL-64, Addendum C3)
     { const target = 90 / (gv.k * LY.perUnit), steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]; let ly = steps[0]; for (const v of steps) if (v <= target * 1.2) ly = v;
