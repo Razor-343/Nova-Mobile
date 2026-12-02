@@ -18,6 +18,9 @@ function nearbySystems(from: number, maxJumps: number): { id: number; jumps: num
   return [...seen].filter(([id]) => id !== from).map(([id, jumps]) => ({ id, jumps }));
 }
 
+/** Ceiling on any one contract's reward (ISL-139): under 3x the starter ship's resale value, so a heavy hull's bounty cannot run away. */
+export const REWARD_CEILING = 40000;
+
 export function offers(site: Site): Mission[] {
   const epoch = Math.floor(gameDay() / 4);
   const r = new RNG(`${site.id}|${epoch}`);
@@ -62,7 +65,7 @@ export function offers(site: Site): Mission[] {
   }
   if (lawful) out.push(...factionContracts(site, epoch, ports, near));
   out.push(...warOffers(site, epoch, near));
-  return out.filter(m => !P.taken[m.id]);
+  return out.filter(m => !P.taken[m.id]).map(m => (m.reward > REWARD_CEILING ? { ...m, reward: REWARD_CEILING } : m));
 }
 
 /**
