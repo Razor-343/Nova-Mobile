@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test as base, expect, chromium, Page } from '@playwright/test';
 import { hudProblems, HUD_SELECTORS, OVERLAY_SELECTORS } from './helpers/hud-overlap';
 
 // ISL-73 (for ISL-72): no two visible HUD elements overlap and nothing scrolls horizontally, in every HUD state at four viewports.
@@ -8,6 +8,20 @@ const VIEWPORTS = [
   { name: '390x844', width: 390, height: 844 }, { name: '844x390', width: 844, height: 390 },
   { name: '1280x720', width: 1280, height: 720 }, { name: '2552x1351', width: 2552, height: 1351 },
 ];
+// The 2552x1351 states run in a dedicated browser process, not the shared fixture: a hung SwiftShader GPU process hung browserContext.close (ISL-105, ISL-127) and
+// held the fixture past the test timeout. A launched server lets teardown kill the process if a graceful close does not finish in time. Other viewports use the shared page.
+const CLOSE_MS = 15_000;
+const test = base.extend<{ hudPage: Page }>({
+  hudPage: async ({ browser }, use, info) => {
+    if (!info.title.includes('2552x1351')) { const ctx = await browser.newContext(); try { await use(await ctx.newPage()); } finally { await ctx.close().catch(() => { }); } return; }
+    const server = await chromium.launchServer(info.project.use.launchOptions);
+    const own = await chromium.connect(server.wsEndpoint());
+    try { await use(await (await own.newContext()).newPage()); } finally {
+      const done = Promise.race([own.close().catch(() => { }).then(() => 'closed'), new Promise<string>(r => setTimeout(() => r('timeout'), CLOSE_MS).unref())]);
+      if (await done === 'timeout') server.process().kill('SIGKILL'); else await server.close().catch(() => { });
+    }
+  },
+});
 type Game = { world: any; P: () => any };
 const ev = <T>(page: Page, fn: (g: Game) => T) => page.evaluate(`(${fn.toString()})(window.__game)`) as Promise<T>;
 
@@ -78,13 +92,13 @@ const STATES: State[] = [
 // The software (swiftshader) renderer keeps drawing a big canvas until its page is closed. Blank it, then close it before the next test's browser.newContext, which
 // otherwise starved and hit the fixture timeout twice at 2552x1351 in CI.
 // Before that, stop the render loop and drop the WebGL context so the GPU process has nothing left to tear down (it hung in browserContext.close at 2552x1351).
-test.afterEach(async ({ page }) => {
+test.afterEach(async ({ hudPage: page }) => {
   await page.evaluate(() => (window as any).__game?.stop?.()).catch(() => { });
   await page.goto('about:blank').catch(() => { }); await page.close().catch(() => { });
 });
 
 for (const vp of VIEWPORTS) for (const st of STATES) {
-  test(`HUD layout: ${st.name} @ ${vp.name}`, async ({ page }, info) => {
+  test(`HUD layout: ${st.name} @ ${vp.name}`, async ({ hudPage: page }, info) => {
     test.setTimeout(180_000);
     const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
     await boot(page, vp, st.tutorial);
