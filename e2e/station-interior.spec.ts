@@ -145,7 +145,7 @@ test.describe('phone portrait budgets', () => {
     await settle(page); const baseline = await counts(page);
     const results = await page.evaluate(async () => {
       const g = (window as any).__game; const { STATION_TYPES } = await import('/src/sim/game/galaxy.ts');
-      const sample = async () => { for (let i = 0; i < 6; i++) await new Promise(r => requestAnimationFrame(() => r(null))); const dts: number[] = []; let last = performance.now(); for (let i = 0; i < 40; i++) { await new Promise(r => requestAnimationFrame(() => r(null))); const n = performance.now(); dts.push(n - last); last = n; } dts.sort((a, b) => a - b); return { median: dts[30], p95: dts[57] }; };
+      const sample = async () => { for (let i = 0; i < 6; i++) await new Promise(r => requestAnimationFrame(() => r(null))); const dts: number[] = []; let last = performance.now(); for (let i = 0; i < 40; i++) { await new Promise(r => requestAnimationFrame(() => r(null))); const n = performance.now(); dts.push(n - last); last = n; } dts.sort((a, b) => a - b); const at = (q: number) => dts[Math.min(dts.length - 1, Math.floor(q * dts.length))]; return { median: at(0.5), p95: at(0.95) }; };
       const specs: [string, any][] = Object.entries(STATION_TYPES).map(([type, t]: [string, any]) => [type, { kind: 'npc', id: `perf-${type}`, type, faction: 'concord', services: t.services }]);
       specs.push(['player-12', { kind: 'player', id: 'perf', modules: ['core', 'reactor', 'dock', 'habitat', 'storage', 'factory', 'shipyard', 'turret', 'sensor', 'market', 'rig', 'refinery'].map(id => ({ id, state: 'built' })), services: ['fuel', 'repair', 'bar', 'market', 'shipyard'] }]);
       const out: any[] = [];
@@ -162,6 +162,7 @@ test.describe('phone portrait budgets', () => {
     for (const r of results) {
       expect(r.blocked, `${r.name} could not enter`).toBeUndefined();
       expect(r.bytes).toBeLessThan(150 * 1024 * 1024); expect(r.calls, r.name).toBeLessThanOrEqual(12); expect(r.triangles, r.name).toBeLessThan(60_000);
+      expect(Number.isFinite(r.median) && Number.isFinite(r.p95) && Number.isFinite(r.extMedian) && Number.isFinite(r.extP95), `${r.name} frame stats finite`).toBe(true);
       expect(r.median, `${r.name} median frame ms (hang guard)`).toBeLessThan(200);
       expect(r.median, `${r.name} interior median ${r.median} vs exterior ${r.extMedian}`).toBeLessThanOrEqual(1.25 * r.extMedian + 4);
       expect(r.p95, `${r.name} interior p95 ${r.p95} vs exterior ${r.extP95}`).toBeLessThanOrEqual(1.5 * r.extP95 + 8);
