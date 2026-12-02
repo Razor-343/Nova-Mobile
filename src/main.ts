@@ -20,6 +20,7 @@ import { finish } from './sim/game/missions';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
 import { tickRoute } from './ui/routeAuto';
+import { interiorActive, interiorBlock, interiorStats, tickInterior, interiorView, enterInterior, exitInterior } from './interior';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -68,7 +69,8 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
     if (stopped) return;
     if (now - lastSync >= 1000) { lastSync = now; syncWorld(); pumpInterstellar(app.toast); } // the galaxy day rolls over on the wall clock, not on player actions (ISL-65)
     const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
-    if (!world.paused && !interstellarActive()) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); const board = takeEncounter(world.arena); if (board) openBoarding(board); }
+    if (interiorActive()) tickInterior(dt); // inside the ship: the flight view and sim rest until you leave (ISL-154)
+    else if (!world.paused && !interstellarActive()) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); const board = takeEncounter(world.arena); if (board) openBoarding(board); }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
@@ -77,7 +79,7 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
   const stop = () => { stopped = true; document.documentElement.classList.add('stopped'); stopLayout(); const r = world.renderer; r.dispose(); r.forceContextLoss(); };
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop, plotRoute, extendRoute, routeFull: (a: number, b: number) => isScaled(galaxySize()) ? routeScaled(a, b) : route(a, b) }; // debug handle, dev server only
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop, interior: { enter: () => enterInterior(world), exit: exitInterior, view: interiorView, stats: interiorStats, block: () => interiorBlock(world) }, plotRoute, extendRoute, routeFull: (a: number, b: number) => isScaled(galaxySize()) ? routeScaled(a, b) : route(a, b) }; // debug handle, dev server only
 };
 
 // Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.
