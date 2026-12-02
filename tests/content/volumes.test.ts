@@ -5,7 +5,9 @@ import { resolve } from 'node:path';
 import { validateVolumes, VOLUME_DOC } from '../../src/content/validateVolumes';
 import { COMMODITIES, MODULES, SHIP } from '../../src/content/tables';
 import { commodityM3, moduleM3, shipM3 } from '../../src/sim/game/volume';
-import { STORAGE_RULES } from '../../src/content/data/volumes';
+import { JOB_ITEMS } from '../../src/content/jobs';
+import { jobItemM3 } from '../../src/sim/game/volume';
+import { JOB_ITEM_M3, STORAGE_RULES } from '../../src/content/data/volumes';
 
 const root = resolve(__dirname, '../..');
 const readDoc = (p: string) => (existsSync(resolve(root, p)) ? readFileSync(resolve(root, p), 'utf8') : undefined);
@@ -22,6 +24,11 @@ describe('volume content', () => {
     for (const c of COMMODITIES) { const v = commodityM3(c.id); expect(v, c.id).toBeGreaterThan(0); expect(Number.isFinite(v)).toBe(true); }
     for (const m of MODULES) expect(moduleM3(m.id), m.id).toBeGreaterThanOrEqual(0.5);
     for (const s of Object.values(SHIP)) expect(shipM3(s.id), s.id).toBeGreaterThan(0);
+  });
+  it('every fabricated job item has a volume and a research note', () => {
+    for (const i of JOB_ITEMS) { expect(JOB_ITEM_M3[i.id], i.id).toBeGreaterThan(0); expect(jobItemM3(i.id)).toBe(JOB_ITEM_M3[i.id]); }
+    const doc = readDoc(VOLUME_DOC)!;
+    expect(validateVolumes({ readDoc: () => doc.replace('`item repair-parts`', 'item repair-parts') }).some(m => /JOB_ITEM_M3.repair-parts/.test(m))).toBe(true);
   });
   it('volumes are physical: ore is denser than helium, bigger hulls take more room, a fighter fits the free storage', () => {
     expect(commodityM3('ferrous')).toBeLessThan(commodityM3('food')); expect(commodityM3('food')).toBeLessThan(commodityM3('helium'));

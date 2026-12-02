@@ -2,7 +2,8 @@
 // class and property kind must have a positive figure AND be named in backticks in docs/research/storage-volumes.md.
 import { COMMODITIES } from './data/commodities';
 import { SLOTS, SIZE_CLASSES } from './schema';
-import { COMMODITY_DENSITY, FAMILY_DENSITY, PROPERTY, PROPERTY_KINDS, SHIP_BERTH_M3, SLOT_DENSITY, STORAGE_RULES, ECON_FACTOR, SITE_KIND_FACTOR } from './data/volumes';
+import { COMMODITY_DENSITY, JOB_ITEM_M3, FAMILY_DENSITY, PROPERTY, PROPERTY_KINDS, SHIP_BERTH_M3, SLOT_DENSITY, STORAGE_RULES, ECON_FACTOR, SITE_KIND_FACTOR } from './data/volumes';
+import { JOB_ITEMS } from './jobs';
 import { ECON } from './data/commodities';
 
 export const VOLUME_DOC = 'docs/research/storage-volumes.md';
@@ -15,6 +16,8 @@ export function validateVolumes(opts: VolumeCheckOpts): string[] {
   const positive = (what: string, n: unknown) => { if (!(typeof n === 'number' && n > 0 && Number.isFinite(n))) e.push(`${what}: must be a positive number`); };
   for (const c of COMMODITIES) { positive(`COMMODITY_DENSITY.${c.id}`, COMMODITY_DENSITY[c.id]); named(`COMMODITY_DENSITY.${c.id}`, c.id); }
   for (const k of Object.keys(COMMODITY_DENSITY)) if (!COMMODITIES.some(c => c.id === k)) e.push(`COMMODITY_DENSITY.${k}: no such commodity`);
+  for (const i of JOB_ITEMS) { positive(`JOB_ITEM_M3.${i.id}`, JOB_ITEM_M3[i.id]); named(`JOB_ITEM_M3.${i.id}`, `item ${i.id}`); }
+  for (const k of Object.keys(JOB_ITEM_M3)) if (!JOB_ITEMS.some(i => i.id === k)) e.push(`JOB_ITEM_M3.${k}: no such job item`);
   for (const s of SLOTS) { positive(`SLOT_DENSITY.${s}`, SLOT_DENSITY[s]); named(`SLOT_DENSITY.${s}`, `slot ${s}`); }
   for (const f of Object.keys(FAMILY_DENSITY)) { positive(`FAMILY_DENSITY.${f}`, FAMILY_DENSITY[f]); named(`FAMILY_DENSITY.${f}`, `family ${f}`); }
   for (const c of SIZE_CLASSES) { positive(`SHIP_BERTH_M3.${c}`, SHIP_BERTH_M3[c]); named(`SHIP_BERTH_M3.${c}`, `class ${c}`); }

@@ -15,6 +15,11 @@ export const SLOT_DENSITY: Record<string, number> = { W: 1200, T: 1000, D: 2000,
 /** Families whose density differs from their slot (hollow pods and tanks are light). */
 export const FAMILY_DENSITY: Record<string, number> = { cargo: 150, bulkpod: 150, container: 150, tank: 300, cryotank: 300, rmtank: 300, bladder: 200 };
 
+/** Volume in m3 of one unit of each fabricated job item (content/jobs.ts JOB_ITEMS), crated as shipped. */
+export const JOB_ITEM_M3: Record<string, number> = {
+  'ammo-pack': 0.4, 'missile-pack': 2.5, 'drone-pack': 1.2, 'repair-parts': 0.8, 'outpost-kit': 40, 'station-kit': 220, 'gate-kit': 900,
+};
+
 /** Smallest volume of any item, in m3. */
 export const MIN_ITEM_M3 = 0.5;
 

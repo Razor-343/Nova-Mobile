@@ -16,6 +16,7 @@ async function dockWith(page: Page, service: string) {
   await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.kind === 'body' && c.label === 'DOCK'; });
   await page.locator('#k-ctx').click();
   await expect(page.locator('#overlay button[data-a="depart"]')).toBeVisible();
+  return id as string;
 }
 const tab = (page: Page, name: string) => page.locator(`#overlay [data-a="tab"][data-v="${name}"]`).click();
 
@@ -58,8 +59,9 @@ test('crew tab: hire, board and see the crew in the assets window', async ({ pag
 
 test('storage is by volume: the free 1,000 m³ fills, then buying a hangar lot makes room', async ({ page }, info) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
-  await start(page); const siteId = await dockWith(page, 'outfit'); await tab(page, 'storage');
+  await start(page); const siteId = await dockWith(page, 'outfit');
   await page.evaluate(() => { const P = (window as any).__game.P(); P.credits = 1e7; P.cargo = { food: 900 }; });
+  await tab(page, 'outfit'); await tab(page, 'storage'); // re-render after seeding so the buttons reflect the new cargo
   const stored = () => page.evaluate((id) => (window as any).__game.P().assets.storage[id]?.cargo?.food ?? 0, siteId);
   await expect(page.locator('#overlay')).toContainText('1,000');
   await page.locator('#overlay button[data-a="sstash"]').first().click();

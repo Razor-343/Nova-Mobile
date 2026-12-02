@@ -45,6 +45,18 @@ A module's mass is its dry mass in tonnes (the `mass` field). Density turns it i
 - `family rmtank` 300: reaction-mass tanks.
 - `family bladder` 200: flexible tanks, lightest of all.
 
+## Fabricated items (m³ per unit, crated as shipped)
+
+Job items from `src/content/jobs.ts`. One unit is one crate or kit. Analogues are the same as in `docs/research/jobs.md`.
+
+- `item ammo-pack` 0.4: a linked-belt cassette crate of 20-30 mm rounds, about 0.4 m³ (a 1 m × 0.8 m × 0.5 m ammunition crate).
+- `item missile-pack` 2.5: one canistered missile with rail; a Mk 41 cell is about 0.65 × 0.65 × 7 m, a smaller seeker round about 2.5 m³ crated.
+- `item drone-pack` 1.2: a folded loitering drone in a transit canister (Switchblade-class canisters are well under 0.1 m³; the game packs the workshop charge and cradle too).
+- `item repair-parts` 0.8: a pallet of ORU-style plating, seals and wiring looms; one standard pallet is about 1.2 × 1.0 × 0.8 m, roughly 1 m³.
+- `item outpost-kit` 40: flat-pack pad, tent hab and stakes; about one 20 ft container (33 m³) with margin.
+- `item station-kit` 220: a core frame and docking lights; Zarya-class cores are far larger when assembled, but ship folded, here about six 40 ft containers' worth of flat-pack.
+- `item gate-kit` 900: frame and coils; ITER toroidal field coils are about 9 m × 17 m, so a kit of coils and frame is several hundred m³ crated.
+
 ## Ship hangar footprint (m³ by size class)
 
 Bounding box plus working clearance of a typical hull of the class. Analogues: an F-16 occupies about 15 × 10 × 5 m (750 m³ box), a corvette about 60 × 15 × 12 m, a frigate about 130 × 20 × 15 m, a cruiser about 180 × 25 × 20 m, a battleship about 260 × 40 × 30 m and a capital ship about 400 × 80 × 60 m. The game uses smaller, rounded figures so a 1,000 m³ free store holds one fighter.
