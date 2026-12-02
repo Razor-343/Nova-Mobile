@@ -107,7 +107,6 @@ for (const size of SIZES) {
     // and renders the scene (20 real scene builds). Loading all 200 is not possible on this runner: software GL builds a scene in
     // seconds even at 180 systems, so the cost there is the renderer, not the galaxy. Batches of 50 keep each evaluate short.
     const heapBefore = await heapMB(cdp);
-    const gpuHomeBefore = await page.evaluate(() => (window as any).__game.world.gpuBytes().total / 1048576);
     const homeSys = await page.evaluate(() => (window as any).__game.P().sys as number);
     // routeFull resolves a whole route in one go: only a test does that (the game plots far routes in slices)
     const plan = await page.evaluate(JUMPS => {
@@ -119,6 +118,10 @@ for (const size of SIZES) {
       return path.slice(0, JUMPS);
     }, JUMPS);
     expect(plan.length, `a ${JUMPS}-jump route plan`).toBe(JUMPS);
+    // The home scene as the soak will come back to it (loaded on arrival from its last hop): the new game's first scene is built another way
+    // and holds about 2 MB less, a one-off difference that would read as growth. Measured here and again after the soak, in the same scene.
+    const homeAgain = (from: number) => page.evaluate(({ home, from }) => { const g = (window as any).__game; const P = g.P(); P.sys = home; P.pos = null; g.systemDetail(home); g.world.load(home, from); g.world.render(0.016); return g.world.gpuBytes().total / 1048576; }, { home: homeSys, from });
+    const gpuHomeBefore = await homeAgain(plan[plan.length - 1]);
     // Plotting a crossing of the whole galaxy (ISL-117): the game plots far routes in slices of at most a fixed number of system expansions,
     // one slice per frame, so no single call may exceed the ISL-58 jump-time budget (1.5 s here, at 4x CPU throttle). Time to the first
     // call, the slowest slice and the whole plot (what the player waits for before the autopilot can start) are recorded for the PERF line.
@@ -152,7 +155,7 @@ for (const size of SIZES) {
     const heapAfter = await heapMB(cdp);
     // The soak ends in whatever system its route finished in, which can be a planet-filled software-GL scene far dearer than the home
     // system the first sample saw. Return to the home system first so the before/after comparison measures leaks, not the scene.
-    await page.evaluate(home => { const g = (window as any).__game; const P = g.P(); const prev = P.sys; P.sys = home; P.pos = null; g.systemDetail(home); g.world.load(home, prev); g.world.render(0.016); }, homeSys);
+    await homeAgain(plan[plan.length - 1]);
     await page.waitForTimeout(800);
     const idleAfter = await frames(page, 3000);
     const gpu = await page.evaluate(() => { const c = (window as any).__game.world.gpuCounts(); return { geometries: c.geometries, textures: c.textures }; });
@@ -167,7 +170,7 @@ for (const size of SIZES) {
     const warm = samples[3], end = samples[samples.length - 1];
     expect(end.heapMB - warm.heapMB, 'JS heap growth across the second 200 jumps (after warm-up)').toBeLessThan(size >= 10000 ? 6 : 4);
     // GPU bytes are those of the scene loaded last, which differs from system to system (ISL-145's formed galaxy visits other systems),
-    // so growth is measured in the same scene: the home system before the soak and again after it.
+    // so growth is measured in the same scene: the home system, entered the same way, before the soak and again after it.
     expect(gpuHomeAfter - gpuHomeBefore, 'estimated GPU growth over the soak, home system before and after').toBeLessThan(2);
     expect(Math.max(...samples.map(x => x.gpuMB)), `estimated GPU memory vs the ${GPU_BUDGET_MB} MB budget (design 11.1)`).toBeLessThan(GPU_BUDGET_MB);
     expect(heapAfter - heapBefore, 'JS heap growth over the whole soak').toBeLessThan(size >= 10000 ? 25 : 10);
