@@ -4,5 +4,6 @@
     "lib": ["ES2020", "DOM", "DOM.Iterable"],
     "strict": true, "skipLibCheck": true, "noEmit": true
   },
-  "include": ["src", "scripts"]
+  "include": ["src", "scripts", "tools"],
+  "exclude": ["tools/career-sim/run.ts"]
 }

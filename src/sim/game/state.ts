@@ -78,7 +78,7 @@ export interface Player extends LivingState {
   bases: BasesState;
   /** ISL-63 (optional, no version bump): 'real' for games started on the real star-system layout; absent = legacy layout. */
   layout?: 'real';
-  /** Save v12 (ISL-145): true for games started on the formed galaxy (formation.ts); saves migrated from v11 keep their unformed stars. */
+  /** Save v13 (ISL-145): true for games started on the formed galaxy (formation.ts); saves migrated from v12 and before keep their unformed stars. */
   formed: boolean;
   /** ISL-63, real layout only: id of the body `pos` is measured from (orbits move bodies while docked, so `pos` is relative). */
   frame?: string;
@@ -94,6 +94,8 @@ export interface Player extends LivingState {
   survey?: SurveyState;
   /** ISL-67 (optional, no version bump): player-built gateways, kept in their own world section (sim/game/gateways.ts). */
   gates?: GatesState;
+  /** Save v12 (ISL-142): true once the developer cheat menu has changed this game; the HUD shows a DEV tag. Absent = never. */
+  dev?: boolean;
 }
 
 export interface Stats {
@@ -163,7 +165,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 12;
+export const SAVE_VERSION = 13;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {

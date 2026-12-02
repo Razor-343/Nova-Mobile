@@ -1,5 +1,5 @@
-// ISL-145 AC4 saves: v12 marks a formed galaxy. A v11 save migrates with its stars (and so its body ids) as they were and its lanes
-// moved onto the gate network; a v12 save round-trips formed; a save made mid-transit on the flown drive resumes in the bubble and
+// ISL-145 AC4 saves: v13 marks a formed galaxy. A v11 or v12 save (v12 is ISL-142's dev mark) migrates with its stars (and so its body
+// ids) as they were and its lanes moved onto the gate network; a v13 save round-trips formed; a save made mid-transit on the flown drive resumes in the bubble and
 // arrives; a v11 save made mid-supercruise (the old menu trip) resumes too.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import '../world/helpers';
@@ -22,19 +22,19 @@ let t = T0;
 beforeEach(() => { t = T0; setWallClock(() => t); setGalaxySize(LEGACY_SIZE); setFormed(true); });
 afterEach(() => { setWallClock(() => T0); setLayout('legacy'); setGalaxySize(LEGACY_SIZE); setFormed(true); });
 
-/** A real-layout pilot in system `sys`, saved as JSON with the version and formed flag a v11 game would have had. */
-function v11(sys = 4): Record<string, any> {
-  newPlayer('Old', sys, 'real'); const raw = JSON.parse(JSON.stringify(P)); raw.v = 11; delete raw.formed; return raw;
+/** A real-layout pilot in system `sys`, saved as JSON with the version (11 by default) and no formed flag, as a game from before ISL-145. */
+function v11(sys = 4, v = 11): Record<string, any> {
+  newPlayer('Old', sys, 'real'); const raw = JSON.parse(JSON.stringify(P)); raw.v = v; delete raw.formed; if (v < 12) delete raw.dev; return raw;
 }
 const bodyIds = (sys: number) => systemDetail(sys).bodies.map(b => b.id);
 
-describe('save v12 (formed galaxy)', () => {
-  it('is version 12 with one migration per step', () => { expect(SAVE_VERSION).toBe(12); expect(MIGRATIONS.length).toBe(11); });
-  it('a v11 save loads unformed: the same stars and body ids it was made with, lanes on the gate network', () => {
-    const raw = v11(4); expect(formedOfRaw(raw)).toBe(false);
+describe('save v13 (formed galaxy)', () => {
+  it('is version 13 with one migration per step', () => { expect(SAVE_VERSION).toBe(13); expect(MIGRATIONS.length).toBe(12); });
+  for (const v of [11, 12]) it(`a v${v} save loads unformed: the same stars and body ids it was made with, lanes on the gate network`, () => {
+    const raw = v11(4, v); expect(formedOfRaw(raw)).toBe(false);
     setFormed(false); setLayout('real'); const before = bodyIds(4), star = primaryStar(galaxy()[4].seed); setFormed(true);
     expect(bodyIds(4), 'the formed galaxy gives system 4 other bodies, so the check below means something').not.toEqual(before);
-    const p = migrateSized(raw, migrateSave)!; expect(p).toBeTruthy(); expect(p.v).toBe(12); expect(p.formed).toBe(false);
+    const p = migrateSized(raw, migrateSave)!; expect(p).toBeTruthy(); expect(p.v).toBe(13); expect(p.formed).toBe(false);
     setPlayer(p); expect(isFormed()).toBe(false);
     expect(bodyIds(4)).toEqual(before); expect(realSystemOf(galaxy()[4]).stars[0].label).toBe(star.label);
     expect(galaxy()[4].links.length).toBeGreaterThan(0);

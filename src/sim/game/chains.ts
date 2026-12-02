@@ -73,6 +73,14 @@ export function startChain(id: string): ChainView | null {
   return chainView(id);
 }
 
+/** Developer menu (ISL-142): begins chain `id` at its first step, ignoring its requirements and whether it was finished before. Returns null for an unknown id. */
+export function forceChain(id: string): ChainView | null {
+  const c = byId(id); if (!c) return null;
+  const i = P.story.seen.indexOf(id); if (i >= 0) P.story.seen.splice(i, 1);
+  P.story.chains[id] = { step: c.start, seed: hashStr(`chain|${GALAXY_SEED}|${id}|${gameDay()}|${P.story.seen.length}`) };
+  return chainView(id);
+}
+
 export interface OutcomeReport {
   text: string; credits: number; cargo: { id: string; got: number; want: number } | null; hull: number; data: number;
   rep: { faction: string; delta: number } | null; days: number; fuel: number; effects: EffectReport | null;

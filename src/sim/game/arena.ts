@@ -74,6 +74,7 @@ import { galaxyNow } from './clock';
 import { KM_PER_GU } from './scale';
 import type { CruiseEvent } from './inSystemCruise';
 import { gameDay } from '../clock';
+import { godMode, infiniteFuel } from './devFlags';
 
 export const CRUISE_MULT = 24;
 /** Ammunition mass carried by every hull. Energy weapons recycle it, so it is topped up before each shot. */
@@ -694,6 +695,8 @@ export class Arena {
     this.updateContext();
     if (this.real) { const sp = this.real.savePos(this.player.x, this.player.z); P.pos = sp.pos; P.frame = sp.frame; }
     else if (P.pos) { P.pos.x = this.player.x; P.pos.z = this.player.z; } else P.pos = { x: this.player.x, z: this.player.z };
+    if (godMode()) { this.player.hull = this.player.st.hullMax; this.player.shield = this.player.st.shieldMax; }
+    if (infiniteFuel()) P.fuel = this.player.st.fuelMax;
     P.hull = this.player.hull;
     for (const s of this.ships) if (s.wing) { const w = findWing(s.wing.id); if (w && !s.dead) w.hull = Math.max(1, s.hull); }
     if (++this.stepNo % 6 === 0) this.emitFlightState();
@@ -1864,6 +1867,7 @@ export class Arena {
       reactToHit(s, by, this.rng.next());
     }
     if (s.isPlayer && this.hullFloor > 0) s.hull = Math.max(s.hull, s.st.hullMax * this.hullFloor);
+    if (s.isPlayer && godMode()) { s.hull = s.st.hullMax; s.shield = s.st.shieldMax; } // developer menu: invulnerable
     if (s.hull <= 0) this.kill(s, by);
   }
 
@@ -1929,6 +1933,7 @@ export class Arena {
   }
 
   private kill(s: SimShip, by: SimShip | null): void {
+    if (s.isPlayer && godMode()) { s.hull = s.st.hullMax; return; }
     s.dead = true; s.body.alive = false; // out of collisions now, so its own wreckage does not hit it
     this.combatStats.shipsDestroyed++;
     if (s.weapons.some(o => o.beamEmit)) { for (const o of s.weapons) o.beamEmit = false; bus.emit('beamStop', { shipId: String(s.id) }); }

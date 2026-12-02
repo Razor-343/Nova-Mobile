@@ -84,7 +84,8 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 8 -> 9 */ o => ({ ...o, v: 9, gclock: o.gclock ?? clockFromDay(o.day) }), // the day counter becomes a wall-clock anchor (ISL-65)
   /* 9 -> 10 */ o => ({ ...o, v: 10, bases: isObj(o.bases) ? o.bases : basesDefaults(dayOfClock(isObj(o.gclock) ? o.gclock as ClockState : clockFromDay(o.day))) }), // outposts and stations (ISL-27)
   /* 10 -> 11 */ o => ({ ...o, v: 11, jobs: isObj(o.jobs) ? o.jobs : jobsDefaults() }), // industry jobs (ISL-66)
-  /* 11 -> 12 */ o => ({ ...o, v: 12, formed: false }), // ISL-145: the game keeps its stars (and body ids); its lanes become the Antecedent gate network
+  /* 11 -> 12 */ o => ({ ...o, v: 12, dev: o.dev === true }), // developer-menu mark (ISL-142)
+  /* 12 -> 13 */ o => ({ ...o, v: 13, formed: false }), // ISL-145: the game keeps its stars (and body ids); its lanes become the Antecedent gate network
 ];
 
 /**
@@ -466,9 +467,10 @@ export function migrateSave(raw: unknown): Player | null {
     story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, dayOfClock(gclock)), gclock, bases: cleanBases(o.bases, nSys, dayOfClock(gclock)), jobs: cleanJobs(o.jobs),
     // ISL-63: the layout the game was started on, and the body the real layout measures `pos` from. Absent = legacy.
     ...cleanInterstellar(o),
-    formed: o.formed !== false,   // v12 (ISL-145): migrated v11 saves carry false
+    formed: o.formed !== false,   // v13 (ISL-145): migrated v12 saves carry false
     ...(o.layout === 'real' ? { layout: 'real' as const, ...(typeof o.frame === 'string' && o.frame.startsWith(`${o.sys}:`) ? { frame: o.frame } : {}) } : {}),
   };
+  if (o.dev === true) p.dev = true;
   const gates = cleanGates(o.gates, p.bases, dayOfClock(gclock)); if (gates) p.gates = gates;
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);

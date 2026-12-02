@@ -16,6 +16,7 @@ import { setPlayer } from '../sim/game/state';
 import { bus } from '../core/events';
 import { t } from '../core/i18n';
 import { QUALITIES, getQuality, setQuality } from '../core/quality';
+import { resetHudLayout } from './layout/manager';
 import { surveyValue, bankSurvey, buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, payLandingFee, customsCheck } from '../sim/game/economy';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
@@ -71,6 +72,10 @@ import { KM_PER_GU, hudDistance } from '../sim/game/scale';
 import { boundaryRows, drawSystemChart } from './systemChart';
 import { mapLandmarks } from '../sim/game/galaxyScale';
 import { gameDay, deadlineText } from '../sim/clock';
+import { mapRevealed } from '../sim/game/devFlags';
+import { cheatsEnabled, versionTap, setCheatsEnabled } from '../sim/game/cheats';
+import { cheatBody, cheatTabs, registerCheatActs } from './cheatPanel';
+import { APP_VERSION } from '../core/version';
 
 const ov = () => document.getElementById('overlay')!;
 let render: (() => string) | null = null;
@@ -534,13 +539,13 @@ function eventScreen(back: () => string): string {
     const v = chainView(cv?.chain ?? '') ?? cv; let h = '';
     if (evResult) h += `<div class="card"><p class="story">${evResult}</p></div>`;
     if (!cvDone && v) h += `<p class="story">${v.text}</p><div class="col">` + v.choices.map(c => btn(c.label, 'cchoose', c.index, 'wide', c.available ? '' : ' ')).join('') + '</div>';
-    return frame(v?.title ?? 'Expedition', body.name, h, cvDone ? btn('Continue', 'evdone', '', 'big') : '');
+    return frame(v?.title ?? 'Expedition', body?.name ?? 'Developer menu', h, cvDone ? btn('Continue', 'evdone', '', 'big') : '');
   }
   const e = ev!; const st = stats() as any;
   let h = `<p class="story">${e.text}</p>`;
   if (evResult) h += `<div class="card"><p class="story">${evResult}${evNote}</p></div>`;
   else h += '<div class="col">' + e.choices.map((c, i) => btn(c.label, 'choose', i, 'wide', choiceBlock(c, P.credits, st))).join('') + '</div>';
-  return frame(e.title, body.name, h, evResult ? btn('Continue', 'evdone', '', 'big') : '');
+  return frame(e.title, body?.name ?? 'Developer menu', h, evResult ? btn('Continue', 'evdone', '', 'big') : '');
 }
 acts.cchoose = i => {
   if (!cv) return;
@@ -614,7 +619,10 @@ function menuRender(): string {
     h = `<div class="col">${btn(t('menu.save'), 'savenow', '', 'wide')}${btn(t('menu.saveManual'), 'savemanual', '', 'wide')}${btn(t('menu.loadManual'), 'loadmanual', '', 'wide')}${btn(t('menu.quit'), 'quit', '', 'wide')}</div>
       <div class="row"><span>${t('tips.label')}</span>${btn(t(P.tut.tips ? 'tips.on' : 'tips.off'), 'tips', '', 'sm' + (P.tut.tips ? ' pri' : ''))}</div>
       <div class="row"><span>${t('quality.label')}</span><span>${QUALITIES.map(q => btn(t('quality.' + q), 'quality', q, 'sm' + (q === getQuality() ? ' pri' : ''))).join('')}</span></div>
+      <div class="row"><span>${t('hudLayout.label')}</span>${btn(t('hudLayout.reset'), 'resethud', '', 'sm')}</div>
       <p class="hint">${t('menu.autosaveNote')}</p>
+      <p class="hint ver" data-a="vertap" id="ver">Driftline ${APP_VERSION}</p>
+      ${cheatsEnabled() ? `<div class="col">${btn('Developer menu', 'cheatopen', '', 'wide')}</div>` : ''}
       <h3>${t('menu.transfer')}</h3>
       <div class="col">${btn(t('menu.export'), 'exportsave', '', 'wide')}
       ${saveText ? `<textarea id="savebox" readonly rows="4" style="width:100%">${esc(saveText)}</textarea>${btn(t('menu.copy'), 'copysave', '', 'sm')}` : ''}
@@ -655,6 +663,7 @@ acts.loadmanual = () => {
   loadManual().then(p => { if (!p) { msgs = [t('menu.manualEmpty')]; refresh(true); } else { save(); location.reload(); } });
 };
 acts.tips = () => { setTips(!P.tut.tips); msgs = []; };
+acts.resethud = () => { resetHudLayout(); msgs = [t('hudLayout.done')]; };
 acts.quality = q => { setQuality(q as any, (() => { try { return localStorage; } catch { return null; } })()); msgs = []; };
 acts.exportsave = () => { const m = saveManager(); saveText = m ? m.exportString(P) : ''; msgs = m ? [t('menu.exportNote')] : [t('menu.savingUnavailable')]; };
 acts.copysave = () => { const b = document.getElementById('savebox') as HTMLTextAreaElement | null; if (b) { b.select(); navigator.clipboard?.writeText(b.value).catch(() => { }); } };
@@ -666,6 +675,23 @@ acts.importsave = () => {
   setPlayer(r.player); save(); saveManual().finally(() => location.reload());
 };
 acts.quit = () => { save(); location.reload(); };
+// Developer menu (ISL-142): hidden until the version number is tapped seven times; the choice is kept in this browser, not in the save.
+const DEV_KEY = 'driftline.dev';
+try { setCheatsEnabled(localStorage.getItem(DEV_KEY) === '1'); } catch { /* storage unavailable: the menu stays hidden */ }
+acts.vertap = () => {
+  const r = versionTap(Date.now()); if (!r.toggled) return;
+  try { localStorage.setItem(DEV_KEY, cheatsEnabled() ? '1' : '0'); } catch { /* ignore */ }
+  msgs = [cheatsEnabled() ? 'Developer menu unlocked.' : 'Developer menu hidden.'];
+};
+acts.cheatopen = () => { if (cheatsEnabled()) open(cheatRender); };
+const cheatRender = (): string => frame('Developer menu', `${galaxy()[P.sys].name} · Day ${gameDay()}${P.dev ? ' · DEV save' : ''}`, cheatBody(), btn('Back', 'cheatback', '', 'big'), cheatTabs());
+acts.cheatback = () => menuScreen('game');
+registerCheatActs(acts, {
+  reload: () => { app.world.load(P.sys); },
+  save: () => { save(); },
+  playEvent: id => { const e = EVENTS.find(x => x.id === id); if (e) { ev = e; evResult = ''; evNote = ''; evKey = 'dev:event'; cv = null; cvDone = false; open(() => eventScreen(cheatRender)); } },
+  playChain: id => { const v = chainView(id); if (v) { ev = null; evResult = ''; evNote = ''; evKey = 'dev:chain'; cv = v; cvDone = false; open(() => eventScreen(cheatRender)); } },
+});
 
 // ------------------------------------------------------------------ system map
 
@@ -747,7 +773,7 @@ function campaignTargets(): { sys: number; title: string; text: string }[] {
 }
 function galaxyRender(): string {
   const g = galaxy(); const s = g[gsel]; const seen = P.visited.includes(s.id), dk = !!s.dark;
-  const known = seen || s.links.some(l => P.visited.includes(l)) || (dk && darkKnown.some(k => k.id === s.id && k.charted));
+  const known = seen || mapRevealed() || s.links.some(l => P.visited.includes(l)) || (dk && darkKnown.some(k => k.id === s.id && k.charted));
   const hereP = placeOf(P.deep ? { k: 'deep', id: P.deep.id } : { k: 'sys', id: P.sys }), lyHere = hereP ? lyBetween(hereP, s) : 0;
   const cost = app.world.jumpCost(), plan = planRoute(P.sys, s.id, cost, P.fuel), here = s.id === P.sys;
   const chain = plan.legs.length ? `<div class="gchain"><b>${t('map.chain')}</b>${plan.legs.map(l => `<div class="leg${l.left < -1e-9 ? ' out' : ''}">${t('map.leg', { from: esc(g[l.from].name), to: esc(g[l.to].name), fuel: fx(l.fuel), left: fx(Math.max(0, l.left)) })}</div>`).join('')}</div>` : '';
@@ -795,7 +821,7 @@ function galaxyDraw() {
   let plan = planOf(P.routeTo);
   // a far crossing is plotted a slice per frame (ISL-117): keep drawing until it is known, then redraw the panel with the real jump count
   let selPlan = gsel !== P.routeTo && gsel >= 0 ? planOf(gsel) : null;
-  const visited = new Set(P.visited), targets = campaignTargets();
+  const visited: { has(id: number): boolean } = mapRevealed() ? { has: () => true } : new Set(P.visited), targets = campaignTargets();
   const dests = new Set([...P.missions.map(m => m.destSys), ...targets.map(t => t.sys)]);
   // Labels that always show, at every zoom: the player, the selection, the route target, mission targets and the best trade run.
   const pri = new Map<number, string>();

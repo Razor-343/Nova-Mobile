@@ -20,6 +20,7 @@ import { insureShip, insurancePremium } from '../src/sim/game/insurance';
 import { offers, accept, arriveAt, acceptBlock } from '../src/sim/game/missions';
 import { pickHull, pirateMaxSize } from '../src/sim/game/ai';
 import { depthScale, depthFactor, depthValue } from '../src/sim/game/market';
+import type { Layout } from '../src/sim/game/layout';
 import { SIZE_CLASS_NAME } from '../src/content/schema';
 import { addXp } from '../src/sim/progression';
 import { XP } from '../src/content/data/progression';
@@ -47,25 +48,26 @@ export interface Run {
 }
 
 /** Days of jumping along the shortest route. */
-const travelDays = (from: number, to: number) => route(from, to).reduce((n, s, i, a) => n + jumpDays(i ? a[i - 1] : from, s), 0);
+export const travelDays = (from: number, to: number) => route(from, to).reduce((n, s, i, a) => n + jumpDays(i ? a[i - 1] : from, s), 0);
 /** Systems within `n` jumps of `sys` (including it). */
-function within(sys: number, n: number): number[] {
+export function within(sys: number, n: number): number[] {
   const g = galaxy(); const seen = new Set([sys]); let f = [sys];
   for (let j = 0; j < n; j++) { const nx: number[] = []; for (const s of f) for (const l of g[s].links) if (!seen.has(l)) { seen.add(l); nx.push(l); } f = nx; }
   return [...seen];
 }
-const markets = (sys: number) => allSites(sys).filter(s => s.services.includes('market') && !s.services.includes('black'));
+export const markets = (sys: number) => allSites(sys).filter(s => s.services.includes('market') && !s.services.includes('black'));
 const legalStock = (s: Site) => stock(s).filter(c => c !== 'relics');
 const ORES = ['ferrous', 'rareearth', 'ice', 'crystal'];
 
 interface Trip { o: Site; d: Site; plan: { c: string; q: number }[]; profit: number; rate: number }
 
-class Agent {
+export class Agent {
   clock = 0; site: Site; rng: RNG; v0: number; nextSample = 0;
   run: Run;
-  constructor(readonly strategy: Strategy, seed: number) {
-    const home = galaxy().find(s => s.capital && s.faction === 'concord')!;
-    newPlayer(`Sim ${strategy}`, home.id);
+  /** `start` is the system to begin in (default: Concord's capital; tools/career-sim passes the home system of scaled galaxies and sampled starts). */
+  constructor(readonly strategy: Strategy, seed: number, start?: number, layout: Layout = 'legacy') {
+    const home = { id: start ?? galaxy().find(s => s.capital && s.faction === 'concord')!.id };
+    newPlayer(`Sim ${strategy}`, home.id, layout);
     this.rng = new RNG(`balance|${strategy}|${seed}`);
     this.site = markets(home.id).find(s => s.kind === 'station') ?? markets(home.id)[0];
     this.v0 = shipValue();
@@ -91,7 +93,9 @@ class Agent {
       this.nextSample += SAMPLE_H;
     }
   }
-  book(label: string, fn: () => unknown) { const c = P.credits; fn(); this.run.ledger[label] = (this.run.ledger[label] ?? 0) + (P.credits - c); }
+  /** Called for every booked action with its label and credit change (tools/career-sim reads it to find outlier payouts). */
+  onBook: ((label: string, delta: number) => void) | null = null;
+  book(label: string, fn: () => unknown) { const c = P.credits; fn(); const d = P.credits - c; this.run.ledger[label] = (this.run.ledger[label] ?? 0) + d; this.onBook?.(label, d); }
   advance(days: number) {
     this.clock += days; const day = 1 + Math.floor(this.clock);
     if (day !== gameDay()) { setGameDay(day); syncWorld(); }
@@ -112,9 +116,11 @@ class Agent {
     this.site = site;
   }
 
+  /** Hulls this agent climbs, cheapest first (careers beyond the three strategies override it). */
+  ladder(): string[] { return BALANCE.ladders[this.strategy]; }
   /** Buys the next hull on the ladder when it can, travelling up to three jumps to a yard that sells it. */
   upgrade() {
-    const ladder = BALANCE.ladders[this.strategy]; const i = ladder.indexOf(P.ship);
+    const ladder = this.ladder(); const i = ladder.indexOf(P.ship);
     const next = ladder[i + 1]; if (!next) return;
     const d = SHIP[next]; const q = shipQuote(d, 5);
     if (P.credits < q.net * (1 + BALANCE.upgradeReserve) + insurancePremium() * 4) return;
@@ -349,7 +355,7 @@ class Agent {
 const priceHint = (ore: string) => ({ ferrous: 55, rareearth: 160, ice: 35, crystal: 320 } as Record<string, number>)[ore] ?? 0;
 
 /** Sampling step in hours. */
-const SAMPLE_H = 0.25;
+export const SAMPLE_H = 0.25;
 /** Plays one strategy for `hours` of play time (plus half an hour, so the last checkpoint has a full window). */
 export function runStrategy(strategy: Strategy, hours = BALANCE.hours, seed = 1): Run {
   const a = new Agent(strategy, seed);

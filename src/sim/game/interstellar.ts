@@ -27,6 +27,7 @@ import { siteById, sitesAlong, detects, type DeepSite } from './deepSpace';
 import { FLAGSHIP } from './holdings';
 import { applyOutcome, chainChoiceBlock, chainView, onChainGate, startChain, type ChainView, type OutcomeReport } from './chains';
 import { pushNews } from './news';
+import { infiniteFuel } from './devFlags';
 
 // ---------------------------------------------------------------- places
 
@@ -201,7 +202,7 @@ export function quote(mode: Quote['mode'], to: PlaceRef, zone: Zone | null, now 
   }
   q.warnings = warnings(q.galaxyDays, now);
   if (mode === 'supercruise' && !flown && !P.deep) q.why = FLY_THE_DRIVE;
-  else if (P.fuel < q.fuel) q.why = `Needs ${q.fuel.toFixed(1)} fuel, you have ${P.fuel.toFixed(1)}`;
+  else if (P.fuel < q.fuel && !infiniteFuel()) q.why = `Needs ${q.fuel.toFixed(1)} fuel, you have ${P.fuel.toFixed(1)}`;
   else if (P.credits < q.wages) q.why = `Crew wages for the trip come to ${q.wages.toLocaleString()} cr`;
   else if ((P.cargo.food ?? 0) < q.rations) q.why = `Needs ${q.rations} t of Provisions for the crew, you have ${P.cargo.food ?? 0} t`;
   q.ok = !q.why;
@@ -266,7 +267,8 @@ export function depart(asked: Quote, flown = false): Result {
   if (!q.ok) return fail(q.why || 'Cannot depart');
   const st = stats(), seed = tripSeed(q.from, q.to, q.mode);
   const pp = q.mode === 'sublight' ? people(q.shipYears, st) : { sleepCrew: [] as string[], wakeCrew: [] as string[] };
-  P.fuel -= q.fuel; if (q.wages > 0) addCredits(-q.wages); if (q.rations > 0) removeCargo('food', q.rations);
+  if (!infiniteFuel()) P.fuel -= q.fuel;
+  if (q.wages > 0) addCredits(-q.wages); if (q.rations > 0) removeCargo('food', q.rations);
   const trip: Trip = {
     mode: q.mode, from: q.from, to: q.to, origin: P.sys, start: wallNow(), travelMs: q.travelMs, shift: 0,
     ly: q.ly, shipYears: q.shipYears, galaxyYears: q.galaxyYears, peakBeta: q.peakBeta, legs: q.legs, fuel: q.fuel, wages: q.wages, rations: q.rations,
