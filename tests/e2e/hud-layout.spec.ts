@@ -1,0 +1,119 @@
+import { test as base, expect, chromium, Page } from '@playwright/test';
+import { hudProblems, HUD_SELECTORS, OVERLAY_SELECTORS } from './helpers/hud-overlap';
+
+// ISL-73 (for ISL-72): no two visible HUD elements overlap and nothing scrolls horizontally, in every HUD state at four viewports.
+// Runs against the dev server (window.__game). Each state/viewport saves a screenshot as a test artifact.
+const URL = `http://localhost:${process.env.E2E_DEV_PORT ?? 5191}/?debug`;
+const VIEWPORTS = [
+  { name: '390x844', width: 390, height: 844 }, { name: '844x390', width: 844, height: 390 },
+  { name: '1280x720', width: 1280, height: 720 }, { name: '2552x1351', width: 2552, height: 1351 },
+];
+// The 2552x1351 states run in a dedicated browser process, not the shared fixture: a hung SwiftShader GPU process hung browserContext.close (ISL-105, ISL-127) and
+// held the fixture past the test timeout. A launched server lets teardown kill the process if a graceful close does not finish in time. Other viewports use the shared page.
+const CLOSE_MS = 15_000;
+const test = base.extend<{ hudPage: Page }>({
+  hudPage: async ({ browser }, use, info) => {
+    if (!info.title.includes('2552x1351')) { const ctx = await browser.newContext(); try { await use(await ctx.newPage()); } finally { await ctx.close().catch(() => { }); } return; }
+    const server = await chromium.launchServer(info.project.use.launchOptions);
+    const own = await chromium.connect(server.wsEndpoint());
+    try { await use(await (await own.newContext()).newPage()); } finally {
+      // own.close() only drops the client connection; server.close() is the graceful process shutdown, so that is what the deadline bounds.
+      const deadline = new Promise<string>(r => setTimeout(() => r('timeout'), CLOSE_MS).unref());
+      const graceful = (async () => { await Promise.race([own.close().catch(() => { }), deadline]); await server.close().catch(() => { }); return 'closed'; })();
+      if (await Promise.race([graceful, deadline]) === 'timeout') server.process().kill('SIGKILL');
+    }
+  },
+});
+type Game = { world: any; P: () => any };
+const ev = <T>(page: Page, fn: (g: Game) => T) => page.evaluate(`(${fn.toString()})(window.__game)`) as Promise<T>;
+
+async function boot(page: Page, vp: { width: number; height: number }, tutorial = false) {
+  await page.addInitScript(() => { try { localStorage.setItem('driftline.settings.quality', 'low'); } catch { /* ignore */ } });
+  await page.setViewportSize({ width: vp.width, height: vp.height });
+  await page.goto(URL); await page.getByText(tutorial ? 'New game' : 'Skip tutorial').click();
+  await page.waitForFunction(() => (window as any).__game);
+  // Deterministic scene: no ambient traffic, nothing else in the system shooting at us.
+  await ev(page, g => { const a = g.world.arena; a.ambient = false; for (const s of [...a.ships]) if (!s.isPlayer && !s.wing) s.dead = true; });
+}
+async function dock(page: Page) {
+  await ev(page, g => {
+    const w = g.world; const b = w.det.bodies.find((x: any) => x.kind === 'station'); const p = w.player;
+    p.x = b.x + b.radius + 60; p.z = b.z; p.vx = p.vz = 0; w.autopilot = false; w.cruise = false;
+  });
+  await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.kind === 'body' && c.label === 'DOCK'; });
+  await page.locator('#k-ctx').click(); await expect(page.locator('#overlay button[data-a="depart"]')).toBeVisible();
+}
+/** A derelict the ping can reveal, so Ping produces markers and a toast like the owner's scene. */
+async function nearDerelict(page: Page) {
+  await page.evaluate(async () => {
+    const X = await import('/src/sim/game/exploration.ts'); const O = await import('/src/sim/game/sensorObjects.ts'); const g = (window as any).__game; const P = g.P();
+    const c = g.galaxy().flatMap((s: any) => X.contactsIn(s.id)).find((k: any) => k.def.kind === 'derelict' && k.def.scan === 1);
+    P.sys = c.sys; P.pos = null; g.world.load(c.sys, -1);
+    const a = g.world.arena; const o = O.gatherObjects(a).find((x: any) => x.contactId === c.id); const p = a.player;
+    p.x = o.x - 6000; p.z = o.z; p.vx = p.vz = 0; for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.ambient = false; a.energy = 1e6; p.energy = p.st.ecap; a.senseNow();
+  });
+}
+const hireWingmen = (page: Page) => page.evaluate(async () => { const X = await import('/src/sim/game/fleet.ts'); const g = (window as any).__game; g.P().credits = 1e7; for (const c of X.candidates({ id: 'x', faction: 'concord', tech: 3 }, g.P().day, 2)) X.hire(c); });
+const openFleet = async (page: Page) => { await hireWingmen(page); await page.locator('#fleet .fl-chip:not(.fl-all)').first().click(); await expect(page.locator('#wingmenu.open')).toBeVisible(); };
+const openContacts = async (page: Page) => { await page.locator('#k-cont').click(); await expect(page.locator('#clist')).toBeVisible(); };
+const openMenu = async (page: Page) => { await page.locator('#menu-btn').click(); await expect(page.locator('#menu.open')).toHaveCount(1); await page.waitForFunction(() => getComputedStyle(document.querySelector('#radial button')!).visibility === 'visible'); };
+const pingToast = async (page: Page) => { await page.locator('#k-ping').click(); await expect(page.locator('#toast')).toContainText(/Ping/); };
+
+type State = { name: string; setup: (page: Page) => Promise<void>; selectors?: readonly string[]; tutorial?: boolean };
+const STATES: State[] = [
+  { name: 'idle', setup: async () => { } },
+  { name: 'combat', setup: async page => {
+    await ev(page, g => { const pl = g.world.player; for (let i = 0; i < 3; i++) g.world.arena.spawn('pirate', 'redwake', pl.x + 500 * Math.cos(i * 2.1), pl.z + 500 * Math.sin(i * 2.1)); g.world.cycleTarget(true); });
+    await page.waitForFunction(() => document.getElementById('hud')!.classList.contains('combat'), null, { timeout: 30000 });
+  } },
+  // Combat with panels and toasts open: the layout reserves the reticle ring and target bracket, so nothing is placed over them.
+  { name: 'combat-panels-toasts', setup: async page => {
+    await ev(page, g => { const pl = g.world.player; for (let i = 0; i < 3; i++) g.world.arena.spawn('pirate', 'redwake', pl.x + 500 * Math.cos(i * 2.1), pl.z + 500 * Math.sin(i * 2.1)); g.world.cycleTarget(true); });
+    await page.waitForFunction(() => document.getElementById('hud')!.classList.contains('combat'), null, { timeout: 30000 });
+    await ev(page, g => { for (const m of ['Assist on', 'Target locked', 'Shield low']) g.world.on.toast(m); });
+    await openContacts(page); await openMenu(page);
+  } },
+  { name: 'contacts-open', setup: async page => { await nearDerelict(page); await page.locator('#k-ping').click(); await openContacts(page); } },
+  // Mid-flight ping ripple: it grows far past the screen edge and must be clipped, not scroll the HUD (CI caught it only when the sample landed mid-animation).
+  { name: 'ping-ripple-midflight', setup: async page => {
+    await nearDerelict(page); await page.locator('#k-ping').click();
+    await page.evaluate(() => { const a = document.getAnimations().filter(x => (x as any).animationName === 'pingout'); if (!a.length) throw new Error('no ripple animation'); for (const x of a) { x.pause(); x.currentTime = 1000; } });
+  } },
+  { name: 'context-menu-open', setup: openMenu },
+  { name: 'toast', setup: async page => { await ev(page, g => { for (const m of ['Autopilot engaged: heading for the nearest station.', 'Assist on', 'Target lost', 'Ping: nothing new in range']) g.world.on.toast(m); }); await expect(page.locator('#toast > div').first()).toBeVisible(); /* toasts expire on their own: under a slow software renderer fewer than four may remain */ } },
+  { name: 'tutorial-coach', tutorial: true, setup: async page => { await expect(page.locator('#coach')).toBeVisible(); } },
+  { name: 'docked', selectors: OVERLAY_SELECTORS, setup: dock },
+  { name: 'docked-mentor', tutorial: true, selectors: OVERLAY_SELECTORS, setup: async page => { await ev(page, g => { g.P().tut.step = 'dock'; }); await dock(page); await expect(page.locator('#overlay .mentor')).toBeVisible(); } },
+  { name: 'fleet-open', setup: openFleet },
+  { name: 'contacts-and-fleet-open', setup: async page => { await nearDerelict(page); await page.locator('#k-ping').click(); await openContacts(page); await openFleet(page); } },
+  { name: 'contacts-fleet-menu-toast', setup: async page => { await nearDerelict(page); await pingToast(page); await openContacts(page); await openFleet(page); await openMenu(page); } },
+  // The owner's scene: Contacts list + context (radial) menu + a ping toast, landscape desktop.
+  { name: 'owner-contacts-menu-toast', setup: async page => { await nearDerelict(page); await pingToast(page); await openContacts(page); await openMenu(page); } },
+];
+
+// The software (swiftshader) renderer keeps drawing a big canvas until its page is closed. Blank it, then close it before the next test's browser.newContext, which
+// otherwise starved and hit the fixture timeout twice at 2552x1351 in CI.
+// Before that, stop the render loop and drop the WebGL context so the GPU process has nothing left to tear down (it hung in browserContext.close at 2552x1351).
+test.afterEach(async ({ hudPage: page }) => {
+  await page.evaluate(() => (window as any).__game?.stop?.()).catch(() => { });
+  await page.goto('about:blank').catch(() => { }); await page.close().catch(() => { });
+});
+
+for (const vp of VIEWPORTS) for (const st of STATES) {
+  test(`HUD layout: ${st.name} @ ${vp.name}`, async ({ hudPage: page }, info) => {
+    test.setTimeout(180_000);
+    const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+    await boot(page, vp, st.tutorial);
+    await st.setup(page);
+    // Let transitions (radial menu, toasts, panel slides) finish: wait for two animation frames after styles settle, not a fixed sleep.
+    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    await page.screenshot({ path: info.outputPath(`${st.name}-${vp.name}.png`) });
+    // World-anchored overlays (reticle ring, target bracket) reach their place as the combat camera glides the ship into the free area, and off-screen
+    // contact markers ease toward their slots; a slow machine takes longer than two frames. Poll until the layout is clean; a real overlap persists and fails with the last report.
+    let problems = await hudProblems(page, `${st.name} @ ${vp.name}`, st.selectors ?? HUD_SELECTORS);
+    for (let i = 0; i < 40 && problems.length; i++) { await page.waitForTimeout(250); problems = await hudProblems(page, `${st.name} @ ${vp.name}`, st.selectors ?? HUD_SELECTORS); }
+    expect(problems, problems.join('\n')).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+}
+// Drag/resize/persistence of the windows is covered in hud-windows.spec.ts.

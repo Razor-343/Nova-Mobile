@@ -43,14 +43,37 @@ export interface Rect { l: number; t: number; r: number; b: number; }
  */
 export function avoidRects(p: { x: number; y: number }, rects: readonly Rect[], area: Rect, pad = 6): { x: number; y: number } {
   let { x, y } = p;
-  for (const k of rects) {
-    if (x < k.l || x > k.r || y < k.t || y > k.b) continue;
-    const c = [{ x: k.r + pad, y }, { x: k.l - pad, y }, { x, y: k.b + pad }, { x, y: k.t - pad }]
-      .filter(q => q.x >= area.l && q.x <= area.r && q.y >= area.t && q.y <= area.b)
-      .sort((a, b) => Math.abs(a.x - x) + Math.abs(a.y - y) - Math.abs(b.x - x) - Math.abs(b.y - y));
-    if (c.length) { x = c[0].x; y = c[0].y; }
+  // Sliding out of one block can land in the next one, so repeat until nothing moves (bounded: a point cannot be pushed by the same rect twice in a row).
+  for (let pass = 0; pass <= rects.length; pass++) {
+    let moved = false;
+    for (const k of rects) {
+      if (x < k.l || x > k.r || y < k.t || y > k.b) continue;
+      const c = [{ x: k.r + pad, y }, { x: k.l - pad, y }, { x, y: k.b + pad }, { x, y: k.t - pad }]
+        .filter(q => q.x >= area.l && q.x <= area.r && q.y >= area.t && q.y <= area.b)
+        .sort((a, b) => Math.abs(a.x - x) + Math.abs(a.y - y) - Math.abs(b.x - x) - Math.abs(b.y - y));
+      if (c.length) { x = c[0].x; y = c[0].y; moved = true; }
+    }
+    if (!moved) break;
   }
   return { x, y };
+}
+
+/**
+ * Finds the free spot on the screen edge nearest to `p` for an edge marker: slides along the edge (`tangent`, in `probe` px steps, both
+ * ways) until the point is clear of every HUD block and at least `spacing` px from each marker already placed (`taken`, per axis), so
+ * several contacts on one bearing fan out instead of stacking. Null when the whole edge is taken.
+ */
+export function spreadOnEdge(p: { x: number; y: number }, tangent: { x: number; y: number }, taken: readonly { x: number; y: number }[], blocks: readonly Rect[], area: Rect, spacing = 32, probe = 8): { x: number; y: number } | null {
+  const reach = Math.max(area.r - area.l, area.b - area.t);
+  const free = (q: { x: number; y: number }) => q.x >= area.l && q.x <= area.r && q.y >= area.t && q.y <= area.b
+    && !blocks.some(b => q.x >= b.l && q.x <= b.r && q.y >= b.t && q.y <= b.b) && !taken.some(t => Math.abs(t.x - q.x) < spacing && Math.abs(t.y - q.y) < spacing);
+  for (let d = 0; d <= reach; d += probe) {
+    for (const sgn of d === 0 ? [1] : [1, -1]) {
+      const q = { x: p.x + tangent.x * d * sgn, y: p.y + tangent.y * d * sgn };
+      if (free(q)) return q;
+    }
+  }
+  return null;
 }
 
 /** Per-contact edge-marker smoothing keyed by stable id (display slots change as contacts re-rank). */

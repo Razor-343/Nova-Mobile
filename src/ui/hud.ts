@@ -15,11 +15,14 @@ import { initFleetHud, updateFleetHud } from './fleetHud';
 import { RETICLE_R, hullMarkerPx, needsHullMarker, bracketSize, inFiringArc, reticleShape, wedgePath, wrapAngle } from './reticle';
 import { TOUCH_GIMBAL, GIMBAL } from '../sim/game/arena';
 import { safeRect } from '../render/combatCamera';
+import { largestGap } from './layout/geometry';
 import { initContactsHud, updateContactsHud, drawRadarContacts } from './contactsHud';
 import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
 import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
+import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, requestLayout, runLayout } from './layout/manager';
+import { clamp as clampN } from './layout/geometry';
 import { KM_PER_GU, distanceReadout, formatSpeed, hudDistance } from '../sim/game/scale';
 import type { Zone } from '../sim/game/systemGen';
 import { gameDay } from '../sim/clock';
@@ -39,7 +42,7 @@ const icon = (name: string, cls = 'ic') => `<svg class="${cls}" aria-hidden="tru
 const bar = (id: string, ic: string, color: string, title: string) => `<div class="hb" title="${title}">${icon(ic)}<span class="bl">${i18n('hud.bar.' + ic)}</span><span class="bar"><i id="${id}" style="background:${color}"></i></span></div>`;
 
 export function initHud(world: World) {
-  w = world;
+  w = world; clearLayoutRegistry();
   $('hud').innerHTML = `
     <div id="touch"></div>
     <div id="dmg"></div>
@@ -61,13 +64,14 @@ export function initHud(world: World) {
         <button role="menuitemcheckbox" class="rb r4 tog" id="k-dmg" data-h="dmgnum" tabindex="-1">${icon('number')}<span>${i18n('hud.damageNumbers')}</span></button>
         <button role="menuitemcheckbox" class="rb r5 tog" id="k-frame" data-h="frame" tabindex="-1">${icon('target')}<span>${i18n('hud.frame')}</span></button>
       </div>
+
     </div>
     </div>
     </div>
     <canvas id="radar" width="240" height="240"></canvas>
-    <div id="tgt"><button id="t-x" class="tx" data-h="untarget" aria-label="${i18n('hud.untarget')}">✕</button><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
-    <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div>
-    <svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-hull" d="M0 -.5L.36 .5L0 .28L-.36 .5Z"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
+    <div id="readouts"><div id="tgt"><button id="t-x" class="tx" data-h="untarget" aria-label="${i18n('hud.untarget')}">✕</button><b id="t-name"></b><small id="t-sub"></small><span class="tb" id="t-shb"><i id="t-sh" style="background:#4fb8ff"></i></span><span class="tb"><i id="t-hl"></i></span></div>
+    <div id="navbox"><b id="n-name"></b><small id="n-sub"></small></div></div>
+    <div id="wclip"><svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-hull" d="M0 -.5L.36 .5L0 .28L-.36 .5Z"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg></div><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
@@ -121,7 +125,30 @@ export function initHud(world: World) {
   $('k-ctx').addEventListener('click', contextAction);
   hold($('k-fire'), v => w.input.fire = v); hold($('k-msl'), v => w.input.fire2 = v);
   initTouch(); initKeys(); initCombatHud(w); initFleetHud(w); initContactsHud(w);
+  initHudLayout();
 }
+
+/** Registers every HUD element with the layout system (ISL-72). Fixed clusters are anchored by CSS and reserve their rects; the rest are placed
+ *  into the free space, in priority order. New HUD elements join here: registerFixed for a corner cluster, registerFloat for anything movable. */
+function initHudLayout() {
+  initLayout($('hud'));
+  registerFixed($('lcol'), 'status', 'top-left');
+  registerFixed($('radar'), 'radar', 'top-right'); registerFixed($('btns'), 'buttons', 'bottom-right');
+  registerObstacle(document.getElementById('rt-ring') as unknown as SVGElement, 'reticle'); registerObstacle($('bracket'), 'bracket'); // world-anchored: reserved, never moved
+  registerFloat($('radial'), 'radial', 'top-left', 'tl', { below: 'status' }); // the context (radial) menu opens under the menu row
+  registerFloat($('fleet'), 'wing-chips', 'top-right', 'tr');
+  registerFloat($('readouts'), 'readouts', 'top-center', 'tc'); // target readout over the destination box: one stacked block, so the two can never overlap or swap sides
+  registerFloat($('cmb'), 'combat', 'bottom-left', 'bl', { elastic: document.getElementById('cmb-body')! });
+  registerFloatWhenPresent('coach', 'coach', 'top-center', 'tc', { widths: [420, 300, 200] }); // tutorial coach line, created after the HUD
+  // Toasts have their own lane at the bottom centre: one row is always reserved, and the lane grows upward into whatever space the windows leave
+  // (newest at the bottom, oldest dropped when it is full).
+  registerFloat($('toast'), 'toasts', 'lane', 'bc', { box: (vw, vh) => ({ w: Math.min(380, vw - 16), h: Math.round(clampN(vh * 0.3, 140, 170)), minH: 48 }) });
+  onLayoutChange(() => updateContactsHud(insetCache)); // edge markers re-avoid the HUD the moment it moves
+  runLayout();
+}
+/** Called whenever HUD state that changes sizes flips (panels opening, toasts, menus). */
+export const relayout = requestLayout;
+let lastReadoutSig = '';
 
 function tap_untarget() { if (!w.target) return; w.clearTarget(); app.toast(i18n('hud.untargeted')); }
 
@@ -220,7 +247,7 @@ function initKeys() {
 }
 
 function setRadial(open: boolean) {
-  $('menu').classList.toggle('open', open); $('menu-btn').setAttribute('aria-expanded', String(open)); $('radial').setAttribute('aria-hidden', String(!open));
+  $('menu').classList.toggle('open', open); requestLayout(); $('menu-btn').setAttribute('aria-expanded', String(open)); $('radial').setAttribute('aria-hidden', String(!open));
   $('radial').querySelectorAll('button').forEach(b => b.setAttribute('tabindex', open ? '0' : '-1'));
 }
 const closeRadial = () => { if ($('menu').classList.contains('open')) setRadial(false); };
@@ -289,6 +316,10 @@ function slowUpdate() {
   else if (hop >= 0) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), `next jump ${galaxy()[hop].name}`); }
   else if (routePlotting(P.sys, P.routeTo)) { css($('navbox'), 'display', 'block'); txt($('n-name'), `Route: ${galaxy()[P.routeTo!].name}`); txt($('n-sub'), i18n('route.plotting')); }
   else css($('navbox'), 'display', 'none');
+  css($('readouts'), 'display', $('tgt').style.display === 'block' || $('navbox').style.display === 'block' ? 'flex' : 'none');
+  // The readouts' size and visibility change here; re-lay out now rather than on the 120 ms safety tick, or a freshly shown #tgt sits over #navbox until then.
+  const readoutSig = [$('tgt').style.display, $('navbox').style.display, $('t-name').textContent, $('t-sub').textContent, $('n-name').textContent, $('n-sub').textContent].join('|');
+  if (readoutSig !== lastReadoutSig) { lastReadoutSig = readoutSig; requestLayout(); }
   if (debugOn) txt($('dbg'), (() => { const c = w.gpuCounts(), s = w.stats, v = w.vfxCounts(); return `geo ${c.geometries} tex ${c.textures} prog ${c.programs} freed ${c.disposed} · ${s.calls} calls ${(s.triangles / 1000).toFixed(0)}k tri ${s.frameMs.toFixed(1)} ms · fx ${v.particles}/${v.cap}`; })());
   updateCombatHud(); updateFleetHud();
 }
@@ -348,14 +379,23 @@ function safeInset() {
 let insetCache = EDGE_INSET, insetAt = 0;
 /** Blocks edge indicators must not land on: status, menu, radar and button cluster. Re-measured about once a second. */
 let blocks: Rect[] = [];
+const SAFE_GAP_MIN = 24;
 function measureBlocks() {
-  blocks = ['lcol', 'radar', 'btns', 'tgt', 'navbox'].map(id => $(id).getBoundingClientRect()).filter(r => r.width > 0).map(r => ({ l: r.left - 4, t: r.top - 4, r: r.right + 4, b: r.bottom + 4 }));
-  w.safeRect = safeRect(window.innerWidth, window.innerHeight, blocks, { l: insetCache.l, t: 8, r: insetCache.r, b: 8 });
+  blocks = hudBlocks(14);
+  // The camera steers the ship centre, so pad by the ring radius: the ring then clears every HUD block, not just the ship's centre point.
+  const cam = hudBlocks(RETICLE_R + 6), area = { l: insetCache.l, t: 8, r: insetCache.r, b: 8 };
+  const safe = safeRect(window.innerWidth, window.innerHeight, cam, area);
+  // On a crowded screen safeRect gives up and returns the whole inset screen: steer into the largest free gap instead, so the ring still clears the HUD.
+  const whole = { l: area.l, t: area.t, r: window.innerWidth - area.r, b: window.innerHeight - area.b };
+  const full = safe.l === whole.l && safe.t === whole.t && safe.r === whole.r && safe.b === whole.b;
+  const gap = full ? largestGap(whole, cam, SAFE_GAP_MIN) : null;
+  w.safeRect = gap ?? safe;
 }
 
 function drawMarkers() {
   const p = w.player, W = window.innerWidth, H = window.innerHeight;
-  if (performance.now() - insetAt > 1000) { insetAt = performance.now(); insetCache = safeInset(); measureBlocks(); }
+  if (performance.now() - insetAt > 1000) { insetAt = performance.now(); insetCache = safeInset(); }
+  measureBlocks();
   // labels for the nearest on-screen bodies
   const on: { b: Body; s: { x: number; y: number }; d: number }[] = [];
   for (const b of w.det.bodies) {
@@ -378,8 +418,10 @@ function drawMarkers() {
     const dx = s ? s.x - W / 2 : a && c ? a.x - c.x : tx - p.x, dy = s ? s.y - H / 2 : a && c ? a.y - c.y : tz - p.z;
     const e = edgePoint(dx, dy, W, H, insetCache);
     const q = avoidRects(e, blocks, { l: insetCache.l, t: insetCache.t, r: W - insetCache.r, b: H - insetCache.b });
-    css(el, 'display', 'block'); css(el, 'transform', `translate(${q.x.toFixed(0)}px,${q.y.toFixed(0)}px) translate(-50%,-50%)`);
-    css(el.firstElementChild as HTMLElement, 'transform', `rotate(${(e.angle + Math.PI / 2).toFixed(3)}rad)`); txt(el.lastElementChild!, text); if (color) css(el, 'color', color);
+    txt(el.lastElementChild!, text); css(el, 'display', 'block');
+    const hw = el.offsetWidth / 2, qx = Math.min(Math.max(q.x, hw), Math.max(hw, W - hw)); // the label is centred on the point, so keep its whole width on screen
+    css(el, 'transform', `translate(${qx.toFixed(0)}px,${q.y.toFixed(0)}px) translate(-50%,-50%)`);
+    css(el.firstElementChild as HTMLElement, 'transform', `rotate(${(e.angle + Math.PI / 2).toFixed(3)}rad)`); if (color) css(el, 'color', color);
   };
   const n = w.nav; edge(edges.nav, n ? n.x : 0, n ? n.z : 0, !!n, n ? `${n.name} ${w.arena.real ? distanceReadout(Math.hypot(n.x - p.x, n.z - p.z) * KM_PER_GU).main : fmt(Math.hypot(n.x - p.x, n.z - p.z))}` : '');
   const t = w.target as Ship | Roid | null;
@@ -395,8 +437,8 @@ function drawMarkers() {
   const br = $('bracket');
   const ts = t ? w.project(t.x, 0, t.z) : null;
   if (t && ts) {
-    const size = bracketSize(isShip(t) ? t.radius : (t as Roid).r, H, w.camHNow);
-    css(br, 'display', 'block'); css(br, 'width', size + 'px'); css(br, 'transform', `translate(${ts.x - size / 2}px,${ts.y - size / 2}px)`);
+    const size = Math.ceil(bracketSize(isShip(t) ? t.radius : (t as Roid).r, H, w.camHNow)); // whole px: a fractional transform measures 33.99998 and fails the >=34 floor
+    css(br, 'display', 'block'); css(br, 'width', size + 'px'); css(br, 'transform', `translate(${Math.round(ts.x - size / 2)}px,${Math.round(ts.y - size / 2)}px)`);
     br.style.height = size + 'px'; css(br, 'borderColor', isShip(t) && w.hostile(p, t) ? '#ff5040' : '#40e0ff');
   } else css(br, 'display', 'none');
 }
