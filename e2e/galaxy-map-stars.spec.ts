@@ -12,8 +12,10 @@ const DOCS = 'docs/screenshots/isl-141';
 /** The six levels: name, zoom (0 = the zoom-out limit) and whether the view centres on the galactic centre instead of home. */
 const LEVELS: [string, number, boolean][] = [
   ['1-stars', 0.55, false], ['2-stars-lanes', 0.2, false], ['3-points-into-field', 0.08, false],
-  ['4-field', 0.03, false], ['5-field-into-image', 0.012, true], ['6-galaxy', 0, true],
+  ['4-field', 0.03, false], ['5-field-into-image', -1, true], ['6-galaxy', 0, true],
 ];
+/** Zoom of level 5 (-1): halfway (geometric) between the field and the zoom-out limit, so it is a level of its own at every size. */
+const FIELD_K = 0.03;
 
 async function newGame(page: Page, size: number) {
   await page.goto(process.env.E2E_BASE ?? 'http://localhost:5191/');
@@ -52,7 +54,8 @@ for (const size of [10000, 100000, 1000000]) {
     await newGame(page, size); await openMap(page);
     if (process.env.SHOTS) mkdirSync(DOCS, { recursive: true });
     for (const [name, k0, centre] of LEVELS) {
-      const k = k0 || await page.evaluate(() => (window as any).__mapView.k * 0.001);   // below the limit: the map clamps to its zoom-out limit
+      let k = k0 || await page.evaluate(() => (window as any).__mapView.k * 0.001);   // below the limit: the map clamps to its zoom-out limit
+      if (k0 < 0) k = Math.sqrt(FIELD_K * (await setView(page, 1e-6, centre)).k);
       const r = await setView(page, k, centre);
       await page.waitForTimeout(2500);                            // layouts, the field and the galaxy image fill in over frames
       const path = info.outputPath(`stars-${size}-${name}.png`);

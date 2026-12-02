@@ -63,4 +63,15 @@ describe('map redraw work is bounded by the screen, not the galaxy', () => {
     expect(frames).toBeGreaterThan(0); expect(frames).toBeLessThan(2000); expect(sectorOf(0)).toBeGreaterThanOrEqual(0);
     buildNext(0);
   });
+
+  it('with the Territory overlay off, no sector is summarised for the tint (ISL-141: the stars carry the picture)', () => {
+    const total = (terr: boolean) => {
+      setGalaxySize(LEGACY_SIZE); setGalaxySize(10_000);
+      const labels = new LabelGrid(), v: MapView = { x: 0, y: 0, k: 0.12 }, s0 = scaleWork.summaries;
+      let frames = 0; while (frames < 2000) { beginRedraw(); labels.reset(W, H); if (!drawOverview(stubCtx(), W, H, v, { alpha: 1, me: 0, day: 0, diff: {}, labels, deadline: Infinity, terr })) break; frames++; }
+      return scaleWork.summaries - s0;
+    };
+    const on = total(true), off = total(false);
+    expect(on - off, 'one summary per tinted sector on screen').toBeGreaterThanOrEqual(visibleSectors({ x: 0, y: 0, k: 0.12 }, W, H, 2, []).length);
+  });
 });

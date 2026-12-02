@@ -808,7 +808,7 @@ function galaxyDraw() {
     for (const [id, name] of pri) mapLabels.place(sx(posX(id)), sy(posY(id)) - off + 3, textWidth(name, 11), 13, true);
     // stars (ISL-141): the galaxy image, the star field and the star points, each point dimmed by visit and fuel range as systems show
     const dim = (id: number) => 1 - mix * (1 - DIM[(visited.has(id) ? 0 : 1) + (gopt.range && !reach.has(id) ? 2 : 0)]);
-    let more = drawOverview(x, W, H, gv, { alpha: 1 - mix, me: P.sys, day: gameDay(), diff: P.diff.owner, labels: mapLabels, deadline: t0 + 10, stars: { dim } });
+    let more = drawOverview(x, W, H, gv, { alpha: 1 - mix, me: P.sys, day: gameDay(), diff: P.diff.owner, labels: mapLabels, deadline: t0 + 10, stars: { dim }, terr: gopt.terr });
     vis.length = 0; built.clear();
     if (mix > 0.004) {
       if (scaled) {

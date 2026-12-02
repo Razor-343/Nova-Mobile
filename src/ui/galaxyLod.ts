@@ -522,7 +522,11 @@ export function drawStars(x: CanvasRenderingContext2D, W: number, H: number, v: 
   return out;
 }
 
-export interface OverviewOpts { alpha: number; me: number; day: number; diff: Record<string, string>; labels: LabelGrid; deadline: number; stars?: StarOpts }
+export interface OverviewOpts {
+  alpha: number; me: number; day: number; diff: Record<string, string>; labels: LabelGrid; deadline: number; stars?: StarOpts;
+  /** Faction territory tint under the stars (the map's Territory overlay); on when absent. Off, the stars and the galaxy image carry the picture. */
+  terr?: boolean;
+}
 const secs: number[] = [], near: number[] = [];
 /** The star layers of the last redraw (read by panels.ts and the tests). */
 export let lastStars: StarFrame = { more: false, coverage: 0, field: 0, points: 0 };
@@ -542,7 +546,8 @@ export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, 
   let onScreen: number[] | null = null; const sectorsOnScreen = (): number[] => onScreen ??= visibleSectors(v, W, H, 2, secs);
   const mySector = sectorOf(o.me);
   lastStars = drawStars(x, W, H, v, o.stars, () => {
-    if (real && far) { more = farTint.update(o.deadline) || more; farTint.draw(x, v, W, H, o.alpha); }
+    if (o.terr === false) { /* no tint: a sector's dominant colour over its stars reads as a patchwork of squares (ISL-141) */ }
+    else if (real && far) { more = farTint.update(o.deadline) || more; farTint.draw(x, v, W, H, o.alpha); }
     else if (real) { visibleSectors(v, W, H, 2, near); onScreen = near; more = sectorTint.update(near, o.day, o.diff, o.deadline) || more; sectorTint.draw(x, v, near, W, H, o.alpha); }
     else { visibleSectors(v, W, H, w, near); more = tint.update(near, o.day, o.diff, o.deadline, false) || more; tint.draw(x, v, W, H, o.alpha); }   // one cell of margin so the smoothed tint has its neighbours
     // sector borders: faint hairlines in one stroke (a shared edge is not drawn twice), the player's sector a little brighter
