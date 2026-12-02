@@ -1,6 +1,6 @@
 // ISL-193: an orbit station with no finished core has no market. Every buy, sell, refit and hire path refuses with the same reason.
 import { describe, it, expect } from 'vitest';
-import { buildNow, claimOrbit, newGame } from './helpers';
+import { advance, buildNow, claimOrbit, newGame } from './helpers';
 import { P } from '../../src/sim/game/state';
 import { constructionBlock, holdingSiteId } from '../../src/sim/game/bases';
 import { findSite } from '../../src/sim/game/galaxy';
@@ -8,6 +8,11 @@ import { buyCommodityToStorage, buyLot, buyModuleToStorage, buyShipParked, crewC
 import { buyCommodity, sellCommodity } from '../../src/sim/game/economy';
 import { sellItem } from '../../src/sim/game/jobs';
 import { MODULE } from '../../src/content/tables';
+import { storageCapOf, stashCargo, lotBlock, OWN_STATION_LOTS } from '../../src/sim/game/assets';
+import { migrateSave } from '../../src/save/migrate';
+import { orderModule } from '../../src/sim/game/bases';
+import { BASE_MODULE } from '../../src/content/data/bases';
+import { PROPERTY } from '../../src/content/data/volumes';
 
 const REASON = /Station under construction: the market opens when the core hub is complete/;
 const modId = () => Object.keys(MODULE)[0];
@@ -29,7 +34,7 @@ describe('unbuilt player station', () => {
     const c = newGame(); const h = claimOrbit(c.orbit); const site = findSite(holdingSiteId(h))!.site;
     const id = modId(); storeAt(site.id).mods.push(id);
     const fails = [
-      buyLot(site, 'hangar' as never), buyCommodityToStorage(site, 'food', 1), buyShipParked(site, P.ship, { mods: [], price: 1 }), sellStoredModule(site, 0),
+      buyCommodityToStorage(site, 'food', 1), buyShipParked(site, P.ship, { mods: [], price: 1 }), sellStoredModule(site, 0),
       fitFromStorage(site, 0), unfitToStorage(site, 0), sellOwnedShip(site, 'x'), repairOwnedShip(site, 'x'), sellItem('x', 1, site.id),
       hireCrew(site, { ...crewCandidates(site)[0] }),
     ];
@@ -40,5 +45,35 @@ describe('unbuilt player station', () => {
   });
   it('does not touch ground outposts or ordinary stations', () => {
     expect(constructionBlock('nowhere')).toBe('');
+  });
+  it('has no storage until the core is built, but still takes construction materials', () => {
+    const c = newGame(); const h = claimOrbit(c.orbit); const site = findSite(holdingSiteId(h))!.site;
+    expect(storageCapOf(site.id)).toBe(0);
+    P.cargo.food = 5; const r = stashCargo(site, 'food', 5);
+    expect(r.ok).toBe(false); expect(r.msg).toMatch(REASON); expect(P.cargo.food).toBe(5); expect(storeAt(site.id).cargo.food).toBeUndefined();
+    expect(orderModule(h, 'core').ok).toBe(true);
+    for (const k in BASE_MODULE.core.materials) {
+      P.cargo[k] = 1e6; const d = stashCargo(site, k, 1e6); // over-delivering is capped at what the build needs
+      expect(d.ok).toBe(true); expect(storeAt(site.id).cargo[k]).toBe(BASE_MODULE.core.materials[k]);
+    }
+    advance(BASE_MODULE.core.days + 1); // the delivered materials finish the ordered core
+    expect(storageCapOf(site.id)).toBeGreaterThan(1000);
+  });
+  it('never sells property at an owned station, even after the core is built', () => {
+    const c = newGame(); const h = claimOrbit(c.orbit); const site = findSite(holdingSiteId(h))!.site;
+    buildNow(h, 'core');
+    expect(lotBlock(site, 'hangar' as never)).toBe(OWN_STATION_LOTS);
+    const before = P.credits, r = buyLot(site, 'hangar' as never);
+    expect(r.ok).toBe(false); expect(r.msg).toBe(OWN_STATION_LOTS); expect(P.credits).toBe(before); expect(storeAt(site.id).lots).toEqual([]);
+  });
+  it('removes lots bought at an owned station on load and refunds the price paid once', () => {
+    const c = newGame(); const h = claimOrbit(c.orbit); const site = findSite(holdingSiteId(h))!.site;
+    const kinds = Object.keys(PROPERTY);
+    storeAt(site.id).lots.push({ id: 'l1', kind: kinds[0] as never, m3: 100, paid: 15000 }, { id: 'l2', kind: kinds[1] as never, m3: 100, paid: 75000 });
+    P.credits = 1000;
+    const saved = JSON.parse(JSON.stringify(P));
+    const p = migrateSave(saved)!;
+    expect(p.assets.storage[site.id].lots).toEqual([]); expect(p.credits).toBe(91000);
+    const again = migrateSave(JSON.parse(JSON.stringify(p)))!; expect(again.credits).toBe(91000);
   });
 });

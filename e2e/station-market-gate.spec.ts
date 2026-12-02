@@ -26,7 +26,7 @@ async function parkAtClaimable(page: Page): Promise<string> {
 }
 const card = (page: Page, a: string, v?: string) => page.locator(`#overlay button[data-a="${a}"]${v !== undefined ? `[data-v="${v}"]` : ''}`);
 
-test('unbuilt station: the storage tab refuses purchases with the reason (phone portrait)', async ({ page }) => {
+test('unbuilt station: the storage tab is locked with the reason and offers no property (phone portrait)', async ({ page }) => {
   const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
   await start(page); await parkAtClaimable(page);
   await page.evaluate(() => { (window as any).__game.P().credits = 2_000_000; });
@@ -43,9 +43,9 @@ test('unbuilt station: the storage tab refuses purchases with the reason (phone 
   await page.locator('#k-ctx').click();
   await page.locator('#overlay [data-a="tab"][data-v="storage"]').click();
   await expect(page.locator('#overlay')).toContainText('Station under construction: the market opens when the core hub is complete.');
-  const buys = card(page, 'slotbuy');
-  await expect(buys.first()).toBeDisabled();
-  for (let i = 0; i < await buys.count(); i++) await expect(buys.nth(i)).toBeDisabled();
+  await expect(page.locator('#overlay [data-locked="storage"]')).toContainText('Storage opens when the core hub is built.');
+  await expect(card(page, 'slotbuy')).toHaveCount(0); // property is never sold at your own station
+  await expect(page.locator('#overlay')).not.toContainText('Property here');
   await page.screenshot({ path: 'docs/screenshots/isl-193/storage-unbuilt-portrait.png' });
   expect(errors).toEqual([]);
 });

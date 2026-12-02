@@ -14,7 +14,7 @@ import { galaxySize, isFarRoute, isScaled, sampleRoute } from './galaxyScale';
 import { Site, allSites, findSite, galaxy, route, routeJumps, systemDetail } from './galaxy';
 import { P, addCargo, addCredits, cargoUsed, computeStats, installBlock, logLine, paxUsed, removeCargo, localPriceMul, unfitBlock } from './state';
 import { tradeQuote } from './economy';
-import { constructionBlock, storageBonus } from './bases';
+import { constructionBlock, holdingOfSite, materialsNeeded, storageBonus } from './bases';
 import { recordTrade } from './market';
 import { pushNews } from './news';
 import { Wingman } from './living';
@@ -66,10 +66,11 @@ export function storageUsed(siteId: string): number {
 }
 /** Cubic metres of capacity at a site: the free personal storage at every station, the lots the player bought, and any holding modules. */
 export function storageCapOf(siteId: string): number {
+  if (constructionBlock(siteId)) return 0; // ISL-193: nothing is stored at a station until its core hub is built
   return STORAGE_RULES.freeM3 + (peekStore(siteId)?.lots.reduce((n, l) => n + l.m3, 0) ?? 0) + storageBonus(siteId);
 }
 export const storageFree = (siteId: string): number => Math.max(0, storageCapOf(siteId) - storageUsed(siteId));
-const noRoom = (siteId: string, need: number): Result => fail(`Storage here is full (${storageUsed(siteId).toLocaleString()}/${storageCapOf(siteId).toLocaleString()} m³; this needs ${Math.ceil(need).toLocaleString()} m³). Buy a hangar lot or warehouse in the Storage tab.`);
+const noRoom = (siteId: string, need: number): Result => fail(`Storage here is full (${storageUsed(siteId).toLocaleString()}/${storageCapOf(siteId).toLocaleString()} m³; this needs ${Math.ceil(need).toLocaleString()} m³). ${holdingOfSite(siteId)?.kind === 'station' ? 'Build storage modules.' : 'Buy a hangar lot or warehouse in the Storage tab.'}`);
 
 // ------------------------------------------------------------------ property (E7): lots bought once, sold back for a fraction
 
@@ -78,18 +79,21 @@ export function lotPrice(site: Pick<Site, 'kind' | 'econ'>, kind: PropertyKind):
   const d = PROPERTY[kind];
   return Math.max(1, Math.round(d.m3 * d.perM3 * (SITE_KIND_FACTOR[site.kind] ?? 1) * (ECON_FACTOR[site.econ] ?? 1)));
 }
+/** Property is never sold at a station the player owns: its storage comes from its modules (ISL-193). */
+export const OWN_STATION_LOTS = 'Property is not sold at your own station: its storage comes from the core and storage modules.';
+export const ownsStationAt = (siteId: string): boolean => holdingOfSite(siteId)?.kind === 'station';
 export const lotsOf = (siteId: string): PropertyLot[] => peekStore(siteId)?.lots ?? [];
 /** Why a lot of this kind cannot be bought here, or ''. */
 export function lotBlock(site: Site, kind: PropertyKind): string {
   const d = PROPERTY[kind]; if (!d) return 'Unknown property.';
-  const cb = constructionBlock(site.id); if (cb) return cb;
+  if (ownsStationAt(site.id)) return OWN_STATION_LOTS;
   if (lotsOf(site.id).filter(l => l.kind === kind).length >= d.maxPerSite) return `You already own ${d.maxPerSite} ${d.name.toLowerCase()}s here.`;
   if (P.credits < lotPrice(site, kind)) return 'Not enough credits.';
   return '';
 }
 /** Buys a hangar lot, warehouse or berth at this station: a one-time price, no rent. */
 export function buyLot(site: Site, kind: PropertyKind): Result {
-  const why = constructionBlock(site.id) || lotBlock(site, kind); if (why) return fail(why);
+  const why = lotBlock(site, kind); if (why) return fail(why);
   const d = PROPERTY[kind], price = lotPrice(site, kind);
   addCredits(-price); storeAt(site.id).lots.push({ id: newId('l'), kind, m3: d.m3, paid: price });
   logLine(`Bought a ${d.name.toLowerCase()} at ${site.name}`);
@@ -163,6 +167,13 @@ export function buyModuleToStorage(site: Site, id: string, cost: number): Result
 /** Moves cargo from the hold into storage. */
 export function stashCargo(site: Site, id: string, qty: number): Result {
   let n = Math.min(Math.floor(qty), P.cargo[id] || 0); if (n <= 0) return fail('Nothing to store.');
+  const cb = constructionBlock(site.id);
+  if (cb) { // ISL-193: only construction materials can be delivered, and only as many as the build still needs
+    const h = holdingOfSite(site.id), need = h ? (materialsNeeded(h)[id] || 0) - (peekStore(site.id)?.cargo[id] || 0) : 0;
+    n = Math.min(n, need); if (n <= 0) return fail(cb);
+    removeCargo(id, n); const st = storeAt(site.id); st.cargo[id] = (st.cargo[id] || 0) + n;
+    return ok(`${n} t ${COMMODITY[id].name} delivered.`);
+  }
   n = Math.min(n, Math.floor(storageFree(site.id) / commodityM3(id) + 1e-9)); if (n <= 0) return noRoom(site.id, commodityM3(id));
   removeCargo(id, n); const st = storeAt(site.id); st.cargo[id] = (st.cargo[id] || 0) + n;
   return ok(`${n} t ${COMMODITY[id].name} stored.`);
