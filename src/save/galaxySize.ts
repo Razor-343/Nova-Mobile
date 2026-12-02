@@ -14,10 +14,10 @@ export function sizeOfRaw(raw: unknown): number {
   return isGalaxySize(v) ? v : LEGACY_SIZE;
 }
 
-/** Whether a raw save's galaxy is formed (ISL-145): saves from v13 on unless they say otherwise; older ones never are (the 12 -> 13 migration). */
+/** Whether a raw save's galaxy is formed (ISL-145): saves from v14 on unless they say otherwise; older ones never are (the 13 -> 14 migration). */
 export function formedOfRaw(raw: unknown): boolean {
   const o = raw && typeof raw === 'object' ? raw as { v?: unknown; formed?: unknown } : null;
-  return !!o && typeof o.v === 'number' && o.v >= 13 && o.formed !== false;
+  return !!o && typeof o.v === 'number' && o.v >= 14 && o.formed !== false;
 }
 
 /** Ensures the sectors holding any minor-group ids named in the save exist, so those ids resolve as factions while the save is validated. */

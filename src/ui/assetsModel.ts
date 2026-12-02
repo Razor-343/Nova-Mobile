@@ -1,12 +1,13 @@
 // The global assets window's model (Addendum B1), pure: every asset the player owns, grouped by location, with an estimated
 // value per location and in total, plus the search and filters. The panel (assetsPanel.ts) only formats these.
 import { COMMODITY, FACTION, MODULE, SHIP } from '../content/tables';
-import { FLEET_ROLE_DEFS, STORAGE } from '../content/data/crew';
+import { FLEET_ROLE_DEFS } from '../content/data/crew';
+import { PROPERTY, STORAGE_RULES } from '../content/data/volumes';
 import { findSite, galaxy } from '../sim/game/galaxy';
 import { gameDay } from '../sim/clock';
 import { P, computeStats, shipValue } from '../sim/game/state';
 import { FLAGSHIP } from '../sim/game/holdings';
-import { crewRoleName, ownedShipValue, siteLabel, storageCapOf, storageUsed, rentPerDay, sysOfSite } from '../sim/game/assets';
+import { crewRoleName, ownedShipValue, siteLabel, lotSellValue, storageCapOf, storageUsed, sysOfSite } from '../sim/game/assets';
 import { systemOwner } from '../sim/game/war';
 import { holdingSiteId, holdingValue, runStates, staffOf } from '../sim/game/bases';
 
@@ -18,7 +19,7 @@ export interface AssetLocation {
 }
 export interface AssetsSummary { locations: AssetLocation[]; total: number; credits: number; fines: number }
 
-const sellMods = (mods: string[]): number => mods.reduce((n, m) => n + MODULE[m].cost * STORAGE.sellFraction, 0);
+const sellMods = (mods: string[]): number => mods.reduce((n, m) => n + MODULE[m].cost * STORAGE_RULES.moduleSellFraction, 0);
 const cargoValue = (c: Record<string, number>): number => Object.keys(c).reduce((n, k) => n + COMMODITY[k].base * c[k], 0);
 const cargoText = (c: Record<string, number>): string => { const k = Object.keys(c).sort(); return k.length ? k.map(x => `${c[x]} t ${COMMODITY[x].name}`).join(', ') : 'empty hold'; };
 const modsText = (mods: string[]): string => {
@@ -58,9 +59,9 @@ export function buildAssets(): AssetsSummary {
     const st = P.assets.storage[siteId], l = siteLoc(siteId);
     if (st.mods.length) add(l, 'storage', 'Stored modules', modsText(st.mods), sellMods(st.mods));
     for (const k of Object.keys(st.cargo).sort()) add(l, 'storage', COMMODITY[k].name, `${st.cargo[k]} t stored`, COMMODITY[k].base * st.cargo[k]);
-    if (st.impound) add(l, 'storage', 'Impounded goods', `${modsText(st.impound.mods) || 'no modules'}; ${cargoText(st.impound.cargo)}; release costs rent owed plus a fee`, sellMods(st.impound.mods) + cargoValue(st.impound.cargo));
-    const used = storageUsed(siteId), cap = storageCapOf(siteId), rent = rentPerDay(siteId);
-    if (used || st.owed) add(l, 'storage', 'Storage use', `${used}/${cap} units${rent ? ` · rent ${rent} cr/day` : ''}${st.owed ? ` · ${st.owed} cr owed` : ''}`, 0);
+    for (const lot of st.lots) add(l, 'storage', PROPERTY[lot.kind].name, `${lot.m3.toLocaleString()} m³ · paid ${lot.paid.toLocaleString()} cr · sells for ${lotSellValue(lot).toLocaleString()} cr`, lotSellValue(lot));
+    const used = storageUsed(siteId), cap = storageCapOf(siteId);
+    if (used) add(l, 'storage', 'Storage use', `${Math.round(used).toLocaleString()}/${cap.toLocaleString()} m³`, 0);
   }
   for (const c of P.assets.crew) {
     if (c.ship === FLAGSHIP) continue;

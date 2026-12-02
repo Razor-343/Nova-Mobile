@@ -1,5 +1,5 @@
-// ISL-145 AC4 saves: v13 marks a formed galaxy. A v11 or v12 save (v12 is ISL-142's dev mark) migrates with its stars (and so its body
-// ids) as they were and its lanes moved onto the gate network; a v13 save round-trips formed; a save made mid-transit on the flown drive resumes in the bubble and
+// ISL-145 AC4 saves: v14 marks a formed galaxy. A v11, v12 or v13 save (v12 is ISL-142's dev mark, v13 ISL-148's storage by volume) migrates with its stars (and so its body
+// ids) as they were and its lanes moved onto the gate network; a v14 save round-trips formed; a save made mid-transit on the flown drive resumes in the bubble and
 // arrives; a v11 save made mid-supercruise (the old menu trip) resumes too.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import '../world/helpers';
@@ -28,13 +28,13 @@ function v11(sys = 4, v = 11): Record<string, any> {
 }
 const bodyIds = (sys: number) => systemDetail(sys).bodies.map(b => b.id);
 
-describe('save v13 (formed galaxy)', () => {
-  it('is version 13 with one migration per step', () => { expect(SAVE_VERSION).toBe(13); expect(MIGRATIONS.length).toBe(12); });
-  for (const v of [11, 12]) it(`a v${v} save loads unformed: the same stars and body ids it was made with, lanes on the gate network`, () => {
+describe('save v14 (formed galaxy)', () => {
+  it('is version 14 with one migration per step', () => { expect(SAVE_VERSION).toBe(14); expect(MIGRATIONS.length).toBe(13); });
+  for (const v of [11, 12, 13]) it(`a v${v} save loads unformed: the same stars and body ids it was made with, lanes on the gate network`, () => {
     const raw = v11(4, v); expect(formedOfRaw(raw)).toBe(false);
     setFormed(false); setLayout('real'); const before = bodyIds(4), star = primaryStar(galaxy()[4].seed); setFormed(true);
     expect(bodyIds(4), 'the formed galaxy gives system 4 other bodies, so the check below means something').not.toEqual(before);
-    const p = migrateSized(raw, migrateSave)!; expect(p).toBeTruthy(); expect(p.v).toBe(13); expect(p.formed).toBe(false);
+    const p = migrateSized(raw, migrateSave)!; expect(p).toBeTruthy(); expect(p.v).toBe(14); expect(p.formed).toBe(false);
     setPlayer(p); expect(isFormed()).toBe(false);
     expect(bodyIds(4)).toEqual(before); expect(realSystemOf(galaxy()[4]).stars[0].label).toBe(star.label);
     expect(galaxy()[4].links.length).toBeGreaterThan(0);

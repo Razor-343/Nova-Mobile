@@ -4,7 +4,7 @@
 // system generator (systemGen.ts) draws the star from the IMF with this age, and its planets with this metallicity. Mass and age
 // then decide how many Antecedent gates the star holds (gateCount), which the gate network (gateNet.ts) and the dark systems read.
 //
-// Pure functions of their inputs plus one switch: `isFormed()`. Games started before ISL-145 (saves before v13) keep the stars they
+// Pure functions of their inputs plus one switch: `isFormed()`. Games started before ISL-145 (saves before v14) keep the stars they
 // were made with (drawn with no population, so every body id stays put); new games are "formed", and so is the galaxy before any
 // game is loaded. The switch is world data (Addendum D5), set from the save like the layout (state.ts setPlayer, save/galaxySize.ts),
 // and every cache that depends on it is cleared when it flips. Both kinds of galaxy have the gate network (gateNet.ts).

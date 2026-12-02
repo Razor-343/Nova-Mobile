@@ -125,7 +125,7 @@ describe('running a holding: power, crew, production', () => {
     buildNow(h, 'core'); buildNow(h, 'refinery'); station(h, 'engineer', 2);
     storeAt(site).cargo.ferrous = 8; advance(1);
     expect(storeAt(site).cargo.alloys).toBe(3); expect(storeAt(site).cargo.ferrous).toBe(4);
-    storeAt(site).cargo.ferrous = 1000; advance(1); expect(h.last).toMatch(/store full|alloys/);
+    storeAt(site).cargo.ferrous = 30000; advance(1); expect(h.last).toMatch(/store full/); // 30,000 t of ore is about 12,500 m³, over the core and free storage
   });
   it('upgrading a module raises its output', () => {
     const c = newGame(); const h = claimGround(c); buildNow(h, 'rig'); station(h, 'engineer'); const site = holdingSiteId(h);
