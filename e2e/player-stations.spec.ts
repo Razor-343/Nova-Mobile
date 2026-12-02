@@ -90,11 +90,13 @@ test('claim an orbit, see the beacon in space, fly there and dock, order the cor
 
   // In space: a station body with the holding's site, its beacon model in the scene, on the scan list and the system map.
   await page.waitForFunction(() => { const w = (window as any).__game.world; return w.det.bodies.some((b: any) => b.holding); });
-  await page.waitForTimeout(300);
+  // The model joins the scene on a later frame and the sensors list the body on their next pass (SENSE_INTERVAL of game
+  // time); with slow software-GL frames no fixed real-time wait covers either, so poll for both (ISL-178).
+  await expect.poll(async () => (await station(page))?.inScene, { message: 'station model in the scene', timeout: 5000 }).toBe(true);
   let st = (await station(page))!;
-  expect(st.sites).toEqual([siteId]); expect(st.inScene).toBe(true); expect(st.key).toMatch(/^beacon/);
-  const onScope = await page.evaluate((id) => { const w = (window as any).__game.world; return w.arena.sensors.view(w.player.x, w.player.z, false).some((v: any) => v.id === `b:${id}`); }, st.id);
-  expect(onScope, 'station on the scan list').toBe(true);
+  expect(st.sites).toEqual([siteId]); expect(st.key).toMatch(/^beacon/);
+  await expect.poll(() => page.evaluate((id) => { const w = (window as any).__game.world; return w.arena.sensors.view(w.player.x, w.player.z, false).some((v: any) => v.id === `b:${id}`); }, st.id),
+    { message: 'station on the scan list', timeout: 5000 }).toBe(true);
   await page.locator('#radar').click(); // the radar opens the system map
   const row = page.locator('#overlay .card', { hasText: st.name }).filter({ hasText: 'Your station' }).first();
   await row.scrollIntoViewIfNeeded(); await expect(row).toBeVisible();
