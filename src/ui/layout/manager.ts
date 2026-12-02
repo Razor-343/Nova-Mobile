@@ -33,6 +33,10 @@ const live = new Map<string, { x: number; y: number; w: number; h: number }>();
 let lastPlaced: Record<string, { l: number; t: number; w: number; h: number }> = {};
 let lastBounds: Rect = { l: 0, t: 0, r: 0, b: 0 };
 let lastFixed: Rect[] = [];
+/** Phone portrait with a sheet open: the sheet's top edge (css px), else null. */
+let lastSheetTop: number | null = null;
+/** Rects of the hard items (fixed clusters, phone sheets, windows), as opposed to floats, which give way to the reticle on phones. */
+let lastHard: Rect[] = [];
 let lastSig = '';
 const listeners = new Set<() => void>();
 /** Called after a layout pass whenever some HUD rect moved or resized (world-anchored indicators re-avoid the HUD at once, not on the next frame). */
@@ -253,6 +257,10 @@ export function runLayout(): void {
   const res = computeLayoutSoft(input, obstacleItems);
   lastBounds = res.bounds;
   lastPlaced = {}; lastFixed = fixedItems.map(f => f.rect);
+  const winRects = open.map(w => res.placed[w.id]).filter(Boolean).map(p => rectOf(p.l, p.t, p.w, p.h));
+  lastHard = [...lastFixed, ...winRects];
+  const sheetTops = phone && portrait ? [...fixedItems.filter(f => sheetFloats.some(s => s.id === f.id)).map(f => f.rect.t), ...winRects.map(r => r.t)] : [];
+  lastSheetTop = sheetTops.length ? Math.min(...sheetTops) : null;
   // 4. write back (only what changed)
   const apply = (el: HTMLElement, id: string, extra?: (p: { l: number; t: number; w: number; h: number; shrunk: boolean; cramped: boolean }) => void) => {
     const p = res.placed[id];
@@ -284,12 +292,22 @@ export function hudBlocks(pad = 0): Rect[] {
   return [...lastFixed, ...Object.values(lastPlaced).map(p => rectOf(p.l, p.t, p.w, p.h))].map(r => ({ l: r.l - pad, t: r.t - pad, r: r.r + pad, b: r.b + pad }));
 }
 
+/**
+ * Phone portrait with a sheet open: where the camera may put the player's ring. Floats (readouts, combat block, toasts) are laid out around the
+ * ring (soft obstacles, engine.ts), so steering the ring around them as well would chase them across the screen; only the hard items count, and
+ * only the band above the sheet top. Null when no portrait sheet is open.
+ */
+export function portraitSheetBand(pad = 0): { blocks: Rect[]; top: number } | null {
+  if (lastSheetTop === null) return null;
+  return { blocks: lastHard.map(r => ({ l: r.l - pad, t: r.t - pad, r: r.r + pad, b: r.b + pad })), top: lastSheetTop };
+}
+
 /** True while a phone panel (window or radial menu) is open as a sheet, covering part of the screen. */
 export const phoneSheetOpen = (): boolean => !!hud && hud.hasAttribute('data-sheet');
 
 /** Forgets every registered element (the HUD markup is rebuilt for each new game). */
 export function clearLayoutRegistry(): void {
-  listeners.clear(); lastSig = ''; fixed.length = 0; obstacles.length = 0; floats.length = 0; wins.length = 0; late.length = 0; live.clear(); lastPlaced = {}; }
+  listeners.clear(); lastSig = ''; fixed.length = 0; obstacles.length = 0; floats.length = 0; wins.length = 0; late.length = 0; live.clear(); lastPlaced = {}; lastSheetTop = null; lastHard = []; }
 
 /** Stops the 120 ms safety tick (test teardown). */
 export function stopLayout(): void { clearInterval(tick); }

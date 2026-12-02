@@ -22,7 +22,7 @@ import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
 import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
-import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, phoneSheetOpen, requestLayout, runLayout, closePhoneWindows, onWindowOpened } from './layout/manager';
+import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, phoneSheetOpen, portraitSheetBand, requestLayout, runLayout, closePhoneWindows, onWindowOpened } from './layout/manager';
 import { clamp as clampN } from './layout/geometry';
 import { KM_PER_GU, distanceReadout, formatSpeed, hudDistance } from '../sim/game/scale';
 import type { Zone } from '../sim/game/systemGen';
@@ -387,16 +387,23 @@ const SAFE_GAP_MIN = 24;
 function measureBlocks() {
   blocks = hudBlocks(14);
   // The camera steers the ship centre, so pad by the ring radius: the ring then clears every HUD block, not just the ship's centre point.
-  const cam = hudBlocks(RETICLE_R + 6), area = { l: insetCache.l, t: 8, r: insetCache.r, b: 8 };
-  const safe = safeRect(window.innerWidth, window.innerHeight, cam, area);
+  const W = window.innerWidth, H = window.innerHeight, pad = RETICLE_R + 6, band = portraitSheetBand(pad);
+  // Portrait sheet open: only the band above the sheet, kept a ring radius inside the screen, and only the HUD that cannot give way to the ring.
+  // Measuring the floats too made the ring and the floats chase each other, and on a crowded band the largest gap could fall under the sheet.
+  const cam = band ? band.blocks : hudBlocks(pad);
+  const area = band ? { l: Math.max(insetCache.l, pad), t: pad, r: Math.max(insetCache.r, pad), b: H - (band.top - pad) } : { l: insetCache.l, t: 8, r: insetCache.r, b: 8 };
+  const safe = safeRect(W, H, cam, area);
   // On a crowded screen safeRect gives up and returns the whole inset screen: steer into the largest free gap instead, so the ring still clears the HUD.
-  const whole = { l: area.l, t: area.t, r: window.innerWidth - area.r, b: window.innerHeight - area.b };
+  const whole = { l: area.l, t: area.t, r: W - area.r, b: H - area.b };
   const full = safe.l === whole.l && safe.t === whole.t && safe.r === whole.r && safe.b === whole.b;
   const gap = full ? largestGap(whole, cam, SAFE_GAP_MIN) : null;
   // A phone sheet covers the middle of the screen: tell the scene, which slides the ship into the free rect even outside combat framing.
   const sheet = phoneSheetOpen();
   w.panelOpen = sheet;
-  w.safeRect = gap ?? safe;
+  const r = gap ?? safe;
+  // Portrait sheet: keep the ring low in the band, just above the sheet, so the floats (readouts, combat block) stack above it at full width.
+  // Mid-band, the ring split the band and squeezed the combat block into a sliver at 360x780 with the sheet at full height.
+  w.safeRect = band ? { ...r, t: Math.max(r.t, r.b - RETICLE_R) } : r;
 }
 
 function drawMarkers() {

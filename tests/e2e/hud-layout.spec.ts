@@ -32,8 +32,13 @@ async function boot(page: Page, vp: { width: number; height: number }, tutorial 
   await page.setViewportSize({ width: vp.width, height: vp.height });
   await page.goto(URL); await page.getByText(tutorial ? 'New game' : 'Skip tutorial').click();
   await page.waitForFunction(() => (window as any).__game);
-  // Deterministic scene: no ambient traffic, nothing else in the system shooting at us.
-  await ev(page, g => { const a = g.world.arena; a.ambient = false; for (const s of [...a.ships]) if (!s.isPlayer && !s.wing) s.dead = true; });
+  // Deterministic scene: no ambient traffic, nothing else in the system shooting at us, and no ship takes damage in the fights the combat states
+  // start, so the combat HUD holds for the whole test. On a slow software renderer the pirates killed the player mid-test (the camera then stopped
+  // framing and the reticle froze where the ship died), or fled hurt out of range and the combat HUD left (ISL-161).
+  await ev(page, g => {
+    const a = g.world.arena; a.ambient = false; for (const s of [...a.ships]) if (!s.isPlayer && !s.wing) s.dead = true;
+    a.damage = a.hitShip = () => { }; // every hull loss (weapon hits, star heat) goes through these two
+  });
 }
 async function dock(page: Page) {
   await ev(page, g => {

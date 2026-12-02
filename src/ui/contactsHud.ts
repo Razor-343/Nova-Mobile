@@ -134,7 +134,11 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
     edgeBlocks.push({ l: q.x - hw, r: q.x + hw, t: q.y - 15 - 17, b: q.y + 22 + 17 });
   });
   edgeSmooth.begin();
-  for (const v of frameViews) {
+  // On-screen markers sit at their contact's position, so two close contacts would stack: a marker that would overlap one already placed is left
+  // out (the list shows it). The selected target / nav contact goes first, so it is never the one left out.
+  const isSel = (v: ContactView) => (!!nav && nav.x === v.x && nav.z === v.z) || (!!tgt && 'id' in tgt && v.shipId === (tgt as { id: number }).id);
+  const placed: Rect[] = [];
+  for (const v of [...frameViews].sort((a, b) => +isSel(b) - +isSel(a))) {
     if (used >= MARKERS) break;
     const m = marks[used];
     const s2 = w.project(v.x, 0, v.z); const off = offscreen(s2, W, H, inset);
@@ -160,10 +164,13 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
     const half = Math.max(15, Math.min(LABEL_MAX / 2, Math.min(text.length, LABEL_CHARS) * 3 + 3));
     x = Math.min(Math.max(x, half), W - half);
     if (off && edgeBlocks.some(b => x >= b.l && x <= b.r && y >= b.t && y <= b.b)) continue; // the label clamp pushed it into a HUD block
+    const box = { l: x - Math.max(17, half), r: x + Math.max(17, half), t: y - 15, b: y + 22 };
+    if (!off && placed.some(b => box.l < b.r && box.r > b.l && box.t < b.b && box.b > b.t)) continue;
+    placed.push(box);
     if (off) edgePlaced.push({ x, y });
     css(m, 'transform', `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-15px)`); css(m, 'display', 'flex');
     m.dataset.id = v.id; cls(m, 'off', off); cls(m, 'mis', v.mission); cls(m, 'hos', v.hostile); cls(m, 'unk', !v.resolved);
-    cls(m, 'sel', (!!nav && nav.x === v.x && nav.z === v.z) || (!!tgt && 'id' in tgt && v.shipId === (tgt as { id: number }).id));
+    cls(m, 'sel', isSel(v));
     const g = ICON_OF(v); const use = m.querySelector('use') as SVGUseElement; attr(use, 'href', `#i-${g}`);
     css(m.firstElementChild as unknown as HTMLElement, 'transform', off ? `rotate(${(ang + Math.PI / 2).toFixed(2)}rad)` : '');
     attr(m, 'aria-label', `${v.label}, ${rangeText(v)}`);
