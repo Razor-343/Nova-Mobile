@@ -149,7 +149,9 @@ for (const size of SIZES) {
     // scene the block ended in (`routeGpuMB`, logged and counted against the budget only). `estimateGpuBytes` sums what is in the
     // scene graph, so in the route's scene it measures the system the block happened to end in: its bodies and the ambient faction
     // mix move the figure by 2-3 MB between samples on every branch (see the PERF rows of any run), which is the whole gate margin.
-    // Loading the same system for every sample makes the samples alike, so growth means objects accumulating across loads.
+    // Loading the same system for every sample makes the samples alike, so growth means objects accumulating across loads. The home
+    // scene still re-rolls its ambient traffic, so the estimate counts every faction's hull textures (all uploaded at start-up) rather
+    // than only those of the factions present: counting by presence moved the home figure by 1 MB a faction, 5.1-8.1 MB in one run.
     const samples: { jump: number; heapMB: number; gpuMB: number; gpuGeoMB: number; gpuTexMB: number; ships: number; routeGpuMB: number; routeShips: number }[] = [];
     let worstSimMs = 0, worstLoadMs = 0, simMs = 0, heapPeak = heapBefore, loads = 0;
     for (let i = 0; i < plan.length; i += 50) {

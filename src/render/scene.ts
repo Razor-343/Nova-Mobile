@@ -22,7 +22,7 @@ import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometr
 import { ProjectileRenderer } from './projectileRenderer';
 import { SkyBuilder, SkyHandle, skyParams } from './skybox';
 import { PostStack } from './post';
-import { hullMaterials, lightClock, uploadHullSets } from './materials';
+import { hullMaterials, hullTextures, lightClock, uploadHullSets } from './materials';
 import { RoidField } from './roids';
 import { BeltRocks, BELT_ROCKS } from './beltRocks';
 import type { RealGameBody } from '../sim/game/realDetail';
@@ -498,7 +498,8 @@ export class World {
   /** Debug counter of live GPU resources (see resources.ts). */
   gpuCounts() { return resourceCounts(this.renderer); }
   /** Estimated GPU bytes in the scene and frame buffers (dispose.ts), for the 150 MB budget check. */
-  gpuBytes() { return estimateGpuBytes(this.renderer, this.scene); }
+  // every faction's hull textures are uploaded at start-up (uploadHullSets), so they count whichever factions the scene holds
+  gpuBytes() { return estimateGpuBytes(this.renderer, this.scene, hullTextures()); }
   bodyY(b: Body) { return BODY_SINK(b); }
   /** Hostile missiles in flight within `range` of the player, for the HUD's incoming warnings (reused array, valid until the next call). */
   incoming(range = 4500): { x: number; z: number }[] {
