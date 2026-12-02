@@ -4,6 +4,8 @@
 import { Sys } from './galaxy';
 import { isReal } from './layout';
 import { Star, primaryStar } from './systemGen';
+import { onFormedChange } from './formation';
+import { populationOf } from './galaxyScale';
 
 export interface StarView {
   /** Class shown on the map and the system panel. */
@@ -21,6 +23,7 @@ function codexClass(s: Star): string {
   if (s.kind === 'giant') return 'Red giant';
   if (s.kind === 'whitedwarf') return 'White dwarf';
   if (s.kind === 'neutron') return 'Neutron star';
+  if (s.kind === 'blackhole') return 'Black hole';
   switch (s.spec) {
     case 'M': return 'Red dwarf';
     case 'K': return 'Orange star';
@@ -33,16 +36,19 @@ function codexClass(s: Star): string {
 /** Heat from luminosity on the legacy scale: the Sun reads 1.0, a red dwarf 0.6, an O star 1.9 (the legacy range). */
 export const heatOf = (lumSun: number): number => Math.min(1.9, Math.max(0.6, 1 + 0.2 * Math.log10(Math.max(lumSun, 1e-9))));
 
-const cache = new Map<number, StarView>();
+const cache = new Map<string, StarView>();
+onFormedChange(() => cache.clear());
 
 /** The star of `sys` on the running layout. */
 export function starOf(sys: Sys): StarView {
   if (!isReal()) return { cls: sys.star.cls, color: sys.star.color, heat: sys.star.heat, codex: sys.star.cls };
-  let v = cache.get(sys.seed);
+  const key = `${sys.seed}|${sys.dark ? 1 : 0}`;
+  let v = cache.get(key);
   if (!v) {
-    const s = primaryStar(sys.seed, sys.name);
+    const s = primaryStar(sys.seed, sys.name, populationOf(sys.x, sys.y, sys.seed, !sys.dark));
     v = { cls: s.label, color: s.color, heat: heatOf(s.lum), codex: codexClass(s) };
-    cache.set(sys.seed, v);
+    if (cache.size > 4000) cache.clear();
+    cache.set(key, v);
   }
   return v;
 }

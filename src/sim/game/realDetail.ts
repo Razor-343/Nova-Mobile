@@ -9,6 +9,7 @@ import { Body, Sys, SysDetail, PLANET_TYPES, fieldMix, oreMix } from './galaxy';
 import { orbitPos, periodS } from './astro';
 import { Belt, Boundaries, LPoint, Orbit, RBody, RealSystem, Zone, isGiant, lagrangePosAU, realSystem, zoneAt } from './systemGen';
 import { auToGu, guToAu, kmToGu } from './scale';
+import { populationOf } from './galaxyScale';
 
 /** A game body backed by a real one. `orbit` is in AU around `parent` (moons: around their planet). */
 export interface RealGameBody extends Body {
@@ -27,7 +28,7 @@ const FIELD_COLOR = 0x8a8378, COMET_COLOR = 0xcfe6f2;
 
 /** Builds the game-unit detail of a galaxy system from its real layout. Pure in the system's seed. */
 export function realDetail(sys: Sys): RealDetail {
-  const rs = realSystem({ id: sys.id, seed: sys.seed, name: sys.name });
+  const rs = realSystem({ id: sys.id, seed: sys.seed, name: sys.name, pop: populationOf(sys.x, sys.y, sys.seed, !sys.dark) });
   const r = new RNG(hashStr(`isl63-res:${sys.seed}`));
   const bodies: RealGameBody[] = [];
   const idxOf = new Map<string, number>();

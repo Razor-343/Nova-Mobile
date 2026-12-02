@@ -8,8 +8,12 @@ import { overlayHoldings } from './bases'; // the player's own sites (ISL-27)
 import { claimants, controlOf, systemOwner } from './war';
 import { isReal, onLayoutChange } from './layout';
 import { realSystemDetail } from './realSites';
-import { galaxySize, isFarRoute, estimateJumps, isScaled, lazyGalaxy, onGalaxyReset, routeScaled, sectorMood, sectorOf, setExtraSystems } from './galaxyScale';
+import { galaxySize, isFarRoute, estimateJumps, isScaled, isTrunk, lazyGalaxy, onGalaxyReset, populationOf, routeScaled, sectorMood, sectorOf, setExtraSystems } from './galaxyScale';
 import { DARK } from '../../content/data/interstellar';
+import { JUMPGATE } from '../../content/data/jumpgates';
+import { primaryStar } from './systemGen';
+import { gateCount } from './formation';
+import { type Wants, linksFrom, mstEdges, nearestLists, preference, rngEdges } from './gateNet';
 import { darkSystem, moodSector } from './darkSystems';
 
 export { GALAXY_SEED };
@@ -129,23 +133,11 @@ export function galaxy(): Sys[] {
   const names = new Set<string>();
   for (const s of out) { let n = makeName(r); while (names.has(n)) n = makeName(r); names.add(n); s.name = n; }
 
-  // Jump links: nearest neighbours, then join any islands.
+  // Jump links: the Antecedent gate network (ISL-145, gateNet.ts). The draws the old nearest-neighbour rule took are still taken,
+  // so territory and everything generated after it reproduce exactly.
   const d2 = (a: Sys, b: Sys) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
-  const link = (a: Sys, b: Sys) => { if (a !== b && !a.links.includes(b.id)) { a.links.push(b.id); b.links.push(a.id); } };
-  for (const s of out) {
-    const near = out.filter(o => o !== s).sort((a, b) => d2(s, a) - d2(s, b));
-    const n = r.int(2, 3);
-    for (let i = 0; i < n; i++) if (d2(s, near[i]) < 230 * 230 && near[i].links.length < 5) link(s, near[i]);
-    if (!s.links.length) link(s, near[0]);
-  }
-  for (;;) {
-    const seen = new Set<number>([0]); const q = [0];
-    while (q.length) { const c = q.pop()!; for (const l of out[c].links) if (!seen.has(l)) { seen.add(l); q.push(l); } }
-    if (seen.size === out.length) break;
-    let best: [Sys, Sys] | null = null, bd = Infinity;
-    for (const a of out) if (seen.has(a.id)) for (const b of out) if (!seen.has(b.id)) { const d = d2(a, b); if (d < bd) { bd = d; best = [a, b]; } }
-    link(best![0], best![1]);
-  }
+  for (let i = 0; i < out.length; i++) r.int(2, 3);
+  gateLinks180(out);
 
   // Territory: each faction grows outward from a capital.
   const caps: [string, number, number, number][] = [ // faction, angle, radius, reach
@@ -188,6 +180,36 @@ export function galaxy(): Sys[] {
   for (const s of out) s.minors = registerMinors(s.id, FACTION[s.faction]).map(g => g.id);
   systems = out;
   return withDark(out);
+}
+
+/**
+ * The 180-system galaxy's gate network: the rules of the sector galaxies (galaxyScale.ts) on one sector. Every star's spanning-tree
+ * links, then its relative-neighbourhood and nearest partners by preference within its gate count, and trunks between the hubs
+ * (the JUMPGATE.hubs180 stars with the most gates) along their own relative-neighbourhood graph.
+ */
+function gateLinks180(out: Sys[]): void {
+  const n = out.length, xs = out.map(s => s.x), ys = out.map(s => s.y), cap: number[] = [], mass: number[] = [];
+  for (const s of out) { const st = primaryStar(s.seed, '', populationOf(s.x, s.y, s.seed)); cap.push(Math.max(1, gateCount(st, s.seed))); mass.push(st.mass); }
+  const forced = Array.from({ length: n }, () => new Set<number>()), opt = Array.from({ length: n }, () => new Set<number>());
+  const both = (sets: Set<number>[], i: number, j: number) => { sets[i].add(j); sets[j].add(i); };
+  for (const [i, j] of mstEdges(xs, ys)) both(forced, i, j);
+  const near = nearestLists(xs, ys, Math.max(JUMPGATE.rngNeighbours, JUMPGATE.extraNeighbours));
+  for (const [i, j] of rngEdges(xs, ys, near)) both(opt, i, j);
+  for (let i = 0; i < n; i++) for (let k = 0; k < JUMPGATE.extraNeighbours; k++) opt[i].add(near[i][k]);
+  const hubs = Array.from({ length: n }, (_, i) => i).sort((a, b) => cap[b] - cap[a] || mass[b] - mass[a] || a - b).slice(0, JUMPGATE.hubs180);
+  const hx = hubs.map(i => xs[i]), hy = hubs.map(i => ys[i]);
+  for (const [a, b] of rngEdges(hx, hy, nearestLists(hx, hy, hubs.length - 1))) both(forced, hubs[a], hubs[b]);
+  const wants: Wants[] = out.map((s, i) => ({ forced: [...forced[i]].sort((a, b) => a - b), cap: cap[i],
+    ranked: [...opt[i]].filter(j => !forced[i].has(j)).sort((a, b) => preference(Math.sqrt(d2i(i, a)), mass[i], mass[a]) - preference(Math.sqrt(d2i(i, b)), mass[i], mass[b]) || a - b) }));
+  function d2i(i: number, j: number) { return (xs[i] - xs[j]) ** 2 + (ys[i] - ys[j]) ** 2; }
+  for (let i = 0; i < n; i++) out[i].links = linksFrom(i, j => wants[j]);
+  hubs180 = new Set(hubs);
+}
+let hubs180 = new Set<number>();
+/** Whether the link a - b is a trunk between two hubs (a long Antecedent lane), at any galaxy size. */
+export function isTrunkLink(a: number, b: number): boolean {
+  if (isScaled(galaxySize())) return a < DARK.idBase && b < DARK.idBase && isTrunk(a, b);
+  void galaxy(); return hubs180.has(a) && hubs180.has(b) && !!systems && !!systems[a]?.links.includes(b);
 }
 
 export function weighted<T extends { w: number }>(r: RNG, arr: T[]): T {

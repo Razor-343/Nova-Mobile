@@ -1,4 +1,5 @@
-// Dark systems (ISL-64, Addendum C3): stars that no jump lane reaches. Unclaimed, richer in ore and more dangerous than a
+// Dark systems (ISL-64, Addendum C3): stars that no jump lane reaches. In a formed galaxy (ISL-145) they are every star that holds no
+// Antecedent gate, drawn from the same population model, so lane and dark systems together keep the IMF's mix of stars. Unclaimed, richer in ore and more dangerous than a
 // lane system, they are the game's frontier. A pure function of (galaxy seed, galaxy size, cell): nothing is stored in a save
 // except the ids a pilot has visited or charted. Ids start at DARK.idBase, far above any lane system id, and name their
 // own grid cell, so `galaxy()[id]` can generate one without a registry (galaxy.ts routes ids >= idBase here).
@@ -6,18 +7,31 @@
 // Multiplayer-readiness (D5): world content, deterministic from the seed; ids are stable and structural.
 import { RNG, hashStr, makeName } from '../../core/util';
 import { GALAXY_SEED } from '../../content/tables';
-import { DARK, LY } from '../../content/data/interstellar';
+import { DARK, DARK_FORMED, LY } from '../../content/data/interstellar';
 import { STARS, weighted, galaxy } from './galaxy';
 import type { Sys } from './galaxy';
-import { galaxySize, isScaled, neighbourSectors, sectorAtPoint, sectorOf, sectorSystems } from './galaxyScale';
+import { galaxySize, isScaled, neighbourSectors, populationOf, sectorAtPoint, sectorOf, sectorSystems } from './galaxyScale';
+import { isFormed, onFormedChange } from './formation';
+import { primaryStar, type Star } from './systemGen';
+import { heatOf } from './starView';
+
+/** The two grids (ISL-145): the first one of ISL-64, which saves made before the formation model keep, and the denser one of a formed
+ *  galaxy, where every gateless star is a dark system. An id names its grid by its range, whichever galaxy is running. */
+interface Grid { idBase: number; idStride: number; idOffset: number; cell: number; chance: number; minSeparation: number; formed: boolean }
+const FIRST: Grid = { ...DARK, formed: false }, FORMED: Grid = { ...DARK, ...DARK_FORMED, formed: true };
+const gridOfId = (id: number): Grid => (id >= FORMED.idBase ? FORMED : FIRST);
+/** The grid new dark systems are found on in the running galaxy. */
+const activeGrid = (): Grid => (isFormed() ? FORMED : FIRST);
+/** How far (ly) unlit dark stars are seen on the map in the running galaxy. */
+export const darkSightLy = (): number => (isFormed() ? DARK_FORMED.sightLy : DARK.sightLy);
 
 export const isDarkId = (id: number): boolean => Number.isInteger(id) && id >= DARK.idBase;
-const cellId = (cx: number, cy: number): number => DARK.idBase + (cx + DARK.idOffset) * DARK.idStride + (cy + DARK.idOffset);
+const cellId = (g: Grid, cx: number, cy: number): number => g.idBase + (cx + g.idOffset) * g.idStride + (cy + g.idOffset);
 /** Grid cell of a dark system id, or null when the id does not decode to a cell. */
 export function darkCell(id: number): [number, number] | null {
   if (!isDarkId(id)) return null;
-  const n = id - DARK.idBase, cx = Math.floor(n / DARK.idStride) - DARK.idOffset, cy = (n % DARK.idStride) - DARK.idOffset;
-  return Math.abs(cx) <= DARK.idOffset && Math.abs(cy) <= DARK.idOffset ? [cx, cy] : null;
+  const g = gridOfId(id), n = id - g.idBase, cx = Math.floor(n / g.idStride) - g.idOffset, cy = (n % g.idStride) - g.idOffset;
+  return Math.abs(cx) <= g.idOffset && Math.abs(cy) <= g.idOffset && cy + g.idOffset < g.idStride ? [cx, cy] : null;
 }
 
 /** Whether a map point lies inside the galaxy of the current size. */
@@ -35,38 +49,46 @@ function laneNear(x: number, y: number): Sys[] {
 const cache = new Map<number, Sys | null>();
 let cacheKey = '';
 function reset(): void { const k = `${galaxySize()}`; if (k !== cacheKey) { cache.clear(); cacheKey = k; } }
+onFormedChange(() => cache.clear());
 
 /** The dark system in a cell, or undefined when the cell is empty or outside the galaxy. */
 export function darkSystem(id: number): Sys | undefined {
   const c = darkCell(id); if (!c) return undefined;
   reset();
   const hit = cache.get(id); if (hit !== undefined) return hit ?? undefined;
-  const made = build(id, c[0], c[1]); cache.set(id, made); if (cache.size > 400) cache.delete(cache.keys().next().value!);
+  const made = build(gridOfId(id), id, c[0], c[1]); cache.set(id, made); if (cache.size > 400) cache.delete(cache.keys().next().value!);
   return made ?? undefined;
 }
 
-function build(id: number, cx: number, cy: number): Sys | null {
-  const r = new RNG(`${GALAXY_SEED}|${galaxySize()}|dark|${cx}|${cy}`);
-  if (!r.chance(DARK.chance)) return null;
-  const x = (cx + r.range(0.12, 0.88)) * DARK.cell, y = (cy + r.range(0.12, 0.88)) * DARK.cell;
+function build(g: Grid, id: number, cx: number, cy: number): Sys | null {
+  const r = new RNG(`${GALAXY_SEED}|${galaxySize()}|dark${g.formed ? '2' : ''}|${cx}|${cy}`);
+  if (!r.chance(g.chance)) return null;
+  const x = (cx + r.range(0.12, 0.88)) * g.cell, y = (cy + r.range(0.12, 0.88)) * g.cell;
   if (!inGalaxy(x, y)) return null;
-  for (const s of laneNear(x, y)) if ((s.x - x) ** 2 + (s.y - y) ** 2 < DARK.minSeparation ** 2) return null;
+  for (const s of laneNear(x, y)) if ((s.x - x) ** 2 + (s.y - y) ** 2 < g.minSeparation ** 2) return null;
   const st = weighted(r, STARS);
   const name = `${makeName(r)} ${r.pick(DARK.suffix)}`;
-  return {
-    id, name, x, y, faction: 'none', links: [], minors: [], seed: r.int(1, 2 ** 30), danger: r.range(DARK.danger[0], DARK.danger[1]), tech: 0, dark: true,
-    star: { cls: st.cls, color: st.color, radius: st.radius * r.range(0.85, 1.15), heat: st.heat },
-  };
+  const seed = r.int(1, 2 ** 30), danger = r.range(DARK.danger[0], DARK.danger[1]);   // the first grid's draws, in their order
+  // A formed galaxy's dark star is the physical star of its population that holds no gate (mostly red and white dwarfs).
+  const star = g.formed ? mapStar(primaryStar(seed, name, populationOf(x, y, seed, false))) : { cls: st.cls, color: st.color, radius: st.radius * r.range(0.85, 1.15), heat: st.heat };
+  return { id, name, x, y, faction: 'none', links: [], minors: [], seed, danger, tech: 0, dark: true, star };
+}
+/** The map star of a physical star: its label and colour, and the legacy class's size and heat. */
+function mapStar(s: Star): Sys['star'] {
+  const cls = s.kind === 'whitedwarf' ? 'White dwarf' : s.kind === 'neutron' || s.kind === 'blackhole' ? 'Neutron star' : s.kind === 'giant' ? 'Red giant'
+    : s.spec === 'M' ? 'Red dwarf' : s.spec === 'K' ? 'Orange star' : s.spec === 'G' || s.spec === 'F' ? 'Yellow star' : s.spec === 'A' ? 'White star' : 'Blue giant';
+  const legacy = STARS.find(x => x.cls === cls) ?? STARS[0];
+  return { cls: s.label, color: s.color, radius: legacy.radius, heat: heatOf(s.lum) };
 }
 
 /** Ids of dark systems whose cells lie within `radiusLy` of a map point, nearest first. */
 export function darkSystemsNear(x: number, y: number, radiusLy: number): number[] {
-  const ru = radiusLy / LY.perUnit, c0 = Math.floor((x - ru) / DARK.cell), c1 = Math.floor((x + ru) / DARK.cell);
-  const d0 = Math.floor((y - ru) / DARK.cell), d1 = Math.floor((y + ru) / DARK.cell);
+  const g = activeGrid(), ru = radiusLy / LY.perUnit, c0 = Math.floor((x - ru) / g.cell), c1 = Math.floor((x + ru) / g.cell);
+  const d0 = Math.floor((y - ru) / g.cell), d1 = Math.floor((y + ru) / g.cell);
   const out: { id: number; d: number }[] = [];
   for (let cx = c0; cx <= c1; cx++) for (let cy = d0; cy <= d1; cy++) {
-    if (Math.abs(cx) > DARK.idOffset || Math.abs(cy) > DARK.idOffset) continue;
-    const id = cellId(cx, cy), s = darkSystem(id); if (!s) continue;
+    if (Math.abs(cx) > g.idOffset || Math.abs(cy) > g.idOffset) continue;
+    const id = cellId(g, cx, cy), s = darkSystem(id); if (!s) continue;
     const d = Math.hypot(s.x - x, s.y - y); if (d <= ru) out.push({ id, d });
   }
   return out.sort((a, b) => a.d - b.d || a.id - b.id).map(o => o.id);

@@ -54,6 +54,36 @@ export function densityAt(s: GalaxyShape, x: number, y: number): number {
   return disc * (0.32 + (0.7 + 4.5 * (r / R) ** 2) * reach * arms) + bar + bulge;
 }
 
+/**
+ * The parts of `densityAt` at a position (ISL-145, the formation model reads them): how strongly the spiral arms stand there (0 between
+ * the arms, 1 on a strong arm's crest) and what share of the density belongs to the bar and bulge (0 in the outer disc, near 1 at the centre).
+ * With `bar` false the bar term is left out (the original disc galaxies have a bulge but no bar).
+ */
+export function shapeParts(s: GalaxyShape, x: number, y: number, bar = true): { arm: number; core: number } {
+  const R = s.rDisc, r = Math.hypot(x, y), theta = Math.atan2(y, x);
+  const disc = Math.exp(-r / (R * MW.scaleLength / MW.disc));
+  let arms = 0;
+  const reach = Math.max(0, Math.min(1, (r / R - 0.12) / 0.2));
+  const width = 0.045 + 0.03 * (r / R);
+  for (let k = 0; k < ARMS.length; k++) { const d = armOffset(k, r, theta, R); arms += ARMS[k].w * Math.exp(-0.5 * (d / width) ** 2); }
+  const c = Math.cos(BAR_ANGLE), sn = Math.sin(BAR_ANGLE);
+  const bu = (x * c + y * sn) / (R * MW.barHalf / MW.disc), bv = (-x * sn + y * c) / (R * MW.barWidth / MW.disc);
+  const barD = bar ? 1.1 * Math.exp(-((Math.abs(bu) ** 2.6) + bv * bv)) : 0;
+  const bulge = 2.2 * Math.exp(-((r / (R * MW.bulge / MW.disc)) ** 1.6));
+  const discD = disc * (0.32 + (0.7 + 4.5 * (r / R) ** 2) * reach * arms);
+  return { arm: Math.min(1, arms * reach), core: (barD + bulge) / Math.max(1e-12, discD + barD + bulge) };
+}
+
+/** The 180-system galaxy's own figures (galaxy.ts): disc radius, arm winding (radians per unit is 1 / wind), the y squash and three arms. */
+export const LEGACY180 = { radius: 1150, wind: 420, squash: 0.82, arms: 3, armWidth: 0.45 } as const;
+/** Arm strength 0..1 at a position of the 180-system galaxy: how close it lies to one of its three arms' centre lines. */
+export function legacy180Arm(x: number, y: number): number {
+  const L = LEGACY180, yy = y / L.squash, rad = Math.hypot(x, yy), a = Math.atan2(yy, x);
+  let best = 0;
+  for (let k = 0; k < L.arms; k++) { const d = wrapPi(a - (k * 2 * Math.PI / L.arms + rad / L.wind)); best = Math.max(best, Math.exp(-0.5 * (d / (L.armWidth / 2)) ** 2)); }
+  return best;
+}
+
 /** Which of ARM_NAMES a map position belongs to: 0 the core and bar, 1..4 the arm whose centre line is nearest. */
 export function armIndexAt(s: GalaxyShape, x: number, y: number): number {
   const R = s.rDisc, r = Math.hypot(x, y); if (r < R * 0.36) return 0;

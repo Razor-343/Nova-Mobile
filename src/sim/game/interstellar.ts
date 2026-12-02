@@ -17,7 +17,7 @@ import { planHaul, galaxyTimeAt, type HaulPlan } from '../relativity';
 import { addXp } from '../progression';
 import { P, addCredits, computeStats, logLine, paxUsed, removeCargo, stats, type Stats } from './state';
 import { galaxy, systemDetail, type Sys } from './galaxy';
-import { darkSystem, darkSystemsNear, isDarkId } from './darkSystems';
+import { darkSightLy, darkSystem, darkSystemsNear, isDarkId } from './darkSystems';
 import { isScaled, galaxySize, neighbourSectors, sectorAtPoint, sectorSystems } from './galaxyScale';
 import { siteById, sitesAlong, detects, type DeepSite } from './deepSpace';
 import { FLAGSHIP } from './holdings';
@@ -364,7 +364,7 @@ export function collectProbes(now = wallNow()): number[] {
 /** Dark systems a pilot can see on the map: charted or visited ones anywhere, and unlit stars near the pilot's position. */
 export function knownDarkSystems(): { id: number; charted: boolean }[] {
   const at = placeOf(here()); if (!at) return [];
-  const ids = new Set<number>([...survey().charted, ...P.visited.filter(isDarkId), ...darkSystemsNear(at.x, at.y, 30)]);
+  const ids = new Set<number>([...survey().charted, ...P.visited.filter(isDarkId), ...darkSystemsNear(at.x, at.y, darkSightLy())]);
   return [...ids].filter(id => !!darkSystem(id)).map(id => ({ id, charted: survey().charted.includes(id) || P.visited.includes(id) })).sort((a, b) => a.id - b.id);
 }
 
