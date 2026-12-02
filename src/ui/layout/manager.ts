@@ -12,7 +12,7 @@ interface Late { id: string; domId: string; region: Region; anchor: Anchor; opts
 const late: Late[] = [];
 interface FixedReg extends Base { kind: 'fixed'; }
 interface ObstacleReg { id: string; el: HTMLElement | SVGElement; }
-interface FloatReg extends Base { kind: 'float'; anchor: Anchor; /** Widths to try, widest first; default is the element's own CSS width. */ widths?: number[]; /** Fixed box (lane): used as is, not measured. */ box?: (vw: number, vh: number) => { w: number; h: number; minW?: number; minH?: number }; dx?: number; dy?: number; /** Element whose height is elastic: the float may shrink until only ELASTIC_KEEP px of it remain (it then scrolls). */ elastic?: HTMLElement; /** Prefer the spot just under the fixed element with this id. */ below?: string; /** Phones: CSS lays the element out as a sheet (see style.css); the layout only reserves its measured rect. */ phoneSheet?: boolean; }
+interface FloatReg extends Base { kind: 'float'; anchor: Anchor; /** Widths to try, widest first; default is the element's own CSS width. */ widths?: number[]; /** Fixed box (lane): used as is, not measured. */ box?: (vw: number, vh: number) => { w: number; h: number; minW?: number; minH?: number }; dx?: number; dy?: number; /** Element whose height is elastic: the float may shrink until only ELASTIC_KEEP px of it remain (it then scrolls). */ elastic?: HTMLElement; /** Prefer the spot just under the fixed element with this id. */ below?: string; /** Phones: CSS lays the element out as a sheet (see style.css); the layout only reserves its measured rect. */ phoneSheet?: boolean; /** Phone portrait: the height the sheet was dragged to (css px); clamped to half..free height on every pass. */ sheetH?: number; }
 export interface WindowOptions {
   id: string; title: string; root: HTMLElement; titleBar: HTMLElement; body: HTMLElement; closeBtn: HTMLElement;
   /** Starting size and anchor before the player has moved or resized it. */
@@ -62,7 +62,22 @@ const OBSTACLE_CELL = 32;
 export function registerObstacle(el: HTMLElement | SVGElement, id: string): void { obstacles.push({ id, el }); }
 /** An element the layout places: it gets the nearest free spot to `anchor`. `widths` lists widths to try (widest first) for text boxes. */
 export function registerFloat(el: HTMLElement, id: string, region: Region, anchor: Anchor, opts: { widths?: number[]; box?: FloatReg['box']; dx?: number; dy?: number; below?: string; elastic?: HTMLElement; phoneSheet?: boolean } = {}): void {
-  el.dataset.hud = id; el.dataset.hudRegion = region; el.classList.add('hud-placed'); floats.push({ kind: 'float', id, el, region, anchor, ...opts });
+  el.dataset.hud = id; el.dataset.hudRegion = region; el.classList.add('hud-placed');
+  const reg: FloatReg = { kind: 'float', id, el, region, anchor, ...opts }; floats.push(reg);
+  if (opts.phoneSheet) sheetDrag(reg);
+}
+/** Portrait phone sheets that are not windows (the radial menu) are dragged like the window sheets: from half height up to the free height, by a top handle.
+ *  The bottom edge stays; the top edge follows the finger. */
+function sheetDrag(f: FloatReg) {
+  const grip = document.createElement('div'); grip.className = 'sheet-grip'; grip.setAttribute('aria-hidden', 'true'); f.el.insertBefore(grip, f.el.firstChild);
+  let pid = -1, sy = 0, h0 = 0;
+  grip.addEventListener('pointerdown', e => {
+    if (e.button > 0 || hud?.dataset.orient !== 'portrait') return;
+    pid = e.pointerId; sy = e.clientY; h0 = f.el.getBoundingClientRect().height; grip.setPointerCapture(e.pointerId); e.preventDefault(); e.stopPropagation();
+  });
+  grip.addEventListener('pointermove', e => { if (e.pointerId !== pid) return; f.sheetH = h0 - (e.clientY - sy); runLayout(); });
+  const end = (e: PointerEvent) => { if (e.pointerId !== pid) return; pid = -1; try { grip.releasePointerCapture(e.pointerId); } catch { /* already released */ } };
+  grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
 }
 /** Like registerFloat for an element that does not exist yet (the tutorial coach line is created after the HUD): joins the layout once it is in the DOM. */
 export function registerFloatWhenPresent(domId: string, id: string, region: Region, anchor: Anchor, opts: Parameters<typeof registerFloat>[4] = {}): void {
@@ -189,7 +204,13 @@ export function runLayout(): void {
   // Phone sheets that are not windows (the radial menu) are placed by CSS: drop the float placement, then reserve the measured rect like a fixed cluster.
   const sheetFloats = floats.filter(f => f.phoneSheet);
   for (const f of sheetFloats) {
-    if (phone) { f.el.style.transform = f.el.style.width = f.el.style.height = ''; f.el.style.visibility = ''; f.el.dataset.placed = '1'; delete f.el.dataset.shrunk; }
+    if (!phone) continue;
+    f.el.style.transform = f.el.style.width = f.el.style.height = ''; f.el.style.visibility = ''; f.el.dataset.placed = '1'; delete f.el.dataset.shrunk;
+    if (!portrait || !visible(f.el)) continue;
+    // Portrait: half the screen up to the free height under the fixed clusters (status block); the bottom edge is CSS-anchored above the dock.
+    const bottom = f.el.getBoundingClientRect().bottom, lo = Math.round(vh * 0.5);
+    const top = Math.max(area.t, ...fixed.filter(x => visible(x.el)).map(x => x.el.getBoundingClientRect()).filter(r => r.bottom <= bottom + 1).map(r => r.bottom + GAP));
+    f.el.style.height = Math.round(clamp(f.sheetH ?? lo, lo, Math.max(lo, bottom - top))) + 'px';
   }
   // 1. fixed clusters (measured where CSS put them)
   const fixedItems = [...fixed, ...(phone ? sheetFloats : [])].filter(f => visible(f.el)).map(f => { const r = f.el.getBoundingClientRect(); return { id: f.id, rect: { l: r.left, t: r.top, r: r.right, b: r.bottom } }; });

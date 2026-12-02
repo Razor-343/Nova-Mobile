@@ -137,10 +137,10 @@ for (const vp of PHONES) for (const panel of PANELS) {
     await page.waitForFunction(() => document.getElementById('hud')!.classList.contains('combat'), null, { timeout: 30000 });
     await ev(page, g => { for (const m of ['Assist on', 'Target locked', 'Shield low']) g.world.on.toast(m); });
     await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-    await page.screenshot({ path: info.outputPath(`before-${panel.name}-${vp.name}.png`) });
+    await page.screenshot({ path: info.outputPath(`closed-${panel.name}-${vp.name}.png`) });
     await panel.open(page);
     await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-    await page.screenshot({ path: info.outputPath(`${panel.name}-${vp.name}.png`) });
+    await page.screenshot({ path: info.outputPath(`panel-open-${panel.name}-${vp.name}.png`) });
     const label = `${panel.name} @ ${vp.name}`;
     // The crowded state must still be present while overlaps are measured: toasts re-posted, combat HUD up, panel open. A retry can only wait for the
     // layout to settle, never for the crowd to leave.
@@ -185,6 +185,39 @@ for (const vp of PHONES) for (const panel of PANELS) {
     if (vp.height > vp.width) { expect(m.panelH).toBeGreaterThanOrEqual(vp.height * 0.5 - 1); expect(m.panelW).toBeGreaterThanOrEqual(vp.width - 20); }
     else { expect(m.panelW).toBeLessThanOrEqual(vp.width * 0.45 + 1); expect(m.panelR).toBeGreaterThanOrEqual(vp.width - 12); }
     expect(errors).toEqual([]);
+  });
+}
+// ISL-161: the portrait menu sheet is dragged by its top handle from half height to full (the free height) and back, like the window sheets, with no overlap in any state.
+for (const vp of PHONES.filter(v => v.height > v.width)) {
+  test(`HUD phone panel: the menu sheet drags half -> full -> half @ ${vp.name}`, async ({ hudPage: page }, info) => {
+    test.setTimeout(180_000);
+    await boot(page, vp);
+    await ev(page, g => { const pl = g.world.player; for (let i = 0; i < 3; i++) g.world.arena.spawn('pirate', 'redwake', pl.x + 500 * Math.cos(i * 2.1), pl.z + 500 * Math.sin(i * 2.1)); g.world.cycleTarget(true); });
+    await page.waitForFunction(() => document.getElementById('hud')!.classList.contains('combat'), null, { timeout: 30000 });
+    await openMenu(page);
+    const settle = () => page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    const sheet = async () => (await page.locator('#radial').boundingBox())!;
+    const grip = async () => { const b = (await page.locator('#radial .sheet-grip').boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
+    const dragTo = async (to: number) => {
+      const g = await grip(); await page.mouse.move(g.x, g.y); await page.mouse.down();
+      await page.mouse.move(g.x, (g.y + to) / 2, { steps: 4 }); await page.mouse.move(g.x, to, { steps: 4 }); await page.mouse.up(); await settle();
+    };
+    const check = async (state: string) => {
+      let problems: string[] = [];
+      for (let i = 0; i < 8; i++) { problems = await hudProblems(page, `menu sheet ${state} @ ${vp.name}`, HUD_SELECTORS); if (!problems.length) break; await page.waitForTimeout(250); }
+      expect(problems, problems.join('\n')).toEqual([]);
+    };
+    await settle();
+    const half = await sheet(); expect(half.height).toBeGreaterThanOrEqual(vp.height * 0.5 - 1); expect(half.height).toBeLessThanOrEqual(vp.height * 0.5 + 1);
+    await check('half');
+    await dragTo(0);
+    const full = await sheet(); expect(full.height, 'dragging the handle up grows the sheet').toBeGreaterThan(half.height + 60);
+    expect(full.y + full.height, 'the bottom edge stays above the dock').toBeCloseTo(half.y + half.height, 0);
+    await check('full');
+    await page.screenshot({ path: info.outputPath(`menu-sheet-full-${vp.name}.png`) });
+    await dragTo(vp.height);
+    const back = await sheet(); expect(Math.abs(back.height - half.height), 'dragging back down returns to half height').toBeLessThanOrEqual(1);
+    await check('half again');
   });
 }
 // One panel at a time on phones: opening a second panel closes the first.
