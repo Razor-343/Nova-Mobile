@@ -50,7 +50,7 @@ function gauss(seed: number, tag: string): number {
 }
 const clamp = (v: number, [lo, hi]: readonly number[]) => Math.max(lo, Math.min(hi, v));
 
-/** Halo stars per disc star at a radius: the local share (at the Sun) carried out by the halo's power law against the disc's exponential. */
+/** The halo's share against the disc at a radius: the local share (at the Sun) carried out by the halo's power law against the disc's exponential. */
 export function haloShare(rKpc: number): number {
   const r = Math.max(F.haloCoreKpc, rKpc);
   const ratio = F.haloLocalFrac * Math.pow(r / F.sunRadiusKpc, -F.haloSlope) / Math.exp(-(r - F.sunRadiusKpc) / F.scaleLengthKpc);
@@ -63,10 +63,11 @@ export const discFeh = (rKpc: number): number => F.fehSun + F.fehGradient * (rKp
 
 /** The population of the system with this seed standing at `w`. Pure in (seed, w). */
 export function populationAt(seed: number, w: Where): Population {
+  // The bar and bulge take their share of the density first (galaxyShape.ts); the halo's share is against the disc it is measured against.
   const halo = haloShare(w.rKpc), x = u01(seed, 'comp');
   let comp: Component;
-  if (x < halo) comp = 'halo';
-  else if (x < halo + (1 - halo) * w.core) comp = 'bulge';
+  if (x < w.core) comp = 'bulge';
+  else if (x < w.core + (1 - w.core) * halo) comp = 'halo';
   else comp = u01(seed, 'thick') < F.thickFrac ? 'thick' : 'thin';
   const g = gauss(seed, 'feh');
   let feh: number, age: readonly [number, number], young = false;
