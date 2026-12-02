@@ -25,3 +25,5 @@ export function registerMinors(systemId: number, parent: Faction | undefined): F
   for (const g of groups) FACTION[g.id] = g;
   return groups;
 }
+/** Drops minor groups from FACTION (their sector left the cache); a later lookup regenerates them (factions.ts). */
+export function forgetMinors(ids: readonly string[]): void { for (const id of ids) delete FACTION[id]; }

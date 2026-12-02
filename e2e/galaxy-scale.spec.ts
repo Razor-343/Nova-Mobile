@@ -107,6 +107,7 @@ for (const size of SIZES) {
     // and renders the scene (20 real scene builds). Loading all 200 is not possible on this runner: software GL builds a scene in
     // seconds even at 180 systems, so the cost there is the renderer, not the galaxy. Batches of 50 keep each evaluate short.
     const heapBefore = await heapMB(cdp);
+    const gpuHomeBefore = await page.evaluate(() => (window as any).__game.world.gpuBytes().total / 1048576);
     const homeSys = await page.evaluate(() => (window as any).__game.P().sys as number);
     // routeFull resolves a whole route in one go: only a test does that (the game plots far routes in slices)
     const plan = await page.evaluate(JUMPS => {
@@ -126,7 +127,7 @@ for (const size of SIZES) {
       const live = (i: number) => { let k = i; while (k > 0 && !g.galaxy()[k]) k -= 100; while (k < n && !g.galaxy()[k]) k++; return k; };
       const from = P.sys as number, to = live(n - 1); const t0 = performance.now(); const p = g.plotRoute(from, to); const first = performance.now() - t0;
       let slowest = first, calls = 1, nodes = p.lastExpanded; while (p.plotting) { const t = performance.now(); g.extendRoute(p); slowest = Math.max(slowest, performance.now() - t); calls++; nodes = Math.max(nodes, p.lastExpanded); }
-      return { jumps: p.path.length, firstCallMs: first, slowestCallMs: slowest, totalMs: performance.now() - t0, calls, largestCallNodes: nodes };
+      return { jumps: p.path.length, reached: p.path[p.path.length - 1] === to, firstCallMs: first, slowestCallMs: slowest, totalMs: performance.now() - t0, calls, largestCallNodes: nodes };
     }) : null;
     const samples: { jump: number; heapMB: number; gpuMB: number; gpuGeoMB: number; gpuTexMB: number }[] = [];
     let worstSimMs = 0, worstLoadMs = 0, simMs = 0, heapPeak = heapBefore, loads = 0;
@@ -155,7 +156,8 @@ for (const size of SIZES) {
     await page.waitForTimeout(800);
     const idleAfter = await frames(page, 3000);
     const gpu = await page.evaluate(() => { const c = (window as any).__game.world.gpuCounts(); return { geometries: c.geometries, textures: c.textures }; });
-    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu, plot };
+    const gpuHomeAfter = await page.evaluate(() => (window as any).__game.world.gpuBytes().total / 1048576);
+    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, gpuHomeMB: { before: gpuHomeBefore, after: gpuHomeAfter }, samples, soak, gpu, plot };
     console.log('PERF ' + JSON.stringify(row));
     expect(errors).toEqual([]);
     // Budgets (design 11.1 sets GPU memory <= 150 MB and 60 fps; it gives no JS heap or map-open figure, so these are this task's own
@@ -164,14 +166,18 @@ for (const size of SIZES) {
     // must not grow JS heap or GPU bytes beyond noise. (Growth during warm-up is expected and only reported.)
     const warm = samples[3], end = samples[samples.length - 1];
     expect(end.heapMB - warm.heapMB, 'JS heap growth across the second 200 jumps (after warm-up)').toBeLessThan(size >= 10000 ? 6 : 4);
-    expect(end.gpuMB - warm.gpuMB, 'estimated GPU growth across the second 200 jumps').toBeLessThan(2);
+    // GPU bytes are those of the scene loaded last, which differs from system to system (ISL-145's formed galaxy visits other systems),
+    // so growth is measured in the same scene: the home system before the soak and again after it.
+    expect(gpuHomeAfter - gpuHomeBefore, 'estimated GPU growth over the soak, home system before and after').toBeLessThan(2);
     expect(Math.max(...samples.map(x => x.gpuMB)), `estimated GPU memory vs the ${GPU_BUDGET_MB} MB budget (design 11.1)`).toBeLessThan(GPU_BUDGET_MB);
     expect(heapAfter - heapBefore, 'JS heap growth over the whole soak').toBeLessThan(size >= 10000 ? 25 : 10);
     expect(heapPlay, 'JS heap while playing').toBeLessThan(64);
     expect(row.mapOpenMs, 'map open').toBeLessThan(500);
     expect(zoom.wheelP95Ms, 'map redraw p95 while zooming').toBeLessThan(100);
     expect(worstSimMs, 'slowest jump excluding the scene build (generate system, advance the world)').toBeLessThan(1500);
-    if (plot) { expect(plot.jumps, 'a whole-galaxy crossing was plotted').toBeGreaterThan(size === 10000 ? 40 : 200); expect(plot.slowestCallMs, 'slowest single plotting call of a whole-galaxy crossing (ISL-58 jump-time budget)').toBeLessThan(1500); expect(plot.firstCallMs, 'time to plot (the first call)').toBeLessThan(1500); }
+    // ISL-145: hub-to-hub gate trunks shorten a crossing (24 jumps at 10k, 30 at 100k, about 130 at 1M), so the plot must reach the far edge
+    // rather than take a lane-era number of hops.
+    if (plot) { expect(plot.reached, 'a whole-galaxy crossing was plotted to the far edge').toBe(true); expect(plot.jumps).toBeGreaterThan(10); expect(plot.slowestCallMs, 'slowest single plotting call of a whole-galaxy crossing (ISL-58 jump-time budget)').toBeLessThan(1500); expect(plot.firstCallMs, 'time to plot (the first call)').toBeLessThan(1500); }
     expect(gpu.geometries + gpu.textures, 'GPU resource count after the soak').toBeLessThan(2000);
     // Frame time. 60 fps on a phone cannot be proven on software GL, so what is gated is what the galaxy could change: the idle frame stays
     // in the 180 baseline's class, and does not degrade over the soak. Absolute p95 is printed in PERF as a regression reference only.

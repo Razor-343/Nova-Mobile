@@ -14,7 +14,7 @@ import { RNG, hashStr, makeName } from '../../core/util';
 import { ARM_NAMES, LEGACY180, LY_PER_UNIT, armIndexAt, densityAt, homePoint, legacy180Arm, shapeFor, shapeParts, type GalaxyShape } from './galaxyShape';
 import { idOfUniqueName, uniqueBaseName, uniqueSystemName } from './galaxyNames';
 export { LY_PER_UNIT, unitsToLy } from './galaxyShape';
-import { FACTION, GALAXY_SEED, registerMinors } from '../../content/tables';
+import { FACTION, GALAXY_SEED, forgetMinors, registerMinors } from '../../content/tables';
 import type { Sys } from './galaxy';
 import { primaryStar, realSystem } from './systemGen';
 import { FORMATION } from '../../content/data/formation';
@@ -538,6 +538,8 @@ onFormedChange(() => { landmarkCache = null; });
 
 /** Gate count, mass and hub of every star in a sector (the primaries the system generator builds for the same seeds). */
 interface SectorStars { cap: Int8Array; mass: Float64Array; hub: number }
+// Stars and wants only feed the link layer (adjOf, cached on its own), so they keep just the working set round the sectors being linked.
+const STAR_CAP = 256, WANT_CAP = 192;
 const starCache = new Map<number, SectorStars>();
 function starsOf(si: number): SectorStars {
   const hit = starCache.get(si); if (hit) return hit;
@@ -547,7 +549,7 @@ function starsOf(si: number): SectorStars {
     cap[i] = Math.max(1, gateCount(st, l.seed[i])); mass[i] = st.mass;   // a lane system holds at least one gate
   }
   const out: SectorStars = { cap, mass, hub: hubOf(cap, mass) };
-  starCache.set(si, out); if (starCache.size > 4 * adjCap()) starCache.delete(starCache.keys().next().value!);
+  starCache.set(si, out); if (starCache.size > STAR_CAP) starCache.delete(starCache.keys().next().value!);
   return out;
 }
 /** The hub of a sector: the system its trunks start from. */
@@ -566,7 +568,7 @@ function borderLinks(a: number, b: number): [number, number][] {
   const la = layoutOf(a), lb = layoutOf(b), n = SECTOR_SYSTEMS;
   const xs = [...la.x, ...lb.x], ys = [...la.y, ...lb.y];
   const out = rngEdges(xs, ys, nearestLists(xs, ys, JUMPGATE.rngNeighbours), (i, j) => (i < n) !== (j < n)).map(([i, j]) => [i, j - n] as [number, number]);
-  if (borderCache.size > 4 * adjCap()) borderCache.clear();
+  if (borderCache.size > 2400) borderCache.clear();
   borderCache.set(key, out); return out;
 }
 
@@ -596,7 +598,7 @@ function wantsIn(si: number): Wants[] {
       .sort((p, q) => p.c - q.c || p.j - q.j).map(e => e.j);
     out.push({ forced: [...forced[i]].sort((a, b) => a - b), ranked, cap: st.cap[i] });
   }
-  wantCache.set(si, out); if (wantCache.size > 2 * adjCap()) wantCache.delete(wantCache.keys().next().value!);
+  wantCache.set(si, out); if (wantCache.size > WANT_CAP) wantCache.delete(wantCache.keys().next().value!);
   return out;
 }
 const wantsOf = (id: number): Wants => wantsIn(sectorOf(id))[id % SECTOR_SYSTEMS];
@@ -646,7 +648,7 @@ function buildSector(si: number): Sys[] {
 export function sectorSystems(si: number): Sys[] {
   const hit = sectors.get(si); if (hit) { if (cap < sectorCount()) { sectors.delete(si); sectors.set(si, hit); } return hit; }
   const s = buildSector(si); sectors.set(si, s);
-  if (sectors.size > cap) sectors.delete(sectors.keys().next().value!);
+  if (sectors.size > cap) { const old = sectors.keys().next().value!; for (const q of sectors.get(old)!) forgetMinors(q.minors); sectors.delete(old); }
   return s;
 }
 export function systemAt(id: number): Sys | undefined {

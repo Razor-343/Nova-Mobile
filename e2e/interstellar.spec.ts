@@ -44,7 +44,7 @@ test('supercruise leg and a sub-light long haul: a safe-hold contact each, arriv
     const I = await import('/src/sim/game/interstellar.ts'); const D = await import('/src/sim/game/darkSystems.ts'); const g = (window as any).__game, P = g.P();
     const at = g.galaxy()[P.sys]; const darks = D.darkSystemsNear(at.x, at.y, 40);
     for (const id of darks) for (let n = 0; n < 60; n++) {
-      I.survey().trips = n; const q = I.quote('supercruise', { k: 'sys', id }, 'oort');
+      I.survey().trips = n; const q = I.quote('supercruise', { k: 'sys', id }, 'oort', undefined, true);   // quoted as the flown drive (ISL-145)
       if (q.ok && q.contacts.length) return { id, trips: n, ly: q.ly, legs: q.legs, contacts: q.contacts.length };
     }
     return null;

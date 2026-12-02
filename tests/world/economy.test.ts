@@ -11,6 +11,8 @@ import { insureShip, deathPayout, settleInsurance, insurancePremium } from '../.
 import { offers, finish } from '../../src/sim/game/missions';
 import { controlOf, claimants } from '../../src/sim/game/war';
 import { fresh, lawfulMarket, lawfulFront } from './helpers';
+import { ECON_SPREAD, IN_SYSTEM_MARGIN, COMMODITIES } from '../../src/content/data/commodities';
+import { ECON } from '../../src/content/tables';
 import { gameDay, setGameDay } from '../../src/sim/clock';
 
 let site: ReturnType<typeof lawfulMarket>;
@@ -56,6 +58,28 @@ describe('market depth', () => {
   });
 });
 function undisturbedPriceRounded(day: number) { return Math.max(1, Math.round(undisturbedPrice(site, 'ferrous', day))); }
+
+describe('in-system margin (ISL-145)', () => {
+  const markets = (sys: number) => allSites(sys).filter(s => s.services.includes('market'));
+  const spreadOf = (s: ReturnType<typeof lawfulMarket>, c: string) => { const e = ECON[s.econ]; return e.out.includes(c) ? 'out' : e.in.includes(c) ? 'in' : null; };
+  const withShare = <T,>(share: number, f: () => T): T => { const was = IN_SYSTEM_MARGIN.share; IN_SYSTEM_MARGIN.share = share; try { return f(); } finally { IN_SYSTEM_MARGIN.share = was; } };
+  it('damps a good one market of a system makes and another needs, toward the plain price, at both ends', () => {
+    let hit: { make: ReturnType<typeof lawfulMarket>; need: ReturnType<typeof lawfulMarket>; c: string } | null = null;
+    for (const sys of galaxy()) { if (hit) break; const ms = markets(sys.id);
+      for (const make of ms) for (const need of ms) for (const c of ECON[make.econ].out) if (!hit && make !== need && spreadOf(need, c) === 'in') hit = { make, need, c }; }
+    expect(hit, 'some system pairs a maker and a buyer').toBeTruthy();
+    const { make, need, c } = hit!, d = gameDay();
+    const [m1, n1] = withShare(1, () => [undisturbedPrice(make, c, d), undisturbedPrice(need, c, d)]);
+    const [mh, nh] = withShare(0.5, () => [undisturbedPrice(make, c, d), undisturbedPrice(need, c, d)]);
+    expect(mh / m1).toBeCloseTo((1 + (ECON_SPREAD.out - 1) * 0.5) / ECON_SPREAD.out, 6);
+    expect(nh / n1).toBeCloseTo((1 + (ECON_SPREAD.in - 1) * 0.5) / ECON_SPREAD.in, 6);
+  });
+  it('leaves a system with a single market priced exactly as without it', () => {
+    const one = galaxy().find(s => markets(s.id).length === 1)!; expect(one).toBeTruthy();
+    const site = markets(one.id)[0], d = gameDay();
+    for (const c of COMMODITIES) expect(withShare(0.5, () => undisturbedPrice(site, c.id, d)), c.id).toBe(withShare(1, () => undisturbedPrice(site, c.id, d)));
+  });
+});
 
 describe('dynamic events', () => {
   it('change local prices for a few days, make news, and expire', () => {

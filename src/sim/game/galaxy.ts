@@ -1,7 +1,8 @@
 // Procedural galaxy. Everything is derived from seeds, so saves only store what the player changed.
 import { RNG, TAU, makeName, ROMAN, hashStr } from '../../core/util';
 import { ECON, COMMODITIES, COMMODITY, FACTION, GALAXY_SEED, registerMinors } from '../../content/tables';
-import { ECON_SPREAD } from '../../content/data/commodities';
+import { setMinorResolver } from '../../content/data/factions';
+import { ECON_SPREAD, IN_SYSTEM_MARGIN } from '../../content/data/commodities';
 import { WAR } from '../../content/data/world';
 import { depthFactor, depthValue, worldPriceFactor } from './market';
 import { overlayHoldings } from './bases'; // the player's own sites (ISL-27)
@@ -105,6 +106,8 @@ function withDark(base: Sys[]): Sys[] {
   });
 }
 const detailCache = new Map<number, SysDetail>();
+// A minor group whose sector has left the cache is regenerated with its system when something names it (factions.ts, ISL-145).
+setMinorResolver(id => { const m = /^m(\d+)-/.exec(id); if (m) void galaxy()[+m[1]]; });
 
 // A new galaxy size invalidates detail on both layouts (ISL-63 keeps the other layout's cache stashed).
 onGalaxyReset(() => { systems = null; systemsView = null; detailCache.clear(); overlaid.clear(); stashed.clear(); });
@@ -516,10 +519,25 @@ export function undisturbedPrice(site: Site, cid: string, day: number): number {
   const c = COMMODITY[cid]; const e = ECON[site.econ];
   const h = hashStr(site.id + cid);
   let f = 0.9 + (h % 1000) / 5000;
-  if (e.out.includes(cid)) f *= ECON_SPREAD.out; else if (e.in.includes(cid)) f *= ECON_SPREAD.in;
+  const m = e.out.includes(cid) ? ECON_SPREAD.out : e.in.includes(cid) ? ECON_SPREAD.in : 1;
+  f *= m === 1 || IN_SYSTEM_MARGIN.share === 1 || !localPairs(site.sysId).has(cid) ? m : 1 + (m - 1) * IN_SYSTEM_MARGIN.share;
   f *= 1 + 0.07 * Math.sin(day / 6 + (h % 628) / 100);
   if (isScaled(galaxySize())) f *= sectorMood(moodSector(site.sysId), day).price; // a scaled galaxy's markets follow their sector's summary price index
   return c.base * f * worldPriceFactor(site, cid, day);
+}
+/** Commodities that one market of a system makes and another needs: their spread is damped by `IN_SYSTEM_MARGIN` (ISL-145). */
+const pairCache = new WeakMap<SysDetail, { n: number; set: Set<string> }>();
+function localPairs(sysId: number): Set<string> {
+  const det = systemDetail(sysId); let n = 0; for (const b of det.bodies) n += b.sites.length;
+  const hit = pairCache.get(det); if (hit && hit.n === n) return hit.set;   // a new holding adds a site: rebuild
+  // a site prices a good it lists both ways (industrial alloys) as its maker, as undisturbedPrice does, so a pair is always two markets
+  const out = new Set<string>(), inn = new Set<string>();
+  for (const b of det.bodies) for (const s of b.sites) {
+    const e = ECON[s.econ]; if (!e || !s.services.includes('market')) continue;
+    for (const c of e.out) out.add(c);
+    for (const c of e.in) if (!e.out.includes(c)) inn.add(c);
+  }
+  const set = new Set([...out].filter(c => inn.has(c))); pairCache.set(det, { n, set }); return set;
 }
 /** Which commodities a site has in stock to sell. */
 export function stock(site: Site): string[] {
