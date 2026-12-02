@@ -1,7 +1,8 @@
 // ISL-55 (M5.5a) shared contract: the plain-data types of owned assets, station storage and crews (Addendum B1, B3).
 // Types, defaults and the pure crew-effect maths only. No import of state.ts, so state.ts, migrate.ts and the UI can all depend
 // on it without cycles. Behaviour lives in assets.ts (storage, ships, crew, fleet jobs).
-import { CREW_TRAITS, CrewRole, STORAGE } from '../../content/data/crew';
+import { CREW_TRAITS, CrewRole } from '../../content/data/crew';
+import type { PropertyKind } from '../../content/data/volumes';
 
 export type { CrewRole };
 export type FleetRole = 'escort' | 'hauler' | 'miner' | 'patrol' | 'scout';
@@ -46,13 +47,21 @@ export interface OwnedShip {
   impounded: boolean;
 }
 
-export interface Impound { mods: string[]; cargo: Record<string, number>; ships: string[] }
-/** The player's storage at one station. */
+/**
+ * Where a stored stack sits, for the drag-and-drop windows (E-D1) and walkable warehouses (E8). Optional everywhere: a stack with
+ * no placement is simply "somewhere in the store". `lot` is a PropertyLot id, or null for the free personal storage; x, y, z are
+ * metres inside that space and rot is a yaw in degrees.
+ */
+export interface Placement { lot: string | null; x: number; y: number; z: number; rot: number }
+/** A hangar lot, warehouse or ship berth the player bought at a station. One-time purchase, no rent. */
+export interface PropertyLot { id: string; kind: PropertyKind; m3: number; paid: number }
+
+/** The player's storage at one station. Capacity is the free personal storage plus the lots; there are no time-based fees. */
 export interface StationStore {
   mods: string[]; cargo: Record<string, number>;
-  owed: number;                     // rent accrued and not yet paid
-  unpaid: number;                   // consecutive days with unpaid rent
-  impound: Impound | null;
+  lots: PropertyLot[];
+  /** Optional placement of stacks, keyed by item key (volume.ts: `c:<commodity>`, `m:<module>`, `s:<ownedShipId>`). */
+  place: Record<string, Placement>;
 }
 
 /** Save v7 section: everything the player owns besides the flown ship, plus crews. */
@@ -64,7 +73,7 @@ export interface AssetsState {
   digest: { cycles: number; credits: number; goods: number };   // this week's off-screen results, summarised in the news on day 7
 }
 export const assetsDefaults = (day = 1): AssetsState => ({ storage: {}, ships: [], crew: [], nextId: 1, jobsDay: day, digest: { cycles: 0, credits: 0, goods: 0 } });
-export const emptyStore = (): StationStore => ({ mods: [], cargo: {}, owed: 0, unpaid: 0, impound: null });
+export const emptyStore = (): StationStore => ({ mods: [], cargo: {}, lots: [], place: {} });
 
 // ------------------------------------------------------------------ crew effects (pure)
 
@@ -76,9 +85,9 @@ export interface CrewFx {
   boarding: number;                                    // marine: multiplier on boarding strength
   casualty: number; moraleRegen: number;               // medic: multiplier on casualty chance, morale per day
   scan: number;                                        // scientist: multiplier on survey value
-  tradeMargin: number; storageFee: number;             // quartermaster: multiplier on sale proceeds and on storage rent
+  tradeMargin: number;                                  // quartermaster: multiplier on sale proceeds
 }
-export const NO_FX: Readonly<CrewFx> = { aim: 1, reload: 1, repair: 1, heat: 0, power: 0, turn: 1, thrust: 1, evasion: 0, jumpFuel: 1, boarding: 1, casualty: 1, moraleRegen: 0, scan: 1, tradeMargin: 1, storageFee: 1 };
+export const NO_FX: Readonly<CrewFx> = { aim: 1, reload: 1, repair: 1, heat: 0, power: 0, turn: 1, thrust: 1, evasion: 0, jumpFuel: 1, boarding: 1, casualty: 1, moraleRegen: 0, scan: 1, tradeMargin: 1 };
 
 const TRAIT = Object.fromEntries(CREW_TRAITS.map(t => [t.id, t]));
 /** One crew member's effective strength: skill, scaled by traits and by morale (0.75 at morale 0, 1.1 at 100). */
@@ -101,9 +110,7 @@ export function crewFx(aboard: ReadonlyArray<Pick<CrewMember, 'role' | 'skill' |
     boarding: 1 + cap(s.marine * 0.08, 1),
     casualty: 1 - cap(s.medic * 0.05, 0.6), moraleRegen: cap(s.medic * 0.1, 1.5),
     scan: 1 + cap(s.scientist * 0.04, 0.5),
-    tradeMargin: 1 + cap(s.quartermaster * 0.008, 0.1), storageFee: 1 - cap(s.quartermaster * 0.05, 0.5),
+    tradeMargin: 1 + cap(s.quartermaster * 0.008, 0.1),
   };
 }
 
-/** Free storage capacity (units) of a site kind. */
-export const storageCap = (kind: string): number => STORAGE.capByKind[kind] ?? STORAGE.defaultCap;

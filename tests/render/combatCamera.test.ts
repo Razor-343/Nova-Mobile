@@ -1,6 +1,6 @@
 // ISL-71: framing camera, safe rect and reticle maths (pure functions).
 import { describe, it, expect } from 'vitest';
-import { frameCombat, fitRect, FIT_EXTENT_MIN, groundCam, pickFramingTarget, safeRect, shipPixels, MIN_SHIP_PX, BIAS_MAX } from '../../src/render/combatCamera';
+import { frameCombat, fitRect, FIT_EXTENT_MIN, groundCam, pickFramingTarget, safeRect, shipPixels, MIN_SHIP_PX, BIAS_MAX, BIAS_MIN, CAM_H_MIN, CAM_H_MAX } from '../../src/render/combatCamera';
 import { RETICLE_R, MIN_HULL_PX, hullMarkerPx, needsHullMarker, bracketSize, BRACKET_MIN, inFiringArc, reticleShape } from '../../src/ui/reticle';
 
 const VIEWS = {
@@ -12,11 +12,11 @@ const FOV = 48, LEN = 40;
 const RANGE = 12450, PICK_MAX = RANGE * 1.25;
 
 describe('ground camera model', () => {
-  it('project and unproject are inverses and the look-at point is mid-screen', () => {
+  it('project and unproject are inverses and the camera centre is mid-screen', () => {
     const cam = groundCam(120, -80, 500, FOV, 390, 844);
     const s = cam.project(300, 40)!, u = cam.unproject(s.x, s.y)!;
     expect(u.x).toBeCloseTo(300, 3); expect(u.z).toBeCloseTo(40, 3);
-    const c = cam.project(120, -80 - 0.06 * 500)!; expect(c.x).toBeCloseTo(195, 3); expect(c.y).toBeCloseTo(422, 3);
+    const c = cam.project(120, -80)!; expect(c.x).toBeCloseTo(195, 3); expect(c.y).toBeCloseTo(422, 3);
   });
 });
 
@@ -121,5 +121,23 @@ describe('reticle', () => {
     expect(inFiringArc(0, { x: 0, z: 0 }, { x: 100, z: 60 }, 0.25)).toBe(false);
     expect(inFiringArc(0, { x: 0, z: 0 }, { x: 100, z: 60 }, 0.6)).toBe(true);
     expect(inFiringArc(Math.PI - 0.1, { x: 0, z: 0 }, { x: -100, z: -10 }, 0.25)).toBe(true); // wraps across ±PI
+  });
+});
+
+describe('ship stays at the screen centre (ISL-140)', () => {
+  const SIZES: [number, number][] = [[390, 844], [844, 390], [1280, 800], [2552, 1351]];
+  it('projects a ship at the camera centre to the exact viewport centre at every height and size', () => {
+    for (const [W, H] of SIZES) for (const h of [CAM_H_MIN, 260, 1500, CAM_H_MAX]) for (const [x, z] of [[0, 0], [123456, -98765]]) {
+      const s = groundCam(x, z, h, 48, W, H).project(x, z)!;
+      expect(Math.abs(s.x - W / 2)).toBeLessThan(0.5); expect(Math.abs(s.y - H / 2)).toBeLessThan(0.5);
+    }
+  });
+  it('keeps the framed midpoint on the safe-rect centre when only the zoom bias changes', () => {
+    const safe = { l: 40, t: 40, r: 800, b: 350 }, base = { player: { x: 0, z: 0 }, target: { x: 300, z: -400 }, W: 844, H: 390, safe, fov: 48, shipLen: 20 };
+    for (const bias of [BIAS_MIN, 1, BIAS_MAX]) {
+      const r = frameCombat({ ...base, bias }), cam = groundCam(r.cx, r.cz, r.h, 48, 844, 390);
+      const a = cam.project(0, 0)!, b = cam.project(300, -400)!;
+      expect(Math.abs((a.x + b.x) / 2 - (safe.l + safe.r) / 2)).toBeLessThan(2); expect(Math.abs((a.y + b.y) / 2 - (safe.t + safe.b) / 2)).toBeLessThan(2);
+    }
   });
 });
