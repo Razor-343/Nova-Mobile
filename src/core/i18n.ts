@@ -76,7 +76,7 @@ addLocale('en', {
   'cmb.ammoTitle': 'Tap to load the next ammunition type on {mount}',
   'cmb.track.missile': 'MSL', 'cmb.track.torpedo': 'TORP', 'cmb.track.rocket': 'RKT', 'cmb.track.slug': 'SLUG',
   'cmb.ring.pd': 'Point-defence envelope', 'cmb.ring.gun': 'Gun envelope', 'cmb.ring.missile': 'Missile envelope', 'cmb.ring.threat': 'Hostile reach',
-  'hud.menu': 'Menu', 'hud.shake': 'SHAKE', 'hud.damageNumbers': 'DMG#', 'hud.shakeOn': 'Screen shake on', 'hud.shakeOff': 'Screen shake off', 'hud.dmgOn': 'Damage numbers on', 'hud.dmgOff': 'Damage numbers off', 'hud.incoming': 'Incoming missile',
+  'hud.menu': 'Menu', 'hud.controls': 'Controls: close the panel and show the flight buttons', 'hud.shake': 'SHAKE', 'hud.damageNumbers': 'DMG#', 'hud.shakeOn': 'Screen shake on', 'hud.shakeOff': 'Screen shake off', 'hud.dmgOn': 'Damage numbers on', 'hud.dmgOff': 'Damage numbers off', 'hud.incoming': 'Incoming missile',
   'hud.face': 'FACE', 'hud.faceOn': 'Face target: the nose follows the lead point', 'hud.faceOff': 'Face target off', 'hud.frame': 'FRAME', 'hud.frameOn': 'Combat framing on', 'hud.frameOff': 'Combat framing off', 'hud.zoomIn': 'Zoom in', 'hud.zoomOut': 'Zoom out',
   'hud.reticle': 'Ship ring: chevron = nose, circle = where you are drifting, cross = reverse drift, wedge = where guns can follow',
   // in-flight menu

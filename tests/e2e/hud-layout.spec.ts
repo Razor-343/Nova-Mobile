@@ -117,3 +117,61 @@ for (const vp of VIEWPORTS) for (const st of STATES) {
   });
 }
 // Drag/resize/persistence of the windows is covered in hud-windows.spec.ts.
+
+// ISL-143: phone density. At each phone size every panel (Contacts, Fleet orders, the context menu) is opened on its own, with the combat HUD and toasts present:
+// nothing overlaps, one panel at a time, every control is at least 44 px, the game keeps at least 35% of the screen, a portrait sheet starts at half height.
+const PHONES = [{ name: '390x844', width: 390, height: 844 }, { name: '360x780', width: 360, height: 780 }, { name: '844x390', width: 844, height: 390 }];
+const PANELS: { name: string; open: (page: Page) => Promise<void>; root: string }[] = [
+  { name: 'contacts', open: openContacts, root: '#clist' },
+  { name: 'fleet', open: openFleet, root: '#wingmenu' },
+  { name: 'menu', open: openMenu, root: '#radial' },
+];
+const TOUCH = '#btns button, #menu-btn, #radial button, #sens button, #fleet button, #wingmenu button, #clist button, .win-close, #tgt .tx';
+for (const vp of PHONES) for (const panel of PANELS) {
+  test(`HUD phone panel: ${panel.name} @ ${vp.name}`, async ({ hudPage: page }, info) => {
+    test.setTimeout(180_000);
+    const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+    await boot(page, vp);
+    await hireWingmen(page);
+    await ev(page, g => { const pl = g.world.player; for (let i = 0; i < 3; i++) g.world.arena.spawn('pirate', 'redwake', pl.x + 500 * Math.cos(i * 2.1), pl.z + 500 * Math.sin(i * 2.1)); g.world.cycleTarget(true); });
+    await page.waitForFunction(() => document.getElementById('hud')!.classList.contains('combat'), null, { timeout: 30000 });
+    await ev(page, g => { for (const m of ['Assist on', 'Target locked', 'Shield low']) g.world.on.toast(m); });
+    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    await page.screenshot({ path: info.outputPath(`before-${panel.name}-${vp.name}.png`) });
+    await panel.open(page);
+    await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+    await page.screenshot({ path: info.outputPath(`${panel.name}-${vp.name}.png`) });
+    const label = `${panel.name} @ ${vp.name}`;
+    let problems = await hudProblems(page, label, HUD_SELECTORS);
+    for (let i = 0; i < 40 && problems.length; i++) { await page.waitForTimeout(250); problems = await hudProblems(page, label, HUD_SELECTORS); }
+    expect(problems, problems.join('\n')).toEqual([]);
+    const m = await page.evaluate(({ touch, root }) => {
+      const shown = (e: Element) => { const r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false; for (let n: Element | null = e; n; n = n.parentElement) { const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') return false; } return true; };
+      const open = ['#clist', '#wingmenu', '#menu.open #radial'].filter(s => { const e = document.querySelector(s); return !!e && shown(e); });
+      const small = [...document.querySelectorAll(touch)].filter(shown).map(e => ({ n: (e.id ? '#' + e.id : e.tagName.toLowerCase() + '.' + [...e.classList].join('.')), r: e.getBoundingClientRect() }))
+        .filter(x => Math.min(x.r.width, x.r.height) < 43.5).map(x => `${x.n} ${x.r.width.toFixed(1)}x${x.r.height.toFixed(1)}`);
+      // Share of the screen not under the open panel, the status block or the dock/rails, sampled on a 10 px grid.
+      const cover = [root, '#lcol', '#btns', '#radar'].map(s => document.querySelector(s)).filter((e): e is Element => !!e && shown(e)).map(e => e.getBoundingClientRect());
+      let free = 0, n = 0;
+      for (let x = 5; x < innerWidth; x += 10) for (let y = 5; y < innerHeight; y += 10) { n++; if (!cover.some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) free++; }
+      const rr = document.querySelector(root)!.getBoundingClientRect();
+      return { open, small, game: free / n, panelH: rr.height, panelW: rr.width };
+    }, { touch: TOUCH, root: panel.root });
+    expect(m.open, 'one panel at a time').toEqual([panel.root === '#radial' ? '#menu.open #radial' : panel.root]);
+    expect(m.small, 'touch targets under 44 px').toEqual([]);
+    expect(m.game, 'share of the screen that still shows the game').toBeGreaterThanOrEqual(0.35);
+    if (panel.root !== '#radial' && vp.height > vp.width) expect(m.panelH).toBeGreaterThanOrEqual(vp.height * 0.5 - 1);
+    expect(errors).toEqual([]);
+  });
+}
+// One panel at a time on phones: opening a second panel closes the first.
+for (const vp of PHONES) {
+  test(`HUD phone panel: opening another panel closes the first @ ${vp.name}`, async ({ hudPage: page }) => {
+    test.setTimeout(180_000);
+    await boot(page, vp);
+    await openContacts(page); await openFleet(page);
+    await expect(page.locator('#clist')).toBeHidden(); await expect(page.locator('#wingmenu.open')).toBeVisible();
+    await openMenu(page); await expect(page.locator('#wingmenu.open')).toHaveCount(0);
+    await openContacts(page); await expect(page.locator('#menu.open')).toHaveCount(0);
+  });
+}

@@ -143,21 +143,41 @@ test('touch: dragging a window title with a finger moves the window and does not
   } finally { await ctx.close(); }
 });
 
-test.describe('phone: windows dock as sheets', () => {
-  for (const vp of [{ width: 390, height: 844 }, { width: 844, height: 390, narrow: true }]) {
-    if (vp.narrow) continue; // 844x390 is wide enough to float: only portrait / <600px dock
-    test(`sheet at ${vp.width}x${vp.height}: full width in the free area, no free drag, resizable by height only`, async ({ page }) => {
-      await boot(page, vp); await openContacts(page);
-      const root = page.locator('[data-hud-window="contacts"]');
-      expect(await root.getAttribute('data-win-mode')).toBe('sheet');
-      const w0 = await win(page); expect(size(w0).w).toBeCloseTo(vp.width - 16, 0); expect(await overlapsFixed(page)).toEqual([]);
-      const t = await center(page, '[data-hud-window="contacts"] .win-title'); await drag(page, t, { x: t.x + 50, y: t.y - 120 });
-      const w1 = await win(page); expect(Math.abs(w1.rect!.l - w0.rect!.l)).toBeLessThan(1); expect(Math.abs(w1.rect!.t - w0.rect!.t)).toBeLessThan(1);
-      const g = await center(page, '[data-hud-window="contacts"] .win-grip'); await drag(page, g, { x: g.x + 90, y: g.y - 70 });
-      const w2 = await win(page); expect(size(w2).w).toBeCloseTo(size(w0).w, 0); expect(size(w2).h).toBeGreaterThanOrEqual(w2.min.h - 0.5);
-      expect(await overlapsFixed(page)).toEqual([]); expect(await noHorizontalScroll(page)).toEqual([]);
-    });
-  }
+test.describe('phone: windows dock as sheets (ISL-143)', () => {
+  test('portrait 390x844: a bottom sheet from half the screen, dragged by its title between half and the free height; one panel at a time', async ({ page }) => {
+    await boot(page, { width: 390, height: 844 }); await openContacts(page);
+    const root = page.locator('[data-hud-window="contacts"]');
+    expect(await root.getAttribute('data-win-mode')).toBe('sheet');
+    const w0 = await win(page); expect(size(w0).w).toBeCloseTo(390 - 16, 0); expect(size(w0).h).toBeGreaterThanOrEqual(844 * 0.5 - 1); expect(await overlapsFixed(page)).toEqual([]);
+    // drag the title up: the sheet grows upward (bottom edge stays), and its width and left edge stay
+    const t = await center(page, '[data-hud-window="contacts"] .win-title'); await drag(page, t, { x: t.x + 50, y: t.y - 120 });
+    const w1 = await win(page); expect(Math.abs(w1.rect!.l - w0.rect!.l)).toBeLessThan(1); expect(Math.abs(w1.rect!.b - w0.rect!.b)).toBeLessThan(1);
+    expect(size(w1).h).toBeGreaterThan(size(w0).h + 40); expect(size(w1).w).toBeCloseTo(size(w0).w, 0);
+    // drag far down: never below half the screen
+    const t2 = await center(page, '[data-hud-window="contacts"] .win-title'); await drag(page, t2, { x: t2.x, y: t2.y + 700 });
+    const w2 = await win(page); expect(size(w2).h).toBeGreaterThanOrEqual(844 * 0.5 - 1); expect(size(w2).h).toBeLessThan(size(w1).h);
+    // drag far up: never taller than the free area under the status block
+    const t3 = await center(page, '[data-hud-window="contacts"] .win-title'); await drag(page, t3, { x: t3.x, y: 0 });
+    const w3 = await win(page); expect(size(w3).h).toBeGreaterThan(size(w1).h); expect(await overlapsFixed(page)).toEqual([]); expect(await noHorizontalScroll(page)).toEqual([]);
+    // one panel at a time: opening the context menu closes the sheet
+    await page.locator('#menu-btn').click(); await expect(page.locator('#menu.open')).toHaveCount(1); await expect(root).toBeHidden();
+    // and the dock: with a panel open the rails collapse into one button; tapping it closes the panel and brings the rails back
+    await openContacts(page); await expect(page.locator('#menu.open')).toHaveCount(0);
+    await expect(page.locator('#k-dock')).toBeVisible(); await expect(page.locator('#k-fire')).toBeHidden();
+    const d = (await page.locator('#k-dock').boundingBox())!; expect(Math.min(d.width, d.height)).toBeGreaterThanOrEqual(44);
+    await page.locator('#k-dock').click(); await expect(root).toBeHidden(); await expect(page.locator('#k-fire')).toBeVisible(); await expect(page.locator('#k-dock')).toBeHidden();
+  });
+  test('landscape 844x390: a side sheet on the right, fixed width, no drag; the game keeps well over a third of the screen', async ({ page }) => {
+    await boot(page, { width: 844, height: 390 }); await openContacts(page);
+    const root = page.locator('[data-hud-window="contacts"]');
+    expect(await root.getAttribute('data-win-mode')).toBe('side');
+    const w0 = await win(page); expect(size(w0).w).toBeLessThanOrEqual(844 * 0.5); expect(w0.rect!.r).toBeGreaterThan(844 - 16); expect(size(w0).h).toBeGreaterThan(390 - 24);
+    const t = await center(page, '[data-hud-window="contacts"] .win-title'); await drag(page, t, { x: t.x - 200, y: t.y + 50 });
+    const w1 = await win(page); expect(w1.rect).toEqual(w0.rect);
+    expect(await overlapsFixed(page)).toEqual([]); expect(await noHorizontalScroll(page)).toEqual([]);
+    await expect(page.locator('#radar')).toBeHidden(); await expect(page.locator('#k-dock')).toBeVisible();
+    const dock = (await page.locator('#k-dock').boundingBox())!; expect(dock.x + dock.width).toBeLessThan(w0.rect!.l);
+  });
   test('touch on the sheet title does not steer the ship', async ({ browser }) => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
     const page = await ctx.newPage();

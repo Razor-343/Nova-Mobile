@@ -308,5 +308,24 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .irow { display:flex; justify-content:space-between; gap:10px; padding:2px 0; font-size:13px; flex-wrap:wrap; } .irow span { color:var(--dim); } .irow b { text-align:right; }
 .card.hold { border-color:#ffc84a; } .card.warnbox { border-color:#6b4a22; } .card.warnbox .warn { font-size:12px; padding:2px 0; }
 
+/* ---------- Phone density (ISL-143) ----------
+   Phones (short side under 500 css px) show one panel at a time. Portrait: a bottom sheet from half the screen up to the free height, dragged by its title bar.
+   Landscape: a side sheet on the right (under half the width, so the game keeps over a third of the screen). While a panel is open the radar steps aside and the
+   button rails collapse into one dock button; tapping it closes the panel and brings the rails back. Every control is at least 44 px. */
+#btns #k-dock { display:none; }
+#hud[data-sheet] #radar { display:none; }
+#hud[data-sheet] #btns > :not(#k-dock) { display:none !important; }
+#hud[data-sheet] #btns #k-dock { display:inline-flex; width:48px; min-width:48px; height:48px; padding:0; border-radius:12px; justify-content:center; align-items:center; }
+#hud[data-sheet][data-orient="landscape"] #btns { right:auto; left:calc(10px + var(--sl)); align-items:flex-start; }
+.hud-win[data-phone] .win-title { min-height:44px; }
+.hud-win[data-phone][data-win-mode="sheet"] .win-title { cursor:ns-resize; }
+.hud-win[data-phone] .win-close, #clist[data-phone] .cx { width:44px; height:44px; }
+.hud-win[data-phone][data-win-mode="sheet"] .win-grip { top:0; bottom:auto; right:calc(50% - 32px); width:64px; height:20px; cursor:ns-resize; }
+.hud-win[data-win-mode="side"] .win-grip { display:none; }
+#clist[data-phone] .chip { height:44px; }
+.hud-win[data-phone] .wm-btn { min-height:44px; }
+#hud[data-phone] .fl-chip { width:44px; min-height:44px; }
+#hud[data-phone] #tgt .tx { width:44px; height:44px; }
+
 /* Test teardown (main.ts stop()): freeze everything the compositor would keep repainting on a software renderer. */
 .stopped *, .stopped *::before, .stopped *::after { animation:none !important; transition:none !important; backdrop-filter:none !important; }

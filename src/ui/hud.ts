@@ -21,7 +21,7 @@ import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
 import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
-import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, requestLayout, runLayout } from './layout/manager';
+import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, requestLayout, runLayout, closePhoneWindows, onWindowOpened } from './layout/manager';
 import { clamp as clampN } from './layout/geometry';
 import { KM_PER_GU, distanceReadout, formatSpeed, hudDistance } from '../sim/game/scale';
 import type { Zone } from '../sim/game/systemGen';
@@ -74,6 +74,7 @@ export function initHud(world: World) {
     <div id="wclip"><svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-hull" d="M0 -.5L.36 .5L0 .28L-.36 .5Z"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg></div><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
+      <button id="k-dock" data-h="dock" aria-label="${i18n('hud.controls')}" title="${i18n('hud.controls')}">${icon('controls', 'ic lg')}</button>
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
       <div class="rowb"><button class="zb" data-h="zoomin" aria-label="${i18n('hud.zoomIn')}">${icon('plus')}</button><button class="zb" data-h="zoomout" aria-label="${i18n('hud.zoomOut')}">${icon('minus')}</button><button class="fc" data-h="face" id="k-face" aria-pressed="false">${i18n('hud.face')}</button><button class="nc" data-h="auto" id="k-auto">${icon('auto')}${i18n('hud.auto')}</button><button class="nc" data-h="cruise" id="k-cruise">${icon('cruise')}${i18n('hud.cruise')}</button></div>
       <div class="rowb"><button data-h="assist" id="k-assist" class="on">${i18n('hud.assist')}</button><button data-h="target" class="mid">${icon('target')}<span>${i18n('hud.target')}</span></button><button id="k-msl" class="mid">${icon('missile')}<span>${i18n('hud.missile')}</span></button><button id="k-fire" class="fire">${icon('fire')}<span>${i18n('hud.fire')}</span></button></div>
@@ -101,7 +102,7 @@ export function initHud(world: World) {
     zoomin: () => w.zoomBy(0.7), zoomout: () => w.zoomBy(1.4),
     face: () => { w.face = !w.face; syncToggles(); app.toast(i18n(w.face ? 'hud.faceOn' : 'hud.faceOff')); },
     frame: () => { w.setFeel({ combatFraming: !w.feel.combatFraming }); syncToggles(); app.toast(i18n(w.feel.combatFraming ? 'hud.frameOn' : 'hud.frameOff')); },
-    untarget: tap_untarget, auto: toggleAuto, cruise: toggleCruise, assist: toggleAssist, target: () => w.cycleTarget(),
+    dock: closePhoneWindows, untarget: tap_untarget, auto: toggleAuto, cruise: toggleCruise, assist: toggleAssist, target: () => w.cycleTarget(),
   };
   $('hud').addEventListener('click', e => { const el = (e.target as HTMLElement).closest('[data-h]') as HTMLElement; if (el) tap[el.dataset.h!](); });
   $('radar').addEventListener('click', systemScreen);
@@ -131,7 +132,7 @@ export function initHud(world: World) {
 /** Registers every HUD element with the layout system (ISL-72). Fixed clusters are anchored by CSS and reserve their rects; the rest are placed
  *  into the free space, in priority order. New HUD elements join here: registerFixed for a corner cluster, registerFloat for anything movable. */
 function initHudLayout() {
-  initLayout($('hud'));
+  initLayout($('hud')); onWindowOpened(closeRadial); // phones: one panel at a time
   registerFixed($('lcol'), 'status', 'top-left');
   registerFixed($('radar'), 'radar', 'top-right'); registerFixed($('btns'), 'buttons', 'bottom-right');
   registerObstacle(document.getElementById('rt-ring') as unknown as SVGElement, 'reticle'); registerObstacle($('bracket'), 'bracket'); // world-anchored: reserved, never moved
@@ -247,6 +248,7 @@ function initKeys() {
 }
 
 function setRadial(open: boolean) {
+  if (open) closePhoneWindows(); // phones: one panel at a time
   $('menu').classList.toggle('open', open); requestLayout(); $('menu-btn').setAttribute('aria-expanded', String(open)); $('radial').setAttribute('aria-hidden', String(!open));
   $('radial').querySelectorAll('button').forEach(b => b.setAttribute('tabindex', open ? '0' : '-1'));
 }

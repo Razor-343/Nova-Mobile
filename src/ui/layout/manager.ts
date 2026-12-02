@@ -2,7 +2,7 @@
 // every layout pass measures them, runs the pure solver (engine.ts) and writes the result back. See docs/hud-layout.md.
 import { Rect, rectOf, clamp } from './geometry';
 import { Anchor, SizeOption } from './place';
-import { Insets, LayoutInput, WindowItem, GAP, computeLayoutSoft, isSheetMode, usableArea } from './engine';
+import { Insets, LayoutInput, WindowItem, GAP, computeLayoutSoft, isPhone, isSheetMode, usableArea } from './engine';
 import { HUD_LAYOUT_KEY, StoredLayout, clampWindow, parseStored, resizeFrom, serializeStored, wantedFor, windowMin, withWindow } from './windows';
 
 export type Region = 'top-left' | 'top-right' | 'top-center' | 'bottom-left' | 'bottom-right' | 'lane' | 'window';
@@ -12,7 +12,7 @@ interface Late { id: string; domId: string; region: Region; anchor: Anchor; opts
 const late: Late[] = [];
 interface FixedReg extends Base { kind: 'fixed'; }
 interface ObstacleReg { id: string; el: HTMLElement | SVGElement; }
-interface FloatReg extends Base { kind: 'float'; anchor: Anchor; /** Widths to try, widest first; default is the element's own CSS width. */ widths?: number[]; /** Fixed box (lane): used as is, not measured. */ box?: (vw: number, vh: number) => { w: number; h: number; minH?: number }; dx?: number; dy?: number; /** Element whose height is elastic: the float may shrink until only ELASTIC_KEEP px of it remain (it then scrolls). */ elastic?: HTMLElement; /** Prefer the spot just under the fixed element with this id. */ below?: string; }
+interface FloatReg extends Base { kind: 'float'; anchor: Anchor; /** Widths to try, widest first; default is the element's own CSS width. */ widths?: number[]; /** Fixed box (lane): used as is, not measured. */ box?: (vw: number, vh: number) => { w: number; h: number; minW?: number; minH?: number }; dx?: number; dy?: number; /** Element whose height is elastic: the float may shrink until only ELASTIC_KEEP px of it remain (it then scrolls). */ elastic?: HTMLElement; /** Prefer the spot just under the fixed element with this id. */ below?: string; }
 export interface WindowOptions {
   id: string; title: string; root: HTMLElement; titleBar: HTMLElement; body: HTMLElement; closeBtn: HTMLElement;
   /** Starting size and anchor before the player has moved or resized it. */
@@ -21,7 +21,7 @@ export interface WindowOptions {
   floorW: number; rowH: number; minRows: number;
   onClose: () => void;
 }
-interface WinReg { id: string; o: WindowOptions; grip: HTMLElement; front: number; min: { w: number; h: number }; shown: boolean; }
+interface WinReg { id: string; o: WindowOptions; grip: HTMLElement; front: number; min: { w: number; h: number }; shown: boolean; /** Phone portrait: least sheet height (half the screen). */ snapLo: number; }
 
 /** An elastic body keeps at least this much height (it scrolls vertically) before the float counts as cramped. */
 const ELASTIC_KEEP = 56;
@@ -76,7 +76,7 @@ export function registerWindow(o: WindowOptions): void {
   o.titleBar.classList.add('win-title'); o.body.classList.add('win-body'); o.closeBtn.classList.add('win-close');
   o.closeBtn.setAttribute('aria-label', `Close ${o.title}`); o.closeBtn.setAttribute('type', 'button');
   const grip = document.createElement('div'); grip.className = 'win-grip'; grip.setAttribute('aria-hidden', 'true'); root.appendChild(grip);
-  const reg: WinReg = { id: o.id, o, grip, front: frontSeq++, min: { w: o.floorW, h: 120 }, shown: false };
+  const reg: WinReg = { id: o.id, o, grip, front: frontSeq++, min: { w: o.floorW, h: 120 }, shown: false, snapLo: 0 };
   wins.push(reg);
   o.closeBtn.addEventListener('click', e => { e.stopPropagation(); o.onClose(); });
   root.addEventListener('pointerdown', () => bringToFront(reg), true);
@@ -90,17 +90,22 @@ function bringToFront(w: WinReg) { if (w.front === frontSeq - 1) return; w.front
 
 function dragHandlers(w: WinReg) {
   const { root, titleBar } = w.o;
-  let mode: 'move' | 'size' | null = null, sx = 0, sy = 0, start = { x: 0, y: 0, w: 0, h: 0 }, pid = -1, cap: HTMLElement | null = null;
+  let mode: 'move' | 'size' | null = null, sx = 0, sy = 0, start = { x: 0, y: 0, w: 0, h: 0 }, pid = -1, cap: HTMLElement | null = null, fromTop = false;
   const begin = (m: 'move' | 'size', target: HTMLElement) => (e: PointerEvent) => {
-    if (e.button > 0 || (m === 'move' && root.dataset.winMode === 'sheet') || (e.target as HTMLElement).closest('.win-close')) return;
+    const wm = root.dataset.winMode;
+    if (e.button > 0 || (m === 'move' && wm === 'side') || (m === 'size' && wm === 'side') || (e.target as HTMLElement).closest('.win-close')) return;
     const p = lastPlaced[w.id]; if (!p) return;
-    mode = m; pid = e.pointerId; sx = e.clientX; sy = e.clientY; start = { x: p.l, y: p.t, w: p.w, h: p.h }; cap = target;
+    // A phone portrait sheet is dragged by its title bar or top handle: the bottom edge stays, the top edge follows the finger (height only).
+    fromTop = wm === 'sheet' && root.dataset.phone === '1';
+    if (wm === 'sheet' && !fromTop && m === 'move') return;
+    mode = fromTop ? 'size' : m; pid = e.pointerId; sx = e.clientX; sy = e.clientY; start = { x: p.l, y: p.t, w: p.w, h: p.h }; cap = target;
     target.setPointerCapture(e.pointerId); e.preventDefault(); e.stopPropagation(); root.classList.add('dragging');
   };
   const move = (e: PointerEvent) => {
     if (!mode || e.pointerId !== pid) return;
     const dx = e.clientX - sx, dy = e.clientY - sy;
     if (mode === 'move') live.set(w.id, { ...start, x: start.x + dx, y: start.y + dy });
+    else if (fromTop) { const h = clamp(start.h - dy, Math.min(w.snapLo, lastBounds.b - lastBounds.t), lastBounds.b - lastBounds.t); live.set(w.id, { x: start.x, y: start.y + start.h - h, w: start.w, h }); }
     else { const s = resizeFrom(start, dx, dy, w.min, lastBounds, root.dataset.winMode === 'sheet'); live.set(w.id, { x: start.x, y: start.y, w: s.w, h: s.h }); }
     runLayout();
   };
@@ -152,12 +157,34 @@ function measureWindow(w: WinReg, vw: number, vh: number, area: Rect) {
   void vw; void vh;
 }
 
+const phoneNow = () => isPhone(window.innerWidth, window.innerHeight);
+let exclusive: () => void = () => { };
+/** Phones show one panel at a time: `f` closes the panels that are not windows (the radial menu) when a window opens. */
+export function onWindowOpened(f: () => void): void { exclusive = f; }
+/** Closes every open window on a phone (a panel that is about to open, or the dock, wants the screen to itself). */
+export function closePhoneWindows(): void { if (!phoneNow()) return; for (const w of wins) if (visible(w.o.root)) w.o.onClose(); requestLayout(); }
+/** One panel at a time on phones: the window that has just opened (else the front-most) stays, the rest close. */
+function enforceOnePanel(): void {
+  const open = wins.filter(w => visible(w.o.root));
+  const fresh = open.filter(w => !w.shown);
+  if (fresh.length) exclusive();
+  if (open.length < 2) return;
+  const keep = fresh.length ? fresh[fresh.length - 1] : open.reduce((a, b) => (b.front > a.front ? b : a));
+  for (const w of open) if (w !== keep) w.o.onClose();
+}
+const flag = (el: HTMLElement, k: string, on: boolean) => { if (on) { if (el.dataset[k] !== '1') el.dataset[k] = '1'; } else if (k in el.dataset) delete el.dataset[k]; };
+
 export function runLayout(): void {
   if (!hud) return;
   for (let i = late.length - 1; i >= 0; i--) { const l = late[i], el = document.getElementById(l.domId); if (el) { late.splice(i, 1); registerFloat(el, l.id, l.region, l.anchor, l.opts); } }
   const vw = window.innerWidth, vh = window.innerHeight;
   if (!visible(hud)) return;
   const inset = insets(), area = usableArea({ w: vw, h: vh, inset });
+  // Phone state first, because it changes what the fixed clusters measure: with a panel open the rails collapse into the dock and the radar steps aside.
+  const phone = isPhone(vw, vh), portrait = vh > vw;
+  if (phone) enforceOnePanel();
+  flag(hud, 'phone', phone); hud.dataset.orient = portrait ? 'portrait' : 'landscape';
+  flag(hud, 'sheet', phone && wins.some(w => visible(w.o.root)));
   // 1. fixed clusters (measured where CSS put them)
   const fixedItems = fixed.filter(f => visible(f.el)).map(f => { const r = f.el.getBoundingClientRect(); return { id: f.id, rect: { l: r.left, t: r.top, r: r.right, b: r.bottom } }; });
   const obstacleItems = obstacles.filter(o => o.el.getClientRects().length > 0).map(o => {
@@ -170,7 +197,7 @@ export function runLayout(): void {
   for (const f of floats) {
     if (!visible(f.el) && !f.box) { if (f.el.dataset.placed) { delete f.el.dataset.placed; } continue; }
     let sizes: SizeOption[];
-    if (f.box) { const b = f.box(vw, vh); sizes = [{ w: b.w, h: b.h, minH: b.minH }]; }
+    if (f.box) { const b = f.box(vw, vh); sizes = [{ w: b.w, h: b.h, minW: b.minW, minH: b.minH }]; }
     else {
       f.el.style.height = ''; f.el.style.maxHeight = ''; const widths = f.widths ?? [0];
       sizes = widths.map(w => { f.el.style.width = w ? Math.min(w, area.r - area.l) + 'px' : ''; return { w: f.el.offsetWidth, h: f.el.offsetHeight, minH: f.elastic ? Math.max(1, f.el.offsetHeight - Math.max(0, f.elastic.offsetHeight - ELASTIC_KEEP)) : undefined }; });
@@ -179,18 +206,19 @@ export function runLayout(): void {
     shown.push(f); floatItems.push({ id: f.id, anchor: f.anchor, sizes, dx: f.dx, dy: f.dy, late: f.region === 'lane', at: under ? { x: under.rect.l, y: under.rect.b + GAP } : undefined });
   }
   // 3. windows
-  const sheet = isSheetMode(vw, vh);
+  const sheet = isSheetMode(vw, vh), winMode = phone ? (portrait ? 'sheet' : 'side') : sheet ? 'sheet' : 'float';
   const winItems: WindowItem[] = [], open: WinReg[] = [];
   for (const w of wins) {
     const { root } = w.o; if (!visible(root)) { delete root.dataset.placed; w.shown = false; continue; }
     if (!w.shown) { w.shown = true; w.front = frontSeq++; } // a window that has just opened comes to the front
-    root.dataset.winMode = sheet ? 'sheet' : 'float';
+    root.dataset.winMode = winMode; flag(root, 'phone', phone);
     measureWindow(w, vw, vh, area);
+    w.snapLo = phone && portrait ? Math.round(vh * 0.5) : 0;
     const wanted = live.get(w.id) ?? wantedFor(stored, vw, vh, w.id);
     open.push(w);
-    winItems.push({ id: w.id, mode: sheet ? 'sheet' : 'float', wanted: wanted ? clampWindow(wanted, w.min, area) : null, anchor: w.o.anchor, size: w.o.size, min: w.min, front: w.front });
+    winItems.push({ id: w.id, mode: winMode, snapH: phone && portrait ? w.snapLo : undefined, wanted: wanted ? clampWindow(wanted, w.min, area) : null, anchor: w.o.anchor, size: w.o.size, min: w.min, front: w.front });
   }
-  const input: LayoutInput = { viewport: { w: vw, h: vh, inset }, fixed: fixedItems, floats: floatItems, windows: winItems };
+  const input: LayoutInput = { viewport: { w: vw, h: vh, inset }, fixed: fixedItems, floats: floatItems, windows: winItems, phone };
   // Moving obstacles are soft: tiers that would squeeze some element out altogether (a small screen) are skipped (see computeLayoutSoft).
   const res = computeLayoutSoft(input, obstacleItems);
   lastBounds = res.bounds;
