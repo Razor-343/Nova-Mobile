@@ -54,9 +54,15 @@ test('supercruise leg and a sub-light long haul: a safe-hold contact each, arriv
   await expect(page.locator('#overlay')).toContainText('Interstellar');
   await expect(page.locator('#overlay')).toContainText('Legs');
   await page.screenshot({ path: `${SHOTS}/supercruise-plan.png` });
+  // ISL-145: the planner sets the flown drive's target; the spool itself is covered by gates-drive.spec.ts, so depart as it does when full.
   await page.locator('#overlay [data-a="istlgo"]').click();
-  await expect(page.locator('#overlay')).toContainText('Interstellar drive'); // the trip view
-  await expect(page.locator('#overlay')).toContainText('Arrives in');
+  expect(await page.evaluate((id) => { const t = (window as any).__game.world.drive.target; return t?.k === 'sys' && t.id === id; }, t1!.id)).toBe(true);
+  expect(await page.evaluate(async (id) => {
+    const I = await import('/src/sim/game/interstellar.ts'); const a = (window as any).__game.world.arena;
+    const r = I.depart(I.quote('supercruise', { k: 'sys', id }, a.zoneAt(a.player.x, a.player.z), undefined, true), true); a.drive.setTarget(null); return r.ok;
+  }, t1!.id)).toBe(true);
+  await expect(page.locator('#bubble-info')).toContainText('Interstellar drive'); // the drive bubble
+  await expect(page.locator('#bubble-info')).toContainText('arrives in');
   await page.screenshot({ path: `${SHOTS}/supercruise-underway.png` });
   // The app is "closed" until the contact is reached: the trip stops in a safe hold and waits.
   const c1 = await page.evaluate(async () => { const P = (window as any).__game.P(); const c = P.trip.contacts[0]; return { at: c.at, start: P.trip.start }; });
