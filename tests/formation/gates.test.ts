@@ -105,6 +105,19 @@ describe('jumps happen at gates (AC4)', () => {
     a.startJump(); expect(a.jumping).toBe(0); expect(a.autopilot).toBe(true); expect(a.nav?.id).toBe(gate.id);
     expect(a.context.label === 'GATE' || a.context.label === '').toBe(true);
   });
+  it('real layout: the autopilot flies into every gate of the first systems, even where a planet, moon or belt is the nearest body', () => {
+    // A gate stands on its star; near one the ship rides in the star's frame, or the gate would sweep past at the nearest body's orbital speed.
+    newPlayer('Gate', 0, 'real'); P.fuel = 50; const missed: string[] = [];
+    for (let sys = 0; sys < 10; sys++) for (let k = 0; ; k++) {
+      P.sys = sys; const a = arenaAt(sys), gate = a.gates[k]; if (!gate) break;
+      P.routeTo = gate.to; const st = a.det.bodies[0], at = a.gatePos(gate), d = Math.hypot(at.x - st.x, at.z - st.z);
+      a.player.x = at.x + (at.x - st.x) / d * GATE_CAPTURE_GU * 3; a.player.z = at.z + (at.z - st.z) / d * GATE_CAPTURE_GU * 3; a.player.vx = a.player.vz = 0;
+      a.step(SIM_DT); a.startJump();
+      let i = 0; for (; i < 1500 && a.jumping <= 0 && P.sys === sys; i++) a.step(SIM_DT);
+      if (a.jumping <= 0 && P.sys === sys) missed.push(`${sys}:${gate.name}`);
+    }
+    expect(missed).toEqual([]);
+  });
   it('a gate needs fuel to pass', () => {
     newPlayer('Gate', 0, 'legacy'); P.fuel = 0; const a = arenaAt(0), gate = a.gates[0], at = a.gatePos(gate);
     a.player.x = at.x; a.player.z = at.z; a.step(SIM_DT); expect(a.jumping).toBe(0); expect(P.sys).toBe(0);

@@ -27,7 +27,7 @@ import { pickHull, pickDestination, acquireTarget, combatStrength, pirateGrade, 
 import { securityOf, bandOf, BAND_INDEX, ambushChanceOf, preplacedMeanOf } from './security';
 import { SECURITY } from '../../content/data/security';
 import { nextHop as routeNextHop, jumpLimitFor } from './navigation';
-import { GATE_CAPTURE_GU, arrivalPoint, gatesOf, type SysGate } from './jumpGates';
+import { GATE_CAPTURE_GU, GATE_FRAME_GU, arrivalPoint, gatesOf, type SysGate } from './jumpGates';
 import { JUMPGATE } from '../../content/data/jumpgates';
 import { DriveBubble, DriveSpool, type DriveCtx } from './arenaDrive';
 import type { Zone } from './interstellar';
@@ -317,7 +317,7 @@ export class Arena {
         : arrivalPoint(det, { x: sys.x + Math.cos(this.rng.range(0, TAU)), y: sys.y + Math.sin(this.rng.range(0, TAU)) }, false);
       p.x = star.x + ap.x; p.z = star.z + ap.z; p.rot = ap.rot; p.vx = Math.cos(p.rot) * st.speed; p.vz = Math.sin(p.rot) * st.speed;
     }
-    if (this.real) { this.real.updateFrame(p.x, p.z); this.real.place(galaxyNow()); this.shiftAll(-p.x, -p.z); }
+    if (this.real) { this.real.updateFrame(p.x, p.z, this.gateFrame(p.x, p.z)); this.real.place(galaxyNow()); this.shiftAll(-p.x, -p.z); }
     this.spawnWingmen();
     spawnStory(this); // first: required campaign ships must not lose their slots to ambient traffic
     this.populate();
@@ -486,6 +486,11 @@ export class Arena {
     bus.emit('jumpStart', {}); this.jumpWasEngaged = false;
     this.jumpTo = g.to; this.jumping = JUMPGATE.openS; this.autopilot = false; this.cruise = false; this.real?.stop(); this.drive.stop();
     this.on.toast(`Entering the ${g.name}`);
+  }
+  /** The frame to hold at (x, z): the star (body 0, which the gates stand on) within GATE_FRAME_GU of a gate, else -1 (the nearest body). */
+  private gateFrame(x: number, z: number): number {
+    for (const g of this.gates) { const at = this.gatePos(g); if ((at.x - x) ** 2 + (at.z - z) ** 2 < GATE_FRAME_GU * GATE_FRAME_GU) return 0; }
+    return -1;
   }
   /** The gate whose capture range holds (x, z), if any. */
   private gateAt(x: number, z: number): SysGate | null {
@@ -741,7 +746,7 @@ export class Arena {
       // Formation wingmen cruise with you.
       for (const s of this.ships) if (s.wing && s !== p && !s.dead) { const w = s.body; w.x += dx; w.px += dx; w.y += dz; w.py += dz; s.wing.hx += dx; s.wing.hz += dz; }
     }
-    rs.updateFrame(p.x, p.z);
+    rs.updateFrame(p.x, p.z, this.gateFrame(p.x, p.z));
     if (p.x * p.x + p.z * p.z > REBASE_GU * REBASE_GU) this.shiftAll(-p.x, -p.z);
     for (const s of this.ships) {
       if (s.isPlayer || s.wing || s.dead || s.story || s.missionId || (s.law && s.hunt)) continue;

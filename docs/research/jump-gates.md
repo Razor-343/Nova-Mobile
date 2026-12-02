@@ -37,6 +37,8 @@ Each gate of a link stands at its system's edge **on the bearing toward the syst
 
 A gate is a ring `ringKm` (3 km) across; a ship that flies within `captureKm` (4 km) of its centre is taken, and the gate opens in `openS` (1.5 s). The jump costs the drive's fuel as before. A ship arriving through a gate appears just inside the ring of the gate that links back, facing into the system.
 
+Gates stand still relative to their star. In the real layout a ship rides in the frame of the body nearest it, so within `frameKm` (100 km) of a gate it rides in the star's frame instead: otherwise a gate near a planet, moon or belt would sweep past at that body's orbital speed (tens of km/s) and neither the autopilot nor a pilot could fly into it.
+
 ## Gameplay rules
 
 - Jumps to other systems only happen at gates: fly into the gate. The JUMP button sets a course for the gate to the next system of the route; the route autopilot flies into each gate in turn.

@@ -64,6 +64,8 @@ export const gateTo = (det: SysDetail, to: number): SysGate | null => gatesOf(de
 /** Ring radius and capture range of a gate, game units. */
 export const GATE_RING_GU = kmToGu(J.ringKm);
 export const GATE_CAPTURE_GU = kmToGu(J.captureKm);
+/** Within this range of a gate (game units) a ship rides in the star's frame, the frame the gates stand in. */
+export const GATE_FRAME_GU = kmToGu(J.frameKm);
 
 /**
  * Where a ship arriving from `from` appears (relative to the star) and the way it faces. At the gate that links back to `from`, just inside

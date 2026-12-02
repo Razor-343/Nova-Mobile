@@ -46,6 +46,9 @@ export const JUMPGATE = {
   /** Ring radius and capture range of a gate, km: a ship that flies within captureKm of the ring's centre is taken. */
   ringKm: 3,
   captureKm: 4,
+  /** Within frameKm of a gate a ship rides in its star's frame (real layout), the frame the gates stand in: a gate holds still as the ship flies in
+   *  instead of sweeping past at the orbital speed of whatever planet, moon or belt happens to be nearest. */
+  frameKm: 100,
   /** Seconds the gate takes to open once a ship is captured. */
   openS: 1.5,
 };
