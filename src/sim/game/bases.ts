@@ -25,6 +25,8 @@ import { pushNews } from './news';
 import { Holding, BaseModuleState } from './baseTypes';
 import { applyWarEffort, claimants, systemOwner } from './war';
 import { storageCapOf, storageUsed, storeAt } from './assets';
+import { isGateModule, GATE } from '../../content/data/gateways';
+import { gateModule, siteCheck, unlicensed } from './gateSite';
 
 export type Result = { ok: boolean; msg: string };
 /** Why a credit price cannot be paid: how much is missing and what the price is, or '' when `credits` covers it (ISL-119). */
@@ -202,6 +204,10 @@ export function orderBlock(h: Holding, id: BaseModuleId): string {
   const d = BASE_MODULE[id]; if (!d) return 'Unknown module.';
   if (d.where !== 'both' && d.where !== h.kind) return h.kind === 'outpost' ? 'Station modules need a station: upgrade the outpost first.' : 'That is an outpost structure.';
   if (h.modules.length >= moduleLimit(h)) return `A ${h.kind} holds at most ${moduleLimit(h)} modules.`;
+  if (isGateModule(id)) { // ISL-67: one gate per station, on a legal site
+    if (gateModule(h)) return 'This station already has a gate.';
+    const site = siteCheck(h); if (!site.ok) return site.why;
+  }
   if (d.limit && h.modules.filter(m => m.id === id).length >= d.limit) return `${d.name}: only ${d.limit} per ${h.kind}.`;
   if (h.kind === 'station' && id !== 'core' && !hasModule(h, 'core')) return 'Build the station core first.';
   return shortfallText(d.cost, P.credits);
@@ -285,8 +291,8 @@ function holdingDay(h: Holding, day: number): void {
   // --- repairs: a damaged module is back after its downtime
   for (const m of h.modules) if (m.downUntil && m.downUntil <= day) { m.downUntil = 0; notes.push(`${def(m).name} repaired`); }
   // --- upkeep (a credit sink): unpaid, the holding idles for the day
-  const upkeep = upkeepOf(h); let paid = true;
-  if (upkeep > 0) { if (P.credits >= upkeep) spend(upkeep); else { paid = false; notes.push('upkeep unpaid: idle'); } }
+  const upkeep = upkeepOf(h); let paid = true; delete h.idle;
+  if (upkeep > 0) { if (P.credits >= upkeep) spend(upkeep); else { paid = false; h.idle = true; notes.push('upkeep unpaid: idle'); } }
   const body = findBody(h.body);
   if (paid && body) {
     const siege = day < h.besiegedUntil ? BASE_RULES.siegeProduction : 1;
@@ -336,6 +342,7 @@ export function raidChance(h: Holding, day: number = gameDay()): number {
   let c = RAID.base + sys.danger * RAID.dangerMul + stockValue(h) * RAID.richMul;
   if (FACTION[systemOwner(h.sys)]?.pirate) c *= RAID.pirateMul;
   for (const r of runStates(h, day)) if (r.running && def(r.mod).warning) c *= def(r.mod).warning!;
+  if (unlicensed(h)) c *= GATE.unlicensedRaid; // an unlicensed gate in faction space is hostile (D4)
   return clamp(c, 0, 0.5);
 }
 function raidCheck(h: Holding, day: number, notes: string[]): void {

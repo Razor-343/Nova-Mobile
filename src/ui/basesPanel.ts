@@ -15,6 +15,7 @@ import { findBody } from '../sim/game/galaxy';
 import { Holding } from '../sim/game/baseTypes';
 import { cr, esc } from '../core/util';
 import { bar, btn } from './widgets';
+import { gateView } from './gatewayPanel';
 import { keyModuleOf, nextSteps } from './holdingSteps';
 
 const matText = (m: Record<string, number>): string => Object.keys(m).map(k => `${m[k]} t ${COMMODITY[k].name}`).join(', ') || 'none';
@@ -88,6 +89,8 @@ export function holdingView(site: Site): string {
     return `<div class="card site"><div><b>${esc(d.name)}</b> ${d.maxLevel > 1 ? `<span class="tag">level ${m.level}</span>` : ''} <span class="tag ${r.running ? '' : 'warn'}">${esc(status)}</span>
       <div class="dim">${esc(d.desc)}</div></div>${up ? btn(`Upgrade · ${cr(upgradeCostOf(m))}`, 'bupgrade', i, 'sm', upgradeBlock(h, i)) : ''}</div>`;
   }).join('') : '<p class="dim">Nothing built yet.</p>';
+
+  out += gateView(h);
 
   // convert
   if (h.kind === 'outpost') out += `<div class="card site"><div><b>Upgrade to a station</b><div class="dim">Needs ${BASE_RULES.upgradeNeeds} built structures. Stations take up to ${BASE_LIMITS.stationModules} modules, host a market and can be raided and besieged. You hold ${holdingLimitsText()}.</div></div>${btn(`Upgrade · ${cr(BASE_RULES.upgradeCost2)}`, 'bconvert', '', 'sm', convertBlock(h))}</div>`;

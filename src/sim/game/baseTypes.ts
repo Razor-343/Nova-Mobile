@@ -22,6 +22,8 @@ export interface Holding {
   sell: boolean;                    // the market sells surplus goods (not materials still needed) each day
   besiegedUntil: number;            // production is halved until this day
   raidsHeld: number; raidsLost: number;
+  /** Upkeep went unpaid on the latest day: the holding idles (not saved; the next tick finds it again). */
+  idle?: boolean;
   last: string;                     // result line of the latest day with news, shown on the holding's tab
 }
 

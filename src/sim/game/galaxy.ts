@@ -8,7 +8,7 @@ import { overlayHoldings } from './bases'; // the player's own sites (ISL-27)
 import { claimants, controlOf, systemOwner } from './war';
 import { isReal, onLayoutChange } from './layout';
 import { realSystemDetail } from './realSites';
-import { galaxySize, isScaled, lazyGalaxy, onGalaxyReset, routeScaled, sectorMood, sectorOf, setExtraSystems } from './galaxyScale';
+import { galaxySize, isFarRoute, estimateJumps, isScaled, lazyGalaxy, onGalaxyReset, routeScaled, sectorMood, sectorOf, setExtraSystems } from './galaxyScale';
 import { DARK } from '../../content/data/interstellar';
 import { darkSystem, moodSector } from './darkSystems';
 
@@ -197,11 +197,26 @@ export function weighted<T extends { w: number }>(r: RNG, arr: T[]): T {
   return arr[0];
 }
 
+/** Jumps from `from` to `to`: exact where `route` is, a straight-line estimate for far pairs of the largest galaxies (which are plotted in slices). */
+export function routeJumps(from: number, to: number): number {
+  if (from === to) return 0;
+  return isScaled(galaxySize()) && isFarRoute(from, to) ? estimateJumps(from, to) : route(from, to).length;
+}
+
 export function sysDist(a: Sys, b: Sys) { return Math.hypot(a.x - b.x, a.y - b.y); }
 
-/** Shortest route by number of jumps. Returns system ids excluding the start. */
+/**
+ * Shortest route by number of jumps, excluding the start. The route contract is the Technical Director's ruling in ISL-117
+ * (docs/galaxy-scale.md, "Route contract"):
+ *  - every hop is a lane, and a route is found whenever one exists (the galaxy is connected);
+ *  - routes between systems within 4 sectors of each other, and every route up to 10,000 systems, are exactly BFS-shortest;
+ *  - far routes in a 100,000 or 1,000,000-system galaxy are near-shortest: on sampled far pairs at least 90% are exactly shortest and the
+ *    worst is at most 1.05 times the BFS length (a sector-level chain, then exact A* in its corridor of ring 3; tests/world/galaxy-scale-large.test.ts).
+ * A far route cannot be had in one call (the work follows its length), so for those pairs this returns [] and callers use `planFor` (from
+ * galaxyScale), which plots in slices and reports `plotting` until the route is known, or `routeJumps` for a count.
+ */
 export function route(from: number, to: number): number[] {
-  if (isScaled(galaxySize())) return routeScaled(from, to);
+  if (isScaled(galaxySize())) return isFarRoute(from, to) ? [] : routeScaled(from, to);
   const g = galaxy(); const prev = new Map<number, number>([[from, -1]]); const q = [from];
   while (q.length) {
     const c = q.shift()!;

@@ -11,6 +11,7 @@ import { P, addCredits, logLine } from './state';
 import { pushNews } from './news';
 import { crewDay, jobsDay, storageDay } from './assets';
 import { basesDay } from './bases';
+import { gatesDay } from './gateways';
 import { settleJobs } from './jobs';
 import { warDay, warBulletin, applyWarEffort, claimants } from './war';
 import { eventsDay } from './worldEvents';
@@ -63,7 +64,7 @@ export function summarySkip(first: number, last: number): void {
   // offline rules charge them), so upkeep and production accrue at a bounded cost however long the haul.
   const days: number[] = [];
   for (let d = last; d >= first && days.length < TICK.catchUpCap; d--) if (!isAwayDay(d) || awayCharges(d)) days.push(d);
-  for (const d of days.reverse()) basesDay(d);
+  for (const d of days.reverse()) { basesDay(d); gatesDay(d); }
 }
 
 function tickDay(day: number): void {
@@ -75,6 +76,7 @@ function tickDay(day: number): void {
   storageDay(day);
   jobsDay(day);
   basesDay(day);
+  gatesDay(day);
   decayBounties();
   pruneDepth(day);
 }

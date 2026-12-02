@@ -2,20 +2,30 @@
 //
 // 180 systems is the original hand-tuned generator in galaxy.ts and is untouched, so existing seeds reproduce exactly. Every
 // larger size (600, 2,000 and the ~10,000 "Galaxy") is built here from fixed-size sectors of SECTOR_SYSTEMS systems:
-//   galaxy -> regions (blocks of up to 10 sectors) -> sectors (100 systems) -> systems
+//   galaxy -> [arms, real-shaped galaxies only] -> regions (blocks of up to 10 sectors) -> sectors (100 systems) -> systems
+// The 100,000 "Expanse" and 1,000,000 "Milky Way" (ISL-84) use the same generator with a real-shaped layout (galaxyShape.ts), unique
+// names by construction (galaxyNames.ts), territory tiles that are generated per sector, and hierarchical routing. Nothing is
+// proportional to the size of the galaxy: only to what has been visited or changed.
 // System ids are `sector * 100 + local`, so an id alone says which sector to generate. A sector is a pure function of
 // (GALAXY_SEED, size, sector index), laid out in "lattice" coordinates that are also the map coordinates. Lanes, owners and
 // capitals only ever need the sector and its 8 neighbours, so far sectors cost nothing until the player looks at them.
 // Nothing here is stored in a save: the galaxy diff (P.diff) stays the only record of what the player changed.
 import { RNG, hashStr, makeName } from '../../core/util';
+import { ARM_NAMES, LY_PER_UNIT, armIndexAt, densityAt, homePoint, shapeFor, type GalaxyShape } from './galaxyShape';
+import { uniqueBaseName, uniqueSystemName } from './galaxyNames';
+export { LY_PER_UNIT, unitsToLy } from './galaxyShape';
 import { FACTION, GALAXY_SEED, registerMinors } from '../../content/tables';
 import type { Sys } from './galaxy';
+import { realSystem } from './systemGen';
 import { STARS, weighted } from './galaxy';
 
 export const LEGACY_SIZE = 180;
-export const GALAXY_SIZES = [180, 600, 2000, 10000] as const;
+export const GALAXY_SIZES = [180, 600, 2000, 10000, 100000, 1000000] as const;
 export type GalaxySize = typeof GALAXY_SIZES[number];
-export const SIZE_LABEL: Record<GalaxySize, string> = { 180: 'Cluster', 600: 'Province', 2000: 'Sector arm', 10000: 'Galaxy' };
+export const SIZE_LABEL: Record<GalaxySize, string> = { 180: 'Cluster', 600: 'Province', 2000: 'Sector arm', 10000: 'Galaxy', 100000: 'Expanse', 1000000: 'Milky Way' };
+/** Sizes above this use the real-shaped layout (bulge, bar, spiral arms); the ones up to it keep the original disc so existing seeds reproduce exactly. */
+export const REAL_SHAPE_ABOVE = 10000;
+export const isRealShape = (n: number) => n > REAL_SHAPE_ABOVE;
 
 export const SECTOR_SYSTEMS = 100;
 export const CELL = 1600;            // side of a sector cell in map units (~160 u between neighbouring systems, as in the 180 galaxy)
@@ -26,6 +36,8 @@ const LANE = 230;                    // legacy natural lane length
 const CROSS_LANE = 110;              // natural lane across a sector border
 /** Longest lane the generator can make (measured 377 at every size; a test sweeps every lane against it). Dividing straight-line distance by it never overestimates the jumps left, so A* stays exact. */
 export const MAX_LANE = 400;
+/** The same bound for real-shaped galaxies (the arms clump stars, so its longest lane is measured separately (409 over a third of the sectors at 100k, 399 at 1M, so 450 leaves a margin); a test sweeps the lanes of sampled sectors against it). */
+export const MAX_LANE_REAL = 450;
 
 export const isGalaxySize = (n: unknown): n is GalaxySize => GALAXY_SIZES.includes(n as GalaxySize);
 /** Sizes above the legacy one use the sector generator. */
@@ -47,79 +59,233 @@ export function setGalaxySize(n: unknown): boolean {
 
 // ---------------------------------------------------------------- hierarchy
 
-interface Grid { sectors: number; gw: number; gh: number; cells: [number, number][]; at: Map<number, number>; region: number[]; regions: number; members: number[][]; rcx: Float64Array; rcy: Float64Array; rmax: number }
+/**
+ * Where the sectors are. Two layouts behind one set of lookups (cellX, cellY, cellAt):
+ *  - the original disc (10,000 systems and below): a table of every sector, as before (at most 100 sectors);
+ *  - real-shaped galaxies: no table of anything. A sector's index is its grid cell (`gy * gw + gx`), so the index says where the sector
+ *    is, and whether a cell holds a sector at all is a pure function of the density model at that cell (`isMember`). Start-up is a
+ *    fixed amount of work (the grid size, the home point, the map window), and storage grows only with the cells that have been looked
+ *    at, in a bounded cache. The indexes are therefore sparse: ids run to `idLimit()` and some in the range belong to no sector.
+ */
+interface Grid {
+  sectors: number; gw: number; gh: number; extent: number; shape: GalaxyShape | null; home: { x: number; y: number }; rmax: number;
+  // legacy disc
+  cells: [number, number][]; at: Int32Array; region: number[]; regions: number; members: number[][]; rcx: Float64Array; rcy: Float64Array;
+  // real-shaped
+  bw: number; bh: number; arm: { x: Float64Array; y: Float64Array; n: Float64Array } | null; member: Map<number, boolean>;
+}
 let grid: Grid | null = null;
-function theGrid(): Grid {
-  if (grid) return grid;
-  const sectors = size / SECTOR_SYSTEMS;
-  const gw = Math.max(2, Math.ceil(Math.sqrt(sectors * 4 / Math.PI)) + 1), gh = gw;
+
+/** Sector cells of the legacy "closest to the centre" disc. */
+function discCells(sectors: number, gw: number, gh: number): [number, number][] {
   const all: [number, number, number][] = [];
   for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) all.push([Math.hypot(gx - (gw - 1) / 2, gy - (gh - 1) / 2), gx, gy]);
   all.sort((a, b) => a[0] - b[0] || a[2] - b[2] || a[1] - b[1]);
   const pick = all.slice(0, sectors).sort((a, b) => a[2] - b[2] || a[1] - b[1]);   // row-major ids
-  const cells = pick.map(p => [p[1], p[2]] as [number, number]);
-  const at = new Map<number, number>(); cells.forEach(([gx, gy], i) => at.set(gy * gw + gx, i));
-  // regions, their member sectors and centres, all in this one pass: nothing after construction needs to scan every sector
+  return pick.map(p => [p[1], p[2]] as [number, number]);
+}
+
+/**
+ * Disc radius in map units for a galaxy of `sectors` sectors. The sectors are the cells where the density model reaches the cut, so their
+ * number is about (2.16 R + 7.7)^2 for a disc radius of R cells (fitted to the model, measured at 100k and 1M and checked to 100M in the tests):
+ * inverting that sizes the disc so the count lands within a few percent of the nominal one at every size. No count is ever taken at run time.
+ */
+const discRadius = (sectors: number) => CELL * Math.max(4, (Math.sqrt(sectors) - 7.7) / 2.16);
+const REGION_CACHE = 2048;
+const cellCentre = (g: Grid, gx: number, gy: number) => ({ x: (gx - g.gw / 2 + 0.5) * CELL, y: (gy - g.gh / 2 + 0.5) * CELL });
+
+/** Density a position needs to be inside a real-shaped galaxy. The model is scale free (everything is a fraction of the disc radius), so one cut serves every size. */
+export const SHAPE_CUT = 0.0006;
+const DILATE = 1;                // cells added each side of the dense cells, so a thin arm never drops below a few cells wide (and stays 4-connected)
+const MEMBER_CACHE = 1 << 16;
+
+/** Whether the density model is at or above the cut anywhere in a cell (its centre and four points a third of the way to its corners). */
+function denseCell(g: Grid, gx: number, gy: number): boolean {
+  const c = cellCentre(g, gx, gy), o = CELL * 0.33, sh = g.shape!;
+  return densityAt(sh, c.x, c.y) >= SHAPE_CUT || densityAt(sh, c.x - o, c.y - o) >= SHAPE_CUT || densityAt(sh, c.x + o, c.y - o) >= SHAPE_CUT
+    || densityAt(sh, c.x - o, c.y + o) >= SHAPE_CUT || densityAt(sh, c.x + o, c.y + o) >= SHAPE_CUT;
+}
+/** Whether a grid cell of a real-shaped galaxy holds a sector: a dense cell within DILATE cells. A pure function of the cell, cached in a bounded map. */
+function isMember(g: Grid, gx: number, gy: number): boolean {
+  if (gx < 0 || gy < 0 || gx >= g.gw || gy >= g.gh) return false;
+  const key = gy * g.gw + gx; const hit = g.member.get(key); if (hit !== undefined) return hit;
+  let yes = false;
+  for (let dy = -DILATE; dy <= DILATE && !yes; dy++) for (let dx = -DILATE; dx <= DILATE && !yes; dx++) yes = denseCell(g, gx + dx, gy + dy);
+  if (g.member.size >= MEMBER_CACHE) g.member.clear();
+  g.member.set(key, yes); return yes;
+}
+/** Half-width of the square window around the centre that holds every sector, found from a fixed number of rays (so it costs the same at any size). */
+function windowExtent(g: Grid): number {
+  const R = g.shape!.rDisc; let ext = 0;
+  for (let i = 0; i < 180; i++) {
+    const a = i / 180 * 2 * Math.PI, ca = Math.cos(a), sa = Math.sin(a);
+    for (let r = g.gw / 2 * CELL; r > 0; r -= R / 40) { const x = ca * r, y = sa * r; if (densityAt(g.shape!, x, y) >= SHAPE_CUT) { ext = Math.max(ext, Math.abs(x), Math.abs(y)); break; } }
+  }
+  return Math.min(g.gw / 2 * CELL, ext + (DILATE + 1) * CELL);
+}
+
+/** A real-shaped galaxy's grid: closed-form sizes, the home point and the map window, and an empty cache. Fixed work whatever the size. */
+function realGrid(sectors: number): Grid {
+  const gw = 2 * (Math.ceil(Math.sqrt(sectors / Math.PI) * 1.9) + 2) + 1, gh = gw; const shape = shapeFor(discRadius(sectors));
+  const g: Grid = { sectors, gw, gh, extent: 0, shape, home: homePoint(shape), rmax: shape.rDisc,
+    cells: [], at: new Int32Array(0), region: [], regions: 0, members: [], rcx: new Float64Array(0), rcy: new Float64Array(0),
+    bw: Math.ceil(gw / REGION_COLS), bh: Math.ceil(gh / REGION_ROWS), arm: null, member: new Map() };
+  g.extent = windowExtent(g); return g;
+}
+/** Start-up of a real-shaped galaxy of any size, without making it the active one (tests measure that it is the same work at every size). */
+export function probeRealGrid(systems: number): { gw: number; extent: number; stored: number; home: { x: number; y: number }; cellAt: (gx: number, gy: number) => boolean } {
+  const g = realGrid(systems / SECTOR_SYSTEMS);
+  return { gw: g.gw, extent: g.extent, stored: g.member.size, home: g.home, cellAt: (gx, gy) => isMember(g, gx, gy) };
+}
+
+function theGrid(): Grid {
+  if (grid) return grid;
+  if (isRealShape(size)) return grid = realGrid(size / SECTOR_SYSTEMS);
+  const sectors = size / SECTOR_SYSTEMS;
+  const gw = Math.max(2, Math.ceil(Math.sqrt(sectors * 4 / Math.PI)) + 1), gh = gw;
+  const base: Grid = { sectors, gw, gh, extent: 0, shape: null, home: { x: 0, y: 0 }, rmax: Math.max(gw, gh) * CELL / 2,
+    cells: [], at: new Int32Array(0), region: [], regions: 0, members: [], rcx: new Float64Array(0), rcy: new Float64Array(0),
+    bw: 0, bh: 0, arm: null, member: new Map() };
+  const cells = discCells(sectors, gw, gh);
+  const at = new Int32Array(gw * gh).fill(-1); cells.forEach(([gx, gy], i) => { at[gy * gw + gx] = i; });
+  let extent = 0; for (const [gx, gy] of cells) extent = Math.max(extent, Math.abs((gx - gw / 2) * CELL), Math.abs((gx + 1 - gw / 2) * CELL), Math.abs((gy - gh / 2) * CELL), Math.abs((gy + 1 - gh / 2) * CELL));
   const rids = new Map<number, number>(); const region: number[] = []; const members: number[][] = [];
   cells.forEach(([gx, gy], si) => {
-    const k = Math.floor(gy / REGION_ROWS) * 64 + Math.floor(gx / REGION_COLS);
+    const k = Math.floor(gy / REGION_ROWS) * 65536 + Math.floor(gx / REGION_COLS);
     if (!rids.has(k)) { rids.set(k, rids.size); members.push([]); }
     const ri = rids.get(k)!; region.push(ri); members[ri].push(si);
   });
   const rcx = new Float64Array(rids.size), rcy = new Float64Array(rids.size);
   members.forEach((m, ri) => { for (const si of m) { rcx[ri] += (cells[si][0] - gw / 2 + 0.5) * CELL; rcy[ri] += (cells[si][1] - gh / 2 + 0.5) * CELL; } rcx[ri] /= m.length; rcy[ri] /= m.length; });
-  return grid = { sectors, gw, gh, cells, at, region, regions: rids.size, members, rcx, rcy, rmax: Math.max(gw, gh) * CELL / 2 };
+  return grid = Object.assign(base, { cells, at, extent, region, regions: rids.size, members, rcx, rcy });
 }
 
+/** Grid column and row of a sector, and the sector at a grid cell (-1 where there is none). A real-shaped galaxy's sector index is `gy * gw + gx`. */
+export function cellX(si: number): number { const g = theGrid(); return g.shape ? si % g.gw : g.cells[si][0]; }
+export function cellY(si: number): number { const g = theGrid(); return g.shape ? Math.floor(si / g.gw) : g.cells[si][1]; }
+export function cellAt(gx: number, gy: number): number {
+  const g = theGrid(); if (gx < 0 || gy < 0 || gx >= g.gw || gy >= g.gh) return -1;
+  if (g.shape) return isMember(g, gx, gy) ? gy * g.gw + gx : -1;
+  return g.at[gy * g.gw + gx];
+}
+/** Whether `si` is a sector of this galaxy (real-shaped galaxies number their cells, and only the dense ones are sectors). */
+export const isSector = (si: number): boolean => Number.isInteger(si) && si >= 0 && (isRealShape(size) ? si < theGrid().gw * theGrid().gh && cellAt(si % theGrid().gw, Math.floor(si / theGrid().gw)) === si : si < sectorCount());
+/** Exclusive upper bound of system ids. Equal to the size for the original galaxies; for real-shaped ones the ids of the (sparse) sector indexes run past it. */
+export const idLimit = (): number => isRealShape(size) ? theGrid().gw * theGrid().gh * SECTOR_SYSTEMS : size;
+
+/** Sectors in the original galaxies. For real-shaped ones, the nominal number (size / 100): the exact count follows the density cut and is never computed. */
 export const sectorCount = () => size / SECTOR_SYSTEMS;
-export const regionCount = () => theGrid().regions;
+/** Half-width of the smallest square around the galaxy centre that holds every sector, in map units (the zoomed-out map fits this). */
+export const mapExtent = () => theGrid().extent;
+/**
+ * Number of region ids in use. Original sizes number their regions densely; real-shaped galaxies number them by position (a block of
+ * 5 x 2 cells), so some ids in the range are empty: skip a region whose `sectorsOfRegion` is empty.
+ */
+export const regionCount = () => { const g = theGrid(); return g.shape ? g.bw * g.bh : g.regions; };
 export const sectorOf = (sysId: number) => Math.floor(sysId / SECTOR_SYSTEMS);
-export const regionOfSector = (si: number) => theGrid().region[si] ?? 0;
-/** Sector indexes of a region, ascending (built with the grid, so a lookup never scans other sectors). Shared: do not mutate. */
-export const sectorsOfRegion = (ri: number): readonly number[] => theGrid().members[ri] ?? [];
+const regionKeyOf = (g: Grid, gx: number, gy: number) => Math.floor(gy / REGION_ROWS) * g.bw + Math.floor(gx / REGION_COLS);
+export const regionOfSector = (si: number) => { const g = theGrid(); return g.shape ? regionKeyOf(g, cellX(si), cellY(si)) : g.region[si] ?? 0; };
+const regionMembers = new Map<number, readonly number[]>();
+/** Sector indexes of a region, ascending. Shared: do not mutate. */
+export const sectorsOfRegion = (ri: number): readonly number[] => {
+  const g = theGrid(); if (!g.shape) return g.members[ri] ?? [];
+  const hit = regionMembers.get(ri); if (hit) return hit;
+  const bx = ri % g.bw, by = Math.floor(ri / g.bw); const out: number[] = [];
+  for (let gy = by * REGION_ROWS; gy < (by + 1) * REGION_ROWS; gy++) for (let gx = bx * REGION_COLS; gx < (bx + 1) * REGION_COLS; gx++) { const si = cellAt(gx, gy); if (si >= 0) out.push(si); }
+  out.sort((a, b) => a - b);
+  if (regionMembers.size > REGION_CACHE) regionMembers.clear();
+  regionMembers.set(ri, out); return out;
+};
 /** Map centre of a region (the mean of its sectors' centres). */
-export const regionCentreX = (ri: number) => theGrid().rcx[ri] ?? 0;
-export const regionCentreY = (ri: number) => theGrid().rcy[ri] ?? 0;
+function regionCentre(ri: number): { x: number; y: number } {
+  const g = theGrid(); if (!g.shape) return { x: g.rcx[ri] ?? 0, y: g.rcy[ri] ?? 0 };
+  const m = sectorsOfRegion(ri); if (!m.length) return { x: 0, y: 0 }; let x = 0, y = 0;
+  for (const si of m) { x += (cellX(si) - g.gw / 2 + 0.5) * CELL; y += (cellY(si) - g.gh / 2 + 0.5) * CELL; }
+  return { x: x / m.length, y: y / m.length };
+}
+export const regionCentreX = (ri: number) => regionCentre(ri).x;
+export const regionCentreY = (ri: number) => regionCentre(ri).y;
 /** Top-left corner of a sector in map units, without allocating (sectorBounds returns an object). */
-export const sectorX0 = (si: number) => { const g = theGrid(); return (g.cells[si][0] - g.gw / 2) * CELL; };
-export const sectorY0 = (si: number) => { const g = theGrid(); return (g.cells[si][1] - g.gh / 2) * CELL; };
+export const sectorX0 = (si: number) => { const g = theGrid(); return (cellX(si) - g.gw / 2) * CELL; };
+export const sectorY0 = (si: number) => { const g = theGrid(); return (cellY(si) - g.gh / 2) * CELL; };
 /** Map rectangle of a sector. */
 export function sectorBounds(si: number): { x0: number; y0: number; x1: number; y1: number } {
-  const g = theGrid(); const [gx, gy] = g.cells[si];
-  const x0 = (gx - g.gw / 2) * CELL, y0 = (gy - g.gh / 2) * CELL; return { x0, y0, x1: x0 + CELL, y1: y0 + CELL };
+  const x0 = sectorX0(si), y0 = sectorY0(si); return { x0, y0, x1: x0 + CELL, y1: y0 + CELL };
 }
 /** The sector containing a map position, or -1 outside every sector. */
 export function sectorAtPoint(x: number, y: number): number {
-  const g = theGrid(); const gx = Math.floor(x / CELL + g.gw / 2), gy = Math.floor(y / CELL + g.gh / 2);
-  if (gx < 0 || gy < 0 || gx >= g.gw || gy >= g.gh) return -1;
-  return g.at.get(gy * g.gw + gx) ?? -1;
+  const g = theGrid(); return cellAt(Math.floor(x / CELL + g.gw / 2), Math.floor(y / CELL + g.gh / 2));
 }
 /** Size of the sector grid in cells; cell (0, 0) starts at map (-gw/2, -gh/2) * CELL. */
 export function sectorGrid(): { gw: number; gh: number } { const g = theGrid(); return { gw: g.gw, gh: g.gh }; }
-/** Sectors whose cells overlap a map rectangle, written into `out` (cleared first). Visits only the cells inside the rectangle, never every sector. */
-export function sectorsInRect(x0: number, y0: number, x1: number, y1: number, out: number[]): number[] {
+/**
+ * Sectors whose cells overlap a map rectangle, written into `out` (cleared first). Visits only the cells inside the rectangle; with
+ * `maxCells` it visits at most about that many, evenly spread (a stride over the cells), so a whole-galaxy view costs the same as a small one.
+ */
+export function sectorsInRect(x0: number, y0: number, x1: number, y1: number, out: number[], maxCells = Infinity): number[] {
   const g = theGrid(); out.length = 0;
   const gx0 = Math.max(0, Math.floor(x0 / CELL + g.gw / 2)), gx1 = Math.min(g.gw - 1, Math.floor(x1 / CELL + g.gw / 2));
   const gy0 = Math.max(0, Math.floor(y0 / CELL + g.gh / 2)), gy1 = Math.min(g.gh - 1, Math.floor(y1 / CELL + g.gh / 2));
-  for (let gy = gy0; gy <= gy1; gy++) for (let gx = gx0; gx <= gx1; gx++) { const si = g.at.get(gy * g.gw + gx); if (si !== undefined) out.push(si); }
+  const cells = Math.max(0, gx1 - gx0 + 1) * Math.max(0, gy1 - gy0 + 1); const step = cells > maxCells ? Math.ceil(Math.sqrt(cells / maxCells)) : 1;
+  // a stride is anchored to multiples of itself, so the sample does not shift as the rectangle pans
+  for (let gy = Math.ceil(gy0 / step) * step; gy <= gy1; gy += step) for (let gx = Math.ceil(gx0 / step) * step; gx <= gx1; gx += step) { const si = cellAt(gx, gy); if (si >= 0) out.push(si); }
   return out;
 }
-/** Existing sectors adjacent to `si` (8-neighbourhood), ascending. */
-export function neighbourSectors(si: number, diagonal = true): number[] {
-  const g = theGrid(); const [gx, gy] = g.cells[si]; const out: number[] = [];
-  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+/** Existing sectors within `ring` cells of `si` (a square, not `si` itself; 4 orthogonal neighbours only when `diagonal` is false), ascending. */
+function around(si: number, ring: number, diagonal = true): number[] {
+  const gx = cellX(si), gy = cellY(si); const out: number[] = [];
+  for (let dy = -ring; dy <= ring; dy++) for (let dx = -ring; dx <= ring; dx++) {
     if ((!dx && !dy) || (!diagonal && dx && dy)) continue;
-    const x = gx + dx, y = gy + dy; if (x < 0 || y < 0 || x >= g.gw || y >= g.gh) continue;
-    const n = g.at.get(y * g.gw + x); if (n !== undefined) out.push(n);
+    const n = cellAt(gx + dx, gy + dy); if (n >= 0) out.push(n);
   }
   return out.sort((a, b) => a - b);
 }
+/** Existing sectors adjacent to `si` (8-neighbourhood), ascending. */
+export const neighbourSectors = (si: number, diagonal = true): number[] => around(si, 1, diagonal);
 
 const NAME_REGION = ['Reach', 'Expanse', 'Marches', 'Deep', 'Verge', 'Shoals', 'Cluster', 'Drift'];
 const hierarchyNames = new Map<string, string>();
-function named(key: string, make: () => string): string { let n = hierarchyNames.get(key); if (!n) { n = make(); hierarchyNames.set(key, n); } return n; }
-export const regionName = (ri: number) => named('r' + ri, () => { const r = new RNG(`${GALAXY_SEED}|${size}|region|${ri}`); return `${makeName(r)} ${r.pick(NAME_REGION)}`; });
-export const sectorName = (si: number) => named('s' + si, () => { const r = new RNG(`${GALAXY_SEED}|${size}|sector|${si}`); return `${makeName(r)} Sector`; });
+function named(key: string, make: () => string): string { let n = hierarchyNames.get(key); if (!n) { if (hierarchyNames.size > 20000) hierarchyNames.clear(); n = make(); hierarchyNames.set(key, n); } return n; }
+export const regionName = (ri: number) => named('r' + ri, () => {
+  const r = new RNG(`${GALAXY_SEED}|${size}|region|${ri}`);
+  return isRealShape(size) ? `${uniqueBaseName(`${GALAXY_SEED}|${size}|regionname`, ri)} ${r.pick(NAME_REGION)}` : `${makeName(r)} ${r.pick(NAME_REGION)}`;
+});
+export const sectorName = (si: number) => named('s' + si, () => {
+  if (isRealShape(size)) return `${uniqueBaseName(`${GALAXY_SEED}|${size}|sectorname`, si)} Sector`;
+  const r = new RNG(`${GALAXY_SEED}|${size}|sector|${si}`); return `${makeName(r)} Sector`;
+});
+
+// The level above regions in real-shaped galaxies: the core and bar, and the four spiral arms. Absent (count 0) in the others.
+/** Number of arm-level groups: 0 for galaxies without a real shape. */
+export const armCount = () => isRealShape(size) ? ARM_NAMES.length : 0;
+export const armName = (ai: number): string => ARM_NAMES[ai] ?? '';
+export const armOfRegion = (ri: number): number => { const g = theGrid(); if (!g.shape) return 0; const c = regionCentre(ri); return armIndexAt(g.shape, c.x, c.y); };
+export const armOfSector = (si: number): number => { const g = theGrid(); if (!g.shape) return 0; const c = cellCentre(g, cellX(si), cellY(si)); return armIndexAt(g.shape, c.x, c.y); };
+const ARM_GRID = 64;
+/** Arm centres and sector shares, estimated once from a fixed ARM_GRID x ARM_GRID sample of the window (a constant cost, whatever the galaxy's size). */
+function armStats(): { x: Float64Array; y: Float64Array; n: Float64Array } {
+  const g = theGrid(); if (g.arm) return g.arm;
+  const x = new Float64Array(ARM_NAMES.length), y = new Float64Array(ARM_NAMES.length), n = new Float64Array(ARM_NAMES.length);
+  if (g.shape) {
+    let hits = 0; const e = g.extent;
+    for (let j = 0; j < ARM_GRID; j++) for (let i = 0; i < ARM_GRID; i++) {
+      const wx = ((i + 0.5) / ARM_GRID * 2 - 1) * e, wy = ((j + 0.5) / ARM_GRID * 2 - 1) * e; if (sectorAtPoint(wx, wy) < 0) continue;
+      const a = armIndexAt(g.shape, wx, wy); x[a] += wx; y[a] += wy; n[a]++; hits++;
+    }
+    let given = 0, big = 0;
+    for (let a = 0; a < n.length; a++) { if (n[a]) { x[a] /= n[a]; y[a] /= n[a]; } n[a] = hits ? Math.round(g.sectors * n[a] / hits) : 0; given += n[a]; if (n[a] > n[big]) big = a; }
+    n[big] += g.sectors - given;               // rounding never changes the total
+  }
+  return g.arm = { x, y, n };
+}
+/** Map centre of an arm group (the mean of sampled sector positions) and roughly how many sectors it holds. */
+export const armCentreX = (ai: number) => armStats().x[ai] ?? 0;
+export const armCentreY = (ai: number) => armStats().y[ai] ?? 0;
+export const armSectorCount = (ai: number) => armStats().n[ai] ?? 0;
+/** Radius of the nominal galactic disc in map units (0 when the galaxy has no real shape). */
+export const discRadiusUnits = () => theGrid().shape?.rDisc ?? 0;
+/** Relative stellar density at a map position (real-shaped galaxies; 0 elsewhere). Drives the map's overview glow. */
+export const densityAtPoint = (x: number, y: number) => { const sh = theGrid().shape; return sh ? densityAt(sh, x, y) : 0; };
 
 // ---------------------------------------------------------------- system names (global, unique)
 
@@ -127,6 +293,7 @@ let allNames: string[] | null = null;
 /** Unique name of every system, derived per id (a collision redraws with the id's own stream), so ids never depend on visit order. */
 function sysNames(): string[] {
   if (allNames) return allNames;
+  if (isRealShape(size)) throw new Error('real-shaped galaxies derive each name from its id');
   const seen = new Set<string>(); const out = new Array<string>(size);
   for (let id = 0; id < size; id++) {
     const r = new RNG(`${GALAXY_SEED}|${size}|name|${id}`); let n = makeName(r), tries = 0;
@@ -136,11 +303,18 @@ function sysNames(): string[] {
   return allNames = out;
 }
 
+/** Unique name of a system. Legacy sizes read the table above; real-shaped sizes compute it from the id alone (galaxyNames.ts). */
+export const systemName = (id: number): string => isRealShape(size) ? uniqueSystemName(`${GALAXY_SEED}|${size}|name`, id) : sysNames()[id];
+
 // ---------------------------------------------------------------- layout (positions, stars)
 
 interface Layout { si: number; x: number[]; y: number[]; star: Sys['star'][]; seed: number[] }
 const layouts = new Map<number, Layout>();
-const LAYOUT_CAP = 160;
+/** Counts of the expensive per-sector computations done so far (layouts generated, summaries computed): tests read the difference across one map redraw. */
+export const scaleWork = { layouts: 0, summaries: 0 };
+/** Whether a sector's layout is already generated (a redraw may draw it for free; generating it is the costly part). */
+export const layoutCached = (si: number): boolean => layouts.has(si);
+const layoutCap = () => isRealShape(size) ? 640 : 160;
 
 function armDensity(x: number, y: number): number {
   const rad = Math.hypot(x, y) / theGrid().rmax; if (rad < 0.12) return 1;
@@ -149,14 +323,19 @@ function armDensity(x: number, y: number): number {
 
 export function layoutOf(si: number): Layout {
   const hit = layouts.get(si); if (hit) { layouts.delete(si); layouts.set(si, hit); return hit; }
+  scaleWork.layouts++;
   const b = sectorBounds(si); const r = new RNG(`${GALAXY_SEED}|${size}|layout|${si}`);
   const x: number[] = [], y: number[] = [];
+  // real-shaped galaxies place stars by the density model, relative to the densest point of this cell, so arms show as clumps and lanes of stars
+  const shape = theGrid().shape; let dmax = 1;
+  if (shape) { dmax = 0; for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) dmax = Math.max(dmax, densityAt(shape, b.x0 + i * CELL / 4, b.y0 + j * CELL / 4)); }
+  const dens = shape ? (px: number, py: number) => Math.max(0.4, (densityAt(shape, px, py) / dmax) ** 0.7) : armDensity;
   const ok = (px: number, py: number) => { for (let i = 0; i < x.length; i++) if ((x[i] - px) ** 2 + (y[i] - py) ** 2 < MIN_GAP * MIN_GAP) return false; return true; };
   for (let n = 0; n < SECTOR_SYSTEMS; n++) {
     for (let tries = 0; ; tries++) {
       const px = b.x0 + EDGE + r.next() * (CELL - 2 * EDGE), py = b.y0 + EDGE + r.next() * (CELL - 2 * EDGE);
       if (!ok(px, py) && tries < 4000) continue;
-      if (tries < 500 && armDensity(px, py) < r.next()) continue;
+      if (tries < 500 && dens(px, py) < r.next()) continue;
       x.push(px); y.push(py); break;
     }
   }
@@ -167,7 +346,7 @@ export function layoutOf(si: number): Layout {
     seed.push(r.int(1, 2 ** 30));
   }
   const l: Layout = { si, x, y, star, seed };
-  layouts.set(si, l); if (layouts.size > LAYOUT_CAP) layouts.delete(layouts.keys().next().value!);
+  layouts.set(si, l); if (layouts.size > layoutCap()) layouts.delete(layouts.keys().next().value!);
   return l;
 }
 
@@ -183,52 +362,92 @@ const SEATS: [string, number, number, number][] = [
   ['sable', 1.9, 1000, 100], ['cinder', 3.0, 700, 100], ['gravewind', 5.7, 800, 100],
 ];
 const PITCH_X = 2300, PITCH_Y = 1900;
-interface Seat { f: string; px: number; py: number; reach: number; si: number; sys: number; x: number; y: number }
-let seatsBySector: Map<number, Seat[]> | null = null;
-let homeSeat: Seat | null = null;
+const SEAT_RADIUS = 1050, MAX_REACH = 430;   // largest seat radius and reach in SEATS
+/**
+ * Linear scale of the faction tile. The original tile (2,300 x 1,900 units, about 170 systems) is repeated across the galaxy; at 1,000,000
+ * systems that would be thousands of copies of Concord. Real-shaped galaxies enlarge the tile (seat positions and reaches together) so a
+ * tile holds ~6,000 systems and a galaxy has tens to a couple of hundred tile copies, each with its own permutation of the powers.
+ */
+const tileScale = () => isRealShape(size) ? 6 : 1;
+/** Where the home tile is centred: the galactic centre for the original shapes, the solar neighbourhood for real-shaped galaxies. */
+const tileOrigin = () => theGrid().home;
+/** How many sectors out a seat can reach into (its reach in cells, rounded up). */
+const seatRing = () => Math.ceil(MAX_REACH * tileScale() / CELL);
+interface Seat { f: string; px: number; py: number; reach: number; si: number; sys: number; x: number; y: number; home?: boolean }
+const seatsBySector = new Map<number, Seat[]>();
+interface Copy { map: Map<string, string>; rot: number }
+const copies = new Map<string, Copy>();
+const allSeatPools = (): { lawful: string[]; pirates: string[] } => ({
+  pirates: [...new Set(SEATS.filter(s => FACTION[s[0]]?.pirate).map(s => s[0]))], lawful: [...new Set(SEATS.filter(s => !FACTION[s[0]]?.pirate).map(s => s[0]))] });
+function copyOf(i: number, j: number): Copy {
+  const key = i + '|' + j; let c = copies.get(key); if (c) return c;
+  const centre = i === 0 && j === 0; const map = new Map<string, string>(); let rot = 0;
+  if (!centre) {
+    const rr = new RNG(`${GALAXY_SEED}|${size}|copy|${i}|${j}`); const { lawful, pirates } = allSeatPools();
+    const lp = rr.shuffle(lawful), pp = rr.shuffle(pirates); lawful.forEach((f, k) => map.set(f, lp[k])); pirates.forEach((f, k) => map.set(f, pp[k]));
+    rot = rr.range(0, Math.PI * 2);
+  }
+  c = { map, rot }; if (copies.size > 4000) copies.clear(); copies.set(key, c); return c;
+}
 
-function seatTable(): Map<number, Seat[]> {
-  if (seatsBySector) return seatsBySector;
-  const out = new Map<number, Seat[]>(); const ext = theGrid().rmax + PITCH_X;
-  const pirates = [...new Set(SEATS.filter(s => FACTION[s[0]]?.pirate).map(s => s[0]))], lawful = [...new Set(SEATS.filter(s => !FACTION[s[0]]?.pirate).map(s => s[0]))];
-  const ci = Math.ceil(ext / PITCH_X), cj = Math.ceil(ext / PITCH_Y);
-  for (let j = -cj; j <= cj; j++) for (let i = -ci; i <= ci; i++) {
-    const cx = i * PITCH_X, cy = j * PITCH_Y; const centre = i === 0 && j === 0;
-    const rr = new RNG(`${GALAXY_SEED}|${size}|copy|${i}|${j}`);
-    const map = new Map<string, string>();
-    if (!centre) { const lp = rr.shuffle(lawful), pp = rr.shuffle(pirates); lawful.forEach((f, k) => map.set(f, lp[k])); pirates.forEach((f, k) => map.set(f, pp[k])); }
-    const rot = centre ? 0 : rr.range(0, Math.PI * 2);
+/** Seats whose point lies in a sector, generated from just the tile copies that can reach it (never from a table of the whole galaxy). */
+function rawSeatsOf(si: number): Seat[] {
+  const hit = seatsBySector.get(si); if (hit) return hit;
+  const S = tileScale(), { x: ox, y: oy } = tileOrigin(), b = sectorBounds(si), ext = SEAT_RADIUS * S;
+  const i0 = Math.ceil((b.x0 - ox - ext) / (PITCH_X * S)), i1 = Math.floor((b.x1 - ox + ext) / (PITCH_X * S));
+  const j0 = Math.ceil((b.y0 - oy - ext) / (PITCH_Y * S)), j1 = Math.floor((b.y1 - oy + ext) / (PITCH_Y * S));
+  const out: Seat[] = [];
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const cx = ox + i * PITCH_X * S, cy = oy + j * PITCH_Y * S; const centre = i === 0 && j === 0; const c = copyOf(i, j);
     for (const [f, a, rad, reach] of SEATS) {
-      const ang = a + rot, px = cx + Math.cos(ang) * rad, py = cy + Math.sin(ang) * rad * 0.82;
-      const si = sectorAtPoint(px, py); if (si < 0) continue;
-      const seat: Seat = { f: map.get(f) ?? f, px, py, reach, si, sys: -1, x: px, y: py };
-      let l = out.get(si); if (!l) out.set(si, l = []); l.push(seat);
-      if (centre && f === 'concord') homeSeat = seat;
+      const ang = a + c.rot, px = cx + Math.cos(ang) * rad * S, py = cy + Math.sin(ang) * rad * 0.82 * S;
+      if (sectorAtPoint(px, py) !== si) continue;
+      const seat: Seat = { f: c.map.get(f) ?? f, px, py, reach: reach * S, si, sys: -1, x: px, y: py };
+      if (centre && f === 'concord') seat.home = true;
+      out.push(seat);
     }
   }
-  return seatsBySector = out;
+  if (seatsBySector.size > 4000) { seatsBySector.clear(); seatsDone.clear(); }
+  seatsBySector.set(si, out); return out;
 }
+const hasPlanet = (id: number, seed: number) => realSystem({ id, seed, name: systemName(id) }).bodies.some(b => b.kind === 'planet');
 /** Seats of a sector with their capital systems chosen (the nearest free system to the seat's point). */
 const seatsDone = new Set<number>();
 function seatsIn(si: number): Seat[] {
-  const list = seatTable().get(si); if (!list) return [];
+  const list = rawSeatsOf(si); if (!list.length) return list;
   if (seatsDone.has(si)) return list;
   const l = layoutOf(si); const taken = new Set<number>();
   for (const s of list) {
     let best = -1, bd = Infinity;
-    for (let i = 0; i < SECTOR_SYSTEMS; i++) { if (taken.has(i)) continue; const d = (l.x[i] - s.px) ** 2 + (l.y[i] - s.py) ** 2; if (d < bd) { bd = d; best = i; } }
+    // The home capital needs a world to land on and a hub to dock at, and a real star may have no planets: take the nearest that has one.
+    const needsWorld = !!s.home && isRealShape(size);
+    for (let i = 0; i < SECTOR_SYSTEMS; i++) {
+      if (taken.has(i)) continue; const d = (l.x[i] - s.px) ** 2 + (l.y[i] - s.py) ** 2;
+      if (d < bd && (!needsWorld || hasPlanet(si * SECTOR_SYSTEMS + i, l.seed[i]))) { bd = d; best = i; }
+    }
     taken.add(best); s.sys = si * SECTOR_SYSTEMS + best; s.x = l.x[best]; s.y = l.y[best];
   }
   seatsDone.add(si); return list;
 }
+const sectorsInRing = (si: number, ring: number): number[] => around(si, ring);
+
+/**
+ * Who a sector belongs to at a glance, from the seats' points and reaches alone (no layouts, no systems): the strongest claim on the
+ * sector's centre, or 'independent'. The map's whole-galaxy tint uses it, so a million-system overview costs microseconds per sector.
+ */
+export function coarseOwner(si: number): string {
+  const b = sectorBounds(si), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2; let best = 'independent', bs = 1;
+  for (const s of [si, ...sectorsInRing(si, seatRing())].flatMap(rawSeatsOf)) { const sc = Math.hypot(cx - s.px, cy - s.py) / s.reach; if (sc < bs) { bs = sc; best = s.f; } }
+  return best;
+}
 
 interface Owners { faction: string[]; tech: number[]; danger: number[]; capital: boolean[] }
 const ownerCache = new Map<number, Owners>();
-const OWNER_CAP = 200;
+const ownerCap = () => isRealShape(size) ? 800 : 200;
 function ownersOf(si: number): Owners {
   const hit = ownerCache.get(si); if (hit) return hit;
   const l = layoutOf(si);
-  const seats: Seat[] = [...seatsIn(si), ...neighbourSectors(si).flatMap(seatsIn)];
+  const seats: Seat[] = [...seatsIn(si), ...sectorsInRing(si, seatRing()).flatMap(seatsIn)];
   const capSys = new Map<number, Seat>(); for (const s of seats) capSys.set(s.sys, s);
   const o: Owners = { faction: [], tech: [], danger: [], capital: [] };
   for (let i = 0; i < SECTOR_SYSTEMS; i++) {
@@ -247,14 +466,18 @@ function ownersOf(si: number): Owners {
     }
     o.faction.push(f); o.tech.push(tech); o.danger.push(danger); o.capital.push(false);
   }
-  ownerCache.set(si, o); if (ownerCache.size > OWNER_CAP) ownerCache.delete(ownerCache.keys().next().value!);
+  ownerCache.set(si, o); if (ownerCache.size > ownerCap()) ownerCache.delete(ownerCache.keys().next().value!);
   return o;
 }
 /** Seeded owner of a system without generating its sector's lanes (summary levels use this). */
 export const seededOwner = (id: number): string => ownersOf(sectorOf(id)).faction[id % SECTOR_SYSTEMS];
 
 /** The home system (Concord's capital at the centre of the galaxy). Never needs a scan. */
-export function homeSystemId(): number { seatTable(); seatsIn(homeSeat!.si); return homeSeat!.sys; }
+export function homeSystemId(): number {
+  const { x, y } = tileOrigin(); const si = sectorAtPoint(x, y); return seatsIn(si).find(s => s.home)!.sys;
+}
+/** Centre of the story: the galactic centre for the original shapes, the home tile for real-shaped galaxies. */
+export const storyCentre = (): { x: number; y: number } => tileOrigin();
 
 // ---------------------------------------------------------------- lanes
 
@@ -265,9 +488,16 @@ function intraLinks(si: number): Set<number>[] {
   const l = layoutOf(si); const adj = Array.from({ length: SECTOR_SYSTEMS }, () => new Set<number>());
   const link = (a: number, b: number) => { if (a !== b) { adj[a].add(b); adj[b].add(a); } };
   for (let a = 0; a < SECTOR_SYSTEMS; a++) {
+    // the three nearest, by (distance, index): the same three a full sort would put first, without sorting the other 96
     const near: [number, number][] = [];
-    for (let b = 0; b < SECTOR_SYSTEMS; b++) if (b !== a) near.push([dist(l, a, l, b), b]);
-    near.sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+    for (let b = 0; b < SECTOR_SYSTEMS; b++) {
+      if (b === a) continue;
+      if (near.length === 3) { const dx = l.x[a] - l.x[b], dy = l.y[a] - l.y[b], t = near[2][0] * 1.000001; if (dx * dx + dy * dy > t * t) continue; }   // clearly farther than the third nearest: no hypot
+      const d = dist(l, a, l, b);
+      if (near.length === 3 && d >= near[2][0]) continue;
+      let i = near.length < 3 ? near.length : 2; near[i] = [d, b];
+      while (i > 0 && near[i][0] < near[i - 1][0]) { const t = near[i]; near[i] = near[i - 1]; near[i - 1] = t; i--; }
+    }
     const n = 2 + (hashStr(`${GALAXY_SEED}|${size}|deg|${si * SECTOR_SYSTEMS + a}`) & 1);
     for (let i = 0; i < n; i++) if (near[i][0] < LANE) link(a, near[i][1]);
     if (!adj[a].size) link(a, near[0][1]);
@@ -286,20 +516,34 @@ function intraLinks(si: number): Set<number>[] {
 /** Border lanes between two adjacent sectors a < b: natural short ones, plus (for 4-neighbours) two gate lanes so every pair stays connected. */
 const borderCache = new Map<number, [number, number][]>();
 function borderLinks(a: number, b: number): [number, number][] {
-  const key = a * 4096 + b; const hit = borderCache.get(key); if (hit) return hit;
-  const la = layoutOf(a), lb = layoutOf(b); const [ax, ay] = theGrid().cells[a], [bx, by] = theGrid().cells[b];
-  const orth = ax === bx || ay === by; const pairs: [number, number, number][] = [];
+  const key = a * 2 ** 26 + b; const hit = borderCache.get(key); if (hit) return hit;
+  const la = layoutOf(a), lb = layoutOf(b); const ax = cellX(a), ay = cellY(a), bx = cellX(b), by = cellY(b);
+  const orth = ax === bx || ay === by; const pd: number[] = [], pi: number[] = [], pj: number[] = [];
   const out: [number, number][] = [];
+  const reach = orth ? 4 * LANE : CROSS_LANE;
   for (let i = 0; i < SECTOR_SYSTEMS; i++) for (let j = 0; j < SECTOR_SYSTEMS; j++) {
-    const d = dist(la, i, lb, j); if (d < CROSS_LANE) out.push([i, j]); else if (orth && d < 4 * LANE) pairs.push([d, i, j]);
+    if (Math.abs(la.x[i] - lb.x[j]) >= reach || Math.abs(la.y[i] - lb.y[j]) >= reach) continue;   // cannot be within `reach`: skip the hypot
+    const d = dist(la, i, lb, j); if (d < CROSS_LANE) out.push([i, j]); else if (orth && d < 4 * LANE) { pd.push(d); pi.push(i); pj.push(j); }
   }
   if (orth) {
-    pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
+    // two gate lanes: the shortest candidates, in (distance, i, j) order, that do not reuse a system already linked across this border.
+    // Picking the minimum twice gives what sorting every candidate would, without sorting thousands of them.
     const have = (i: number, j: number) => out.some(p => p[0] === i || p[1] === j);
-    let gates = 0; for (const [, i, j] of pairs) { if (gates >= 2) break; if (have(i, j)) continue; out.push([i, j]); gates++; }
-    if (!out.length && pairs.length) out.push([pairs[0][1], pairs[0][2]]);
+    for (let gates = 0; gates < 2; gates++) {
+      let best = -1;
+      for (let k = 0; k < pd.length; k++) {
+        if (best >= 0 && (pd[k] > pd[best] || (pd[k] === pd[best] && (pi[k] > pi[best] || (pi[k] === pi[best] && pj[k] >= pj[best]))))) continue;
+        if (!have(pi[k], pj[k])) best = k;
+      }
+      if (best < 0) break; out.push([pi[best], pj[best]]);
+    }
+    if (!out.length) {   // clumped arms can leave a whole border empty of nearby pairs: the closest pair at any distance still joins the two sectors
+      let bd = Infinity, bi = 0, bj = 0;
+      for (let i = 0; i < SECTOR_SYSTEMS; i++) for (let j = 0; j < SECTOR_SYSTEMS; j++) { const d = dist(la, i, lb, j); if (d < bd) { bd = d; bi = i; bj = j; } }
+      out.push([bi, bj]);
+    }
   }
-  if (borderCache.size > 600) borderCache.clear();
+  if (borderCache.size > 2400) borderCache.clear();
   borderCache.set(key, out); return out;
 }
 
@@ -309,8 +553,14 @@ const sectors = new Map<number, Sys[]>();
 let cap = 100;
 export function sectorCacheLimit(n: number): void { cap = n; }
 
-function buildSector(si: number): Sys[] {
-  const l = layoutOf(si); const o = ownersOf(si); const names = sysNames();
+/**
+ * Every lane of a sector as system ids, sorted: its own lanes plus the border lanes to its neighbours. Cheap (no owners, no bodies), cached,
+ * and the only thing route planning needs, so a route across a thousand sectors never builds their systems.
+ */
+const adjCache = new Map<number, number[][]>();
+const adjCap = () => isRealShape(size) ? 1200 : 400;
+function adjOf(si: number): number[][] {
+  const hit = adjCache.get(si); if (hit) return hit;
   const adj = intraLinks(si).map(s => new Set<number>([...s].map(x => si * SECTOR_SYSTEMS + x)));
   for (const ni of neighbourSectors(si)) {
     const lo = Math.min(si, ni), hi = Math.max(si, ni);
@@ -318,10 +568,19 @@ function buildSector(si: number): Sys[] {
       if (si === lo) adj[i].add(hi * SECTOR_SYSTEMS + j); else adj[j].add(lo * SECTOR_SYSTEMS + i);
     }
   }
+  const out = adj.map(a => [...a].sort((p, q) => p - q));
+  adjCache.set(si, out); if (adjCache.size > adjCap()) adjCache.delete(adjCache.keys().next().value!);
+  return out;
+}
+/** Lanes of one system without building its sector. */
+export const linksOf = (id: number): number[] => adjOf(sectorOf(id))[id % SECTOR_SYSTEMS];
+
+function buildSector(si: number): Sys[] {
+  const l = layoutOf(si); const o = ownersOf(si); const adj = adjOf(si);
   const out: Sys[] = [];
   for (let i = 0; i < SECTOR_SYSTEMS; i++) {
     const id = si * SECTOR_SYSTEMS + i; const f = o.faction[i];
-    const sys: Sys = { id, name: names[id], x: l.x[i], y: l.y[i], faction: f, links: [...adj[i]].sort((a, b) => a - b), minors: [], seed: l.seed[i],
+    const sys: Sys = { id, name: systemName(id), x: l.x[i], y: l.y[i], faction: f, links: adj[i].slice(), minors: [], seed: l.seed[i],
       danger: o.danger[i], tech: o.tech[i], star: l.star[i] };
     if (o.capital[i]) sys.capital = true;
     out.push(sys);
@@ -342,7 +601,7 @@ export function sectorSystems(si: number): Sys[] {
   return s;
 }
 export function systemAt(id: number): Sys | undefined {
-  if (!Number.isInteger(id) || id < 0 || id >= size) return undefined;
+  if (!validId(id)) return undefined;
   return sectorSystems(sectorOf(id))[id % SECTOR_SYSTEMS];
 }
 export const generatedSectors = () => sectors.size;
@@ -350,8 +609,8 @@ export const generatedSectors = () => sectors.size;
 export const sectorBuilt = (si: number) => sectors.has(si);
 
 function resetScale(): void {
-  grid = null; layouts.clear(); sectors.clear(); summaryCache.clear(); ownerCache.clear(); borderCache.clear(); seatsBySector = null; seatsDone.clear(); homeSeat = null;
-  allNames = null; hierarchyNames.clear(); proxy = null;
+  grid = null; regionMembers.clear(); layouts.clear(); sectors.clear(); summaryCache.clear(); ownerCache.clear(); borderCache.clear(); seatsBySector.clear(); seatsDone.clear(); copies.clear(); adjCache.clear();
+  allNames = null; hierarchyNames.clear(); proxy = null; planned.clear();
 }
 
 // ---------------------------------------------------------------- the lazy systems array
@@ -366,21 +625,23 @@ let extraFrom = Infinity, extra: (id: number) => Sys | undefined = () => undefin
 export function setExtraSystems(from: number, f: (id: number) => Sys | undefined): void { extraFrom = from; extra = f; }
 export function lazyGalaxy(): Sys[] {
   if (proxy) return proxy;
-  const n = size;
+  const n = idLimit();
   return proxy = new Proxy([] as Sys[], {
     get(t, k, r) {
       if (k === 'length') return n;
       if (typeof k === 'string' && k !== '' && k.charCodeAt(0) <= 57 && k.charCodeAt(0) >= 48) return +k >= extraFrom ? extra(+k) : systemAt(+k);
       return Reflect.get(t, k, r);
     },
-    has(t, k) { return typeof k === 'string' && /^\d+$/.test(k) ? (+k >= extraFrom ? !!extra(+k) : +k < n) : Reflect.has(t, k); },
+    has(t, k) { return typeof k === 'string' && /^\d+$/.test(k) ? (+k >= extraFrom ? !!extra(+k) : validId(+k)) : Reflect.has(t, k); },
   });
 }
 
 /** Systems that matter for per-day simulation: the whole galaxy up to 2,000 systems, the player's sector and its neighbours at Galaxy size. */
 export function activeSectors(centreSys: number): number[] {
   if (size <= 2000) return Array.from({ length: sectorCount() }, (_, i) => i);
-  const si = sectorOf(Math.max(0, Math.min(size - 1, centreSys)));
+  // a dark system (second id space) is simulated around the sector it lies in; real-shaped ids can leave holes, so a position with no sector falls back to the last id
+  const dark = centreSys >= extraFrom ? extra(centreSys) : undefined, at = dark ? sectorAtPoint(dark.x, dark.y) : -1;
+  const si = at >= 0 ? at : sectorOf(Math.max(0, Math.min(idLimit() - 1, centreSys)));
   return [si, ...neighbourSectors(si)].sort((a, b) => a - b);
 }
 export function activeSystems(centreSys: number): Sys[] {
@@ -389,34 +650,233 @@ export function activeSystems(centreSys: number): Sys[] {
 
 // ---------------------------------------------------------------- routing
 
-/** Shortest route in jumps across sectors: A* over the lazy graph with an admissible straight-line heuristic (never longer than a plain breadth-first search). */
-export function routeScaled(from: number, to: number): number[] {
-  if (from === to || !systemAt(from) || !systemAt(to)) return [];
-  return aStar(from, to) ?? [];
+/** A binary min-heap of [priority, id] pairs, ties to the lower id (so routes never depend on insertion order). */
+let heapPopCount = 0;
+/** Heap pops so far, duplicates included (tests compare it with the work a call reports). */
+export const heapPops = () => heapPopCount;
+class MinHeap {
+  private h: [number, number][] = [];
+  get size() { return this.h.length; }
+  private less(a: [number, number], b: [number, number]) { return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]); }
+  push(e: [number, number]): void { const h = this.h; let i = h.length; h.push(e); while (i > 0) { const p = (i - 1) >> 1; if (!this.less(e, h[p])) break; h[i] = h[p]; i = p; } h[i] = e; }
+  pop(): [number, number] {
+    heapPopCount++;
+    const h = this.h, top = h[0], last = h.pop()!;
+    if (h.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= h.length) break; if (c + 1 < h.length && this.less(h[c + 1], h[c])) c++; if (!this.less(h[c], last)) break; h[i] = h[c]; i = c; } h[i] = last; }
+    return top;
+  }
 }
 
-function aStar(from: number, to: number): number[] | null {
-  const goal = systemAt(to)!; const h = (s: Sys) => Math.hypot(s.x - goal.x, s.y - goal.y) / MAX_LANE;
-  const g = new Map<number, number>([[from, 0]]); const prev = new Map<number, number>([[from, -1]]);
-  const heap: [number, number][] = [[h(systemAt(from)!), from]];
-  const push = (e: [number, number]) => { heap.push(e); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] < e[0] || (heap[p][0] === e[0] && heap[p][1] <= e[1])) break; heap[i] = heap[p]; i = p; } heap[i] = e; };
-  const pop = (): [number, number] => {
-    const top = heap[0]; const last = heap.pop()!;
-    if (heap.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && (heap[c + 1][0] < heap[c][0] || (heap[c + 1][0] === heap[c][0] && heap[c + 1][1] < heap[c][1]))) c++; if (last[0] < heap[c][0] || (last[0] === heap[c][0] && last[1] <= heap[c][1])) break; heap[i] = heap[c]; i = c; } heap[i] = last; }
-    return top;
-  };
-  const done = new Set<number>();
-  while (heap.length) {
-    const [, c] = pop(); if (done.has(c)) continue; done.add(c);
-    if (c === to) { const path: number[] = []; for (let x = to; x !== from; x = prev.get(x)!) path.unshift(x); return path; }
-    const gc = g.get(c)!;
-    for (const n of systemAt(c)!.links) {
-      const gn = gc + 1; if (gn >= (g.get(n) ?? Infinity)) continue;
-      g.set(n, gn); prev.set(n, c); push([gn + h(systemAt(n)!), n]);
+const validId = (id: number) => Number.isInteger(id) && id >= 0 && id < idLimit() && (!isRealShape(size) || isSector(sectorOf(id)));
+const px = (id: number) => layoutOf(sectorOf(id)).x[id % SECTOR_SYSTEMS], py = (id: number) => layoutOf(sectorOf(id)).y[id % SECTOR_SYSTEMS];
+const maxLane = () => isRealShape(size) ? MAX_LANE_REAL : MAX_LANE;
+/** Chebyshev distance in sector cells. */
+function sectorGap(a: number, b: number): number { return Math.max(Math.abs(cellX(a) - cellX(b)), Math.abs(cellY(a) - cellY(b))); }
+/** Beyond this many sectors apart, real-shaped galaxies plan a coarse route over sectors first and search for the exact one only inside its corridor. */
+export const HIERARCHICAL_GAP = 4;
+
+/**
+ * Route contract (Technical Director ruling, ISL-117, which is the authority for this; docs/galaxy-scale.md):
+ *  - every hop is a lane, and a route is always found when one exists (the galaxy is connected);
+ *  - routes whose ends are within HIERARCHICAL_GAP (4) sectors of each other, and every route up to the 10,000-system galaxy, are exactly
+ *    shortest (A* over the lazy lane graph with an admissible straight-line heuristic);
+ *  - between far sectors of a real-shaped galaxy the route is near-shortest: on sampled far pairs at least 90% are exactly shortest and
+ *    the worst is at most 1.05 times the breadth-first length. The corridor is a ring of 3 sectors around the coarse chain.
+ *
+ * Planning is time-sliced so that no single call does work that depends on the length of the route. `plotRoute` finds the coarse sector
+ * chain (a few hundred sector pops at most) and starts the exact search; `extendRoute` runs the next slice of it, at most SLICE_NODES
+ * system expansions, the same at every galaxy size. The plan says `plotting` until the search ends. Until then anything that shows a jump
+ * count uses `routeEstimate`, which needs only the coarse level.
+ */
+export interface RoutePlan {
+  from: number; to: number;
+  /** Coarse level: the chain of 4-adjacent sectors from the start's sector to the target's (empty for near routes). */
+  chain: number[];
+  /** Exact level: the route, excluding `from`, every hop a lane. Empty while `plotting` and when no route exists. */
+  path: number[];
+  /** True until the exact search has ended. */
+  plotting: boolean;
+  /** Nodes expanded by the most recent call, and by all calls; `chainExpanded` is the sectors popped finding the coarse chain (once, in `plotRoute`). */
+  lastExpanded: number; expanded: number; chainExpanded: number;
+  /** The search in progress (the coarse chain first, then the exact A*); gone when done. */
+  search: Search | null; coarse: Coarse | null;
+  /** Work in progress between slices: the corridor being built from the chain, and the path being read back from the finished search. */
+  build: { corridor: Set<number>; at: number } | null; trace: { path: number[]; at: number; x: number } | null;
+}
+interface Search { g: Map<number, number>; prev: Map<number, number>; heap: MinHeap; done: Set<number>; corridor: ReadonlySet<number> | undefined; best: number }
+/** Every planning call expands at most this many systems (the coarse chain: sectors, as many as the chain is long), at every galaxy size. */
+export const SLICE_NODES = 800;
+
+const isFar = (from: number, to: number) => isRealShape(size) && sectorGap(sectorOf(from), sectorOf(to)) > HIERARCHICAL_GAP;
+
+/** Starts a plan: the coarse chain for far routes, then the first slice of the exact search. */
+export function plotRoute(from: number, to: number): RoutePlan {
+  const plan: RoutePlan = { from, to, chain: [], path: [], plotting: false, lastExpanded: 0, expanded: 0, chainExpanded: 0, search: null, coarse: null, build: null, trace: null };
+  if (from === to || !validId(from) || !validId(to)) return plan;
+  plan.plotting = true;
+  if (isFar(from, to)) plan.coarse = coarseSearch(sectorOf(from), sectorOf(to)); else beginExact(plan, undefined);
+  extendRoute(plan); return plan;
+}
+function beginExact(plan: RoutePlan, corridor: ReadonlySet<number> | undefined): void {
+  plan.search = { g: new Map([[plan.from, 0]]), prev: new Map([[plan.from, -1]]), heap: new MinHeap(), done: new Set(), corridor, best: plan.from };
+  plan.search.heap.push([hOf(plan.from, plan.to), plan.from]);
+}
+
+/**
+ * Runs the next slice of plotting (the coarse chain, the corridor, the exact search, then reading the path back; a no-op once plotting has ended).
+ * Every phase counts its units (sector pops, corridor sectors added, system expansions, path hops written) toward one budget, so a call does at
+ * most SLICE_NODES units of work whatever the route length. Returns the units done by the call.
+ */
+export function extendRoute(plan: RoutePlan): number {
+  plan.lastExpanded = 0;
+  let n = 0;
+  if (plan.coarse) { // level one: the chain of sectors
+    const c = plan.coarse, chain = coarseStep(c, SLICE_NODES); n = c.work; plan.chainExpanded += n;
+    if (chain) { plan.coarse = null; plan.chain = chain; if (chain.length) plan.build = { corridor: new Set<number>(), at: 0 }; else beginExact(plan, undefined); }
+    plan.lastExpanded = n; plan.expanded += n; return n;
+  }
+  if (plan.build) { // the corridor: the ring around each chain sector, a few chain sectors per call
+    const b = plan.build, chain = plan.chain;
+    while (b.at < chain.length) {
+      const ring = sectorsInRing(chain[b.at], CORRIDOR_RING); if (n && n + ring.length + 1 > SLICE_NODES) break;
+      b.corridor.add(chain[b.at]); for (const m of ring) b.corridor.add(m); n += ring.length + 1; b.at++;
+    }
+    if (b.at >= chain.length) { plan.build = null; beginExact(plan, b.corridor); }
+    plan.lastExpanded = n; plan.expanded += n; return n;
+  }
+  if (plan.trace) { // the path, read back from the target one slice of hops at a time (written in place, so nothing is shifted or reversed)
+    const t = plan.trace, s = plan.search!;
+    while (t.at >= 0 && n < SLICE_NODES) { t.path[t.at--] = t.x; t.x = s.prev.get(t.x)!; n++; }
+    if (t.at < 0) { plan.path = t.path; plan.trace = null; plan.plotting = false; plan.search = null; }
+    plan.lastExpanded = n; plan.expanded += n; return n;
+  }
+  const s = plan.search;
+  if (!s) return 0;
+  const to = plan.to;
+  while (s.heap.size && n < SLICE_NODES) {
+    const [, c] = s.heap.pop(); n++; if (s.done.has(c)) continue; s.done.add(c);
+    if (c === to) { const len = s.g.get(to)!; plan.trace = { path: new Array<number>(len), at: len - 1, x: to }; break; }
+    if (hOf(c, to) < hOf(s.best, to)) s.best = c;
+    const gc = s.g.get(c)!;
+    for (const m of linksOf(c)) {
+      if (s.corridor && !s.corridor.has(sectorOf(m))) continue;
+      const gn = gc + 1; if (gn >= (s.g.get(m) ?? Infinity)) continue;
+      s.g.set(m, gn); s.prev.set(m, c); s.heap.push([gn + hOf(m, to), m]);
     }
   }
-  return null;
+  if (plan.search && !plan.trace && !s.heap.size) { // the corridor held no route (never expected: the chain is made of gate lanes): search the whole graph, still in slices
+    if (s.corridor) { s.corridor = undefined; s.g = new Map([[plan.from, 0]]); s.prev = new Map([[plan.from, -1]]); s.heap = new MinHeap(); s.done = new Set(); s.heap.push([hOf(plan.from, to), plan.from]); }
+    else { plan.plotting = false; plan.search = null; }
+  }
+  plan.lastExpanded = n; plan.expanded += n; return n;
 }
+/** Search weight on the straight-line heuristic: lanes run at about 190 units, MAX_LANE is 450, so a weight of 2 is still below the real cost per unit. */
+const HEUR_WEIGHT = 2;
+const hOf = (id: number, to: number) => Math.hypot(px(id) - px(to), py(id) - py(to)) / maxLane() * HEUR_WEIGHT;
+
+/** Progress of plotting, 0..1: how far the best system reached is along the way to the target (for a "plotting" display). */
+export function plotProgress(plan: RoutePlan): number {
+  if (!plan.plotting) return 1;
+  if (!plan.search) return 0;
+  const d0 = hOf(plan.from, plan.to) || 1; return Math.max(0, Math.min(0.99, 1 - hOf(plan.search.best, plan.to) / d0));
+}
+
+/** The whole exact route, resolved slice by slice (tests and non-interactive callers; interactive code uses `plotRoute` and `extendRoute`). */
+export function resolveRoute(plan: RoutePlan): number[] { while (plan.plotting) extendRoute(plan); return plan.path; }
+
+/** The complete route, resolved synchronously: bounded work for near routes, but a far crossing takes as long as it takes. Not for interactive code. */
+export function routeScaled(from: number, to: number): number[] { return resolveRoute(plotRoute(from, to)); }
+/**
+ * A bounded stand-in for a far route's systems, for callers that only need what the route passes through (danger, not the hops): the two ends
+ * and one system in each of up to `count` sectors spread evenly along the coarse chain. Needs only the coarse level (a few hundred sector pops).
+ */
+export function sampleRoute(from: number, to: number, count = 8): number[] {
+  const chain = sectorChain(sectorOf(from), sectorOf(to)).chain; const out = new Set<number>([from, to]);
+  for (let k = 1; k <= count && chain.length > 2; k++) {
+    const si = chain[Math.floor(k * (chain.length - 1) / (count + 1))]; out.add(si * SECTOR_SYSTEMS + (from % SECTOR_SYSTEMS));
+  }
+  return [...out].filter(validId);
+}
+/** Whether a route between these two systems is planned hierarchically (far apart in a real-shaped galaxy) and so is a plot, not a lookup. */
+export const isFarRoute = (from: number, to: number): boolean => validId(from) && validId(to) && isFar(from, to);
+
+/**
+ * Jump count of a plan: exact when plotting has ended, otherwise a coarse estimate from the straight-line distance (the coarse chain
+ * is a staircase of sectors, so it is not used for length). Near routes finish in their first call, so this is only ever an estimate for far routes.
+ */
+export function routeEstimate(plan: RoutePlan): number {
+  if (!plan.plotting) return plan.path.length;
+  return Math.ceil(Math.hypot(px(plan.from) - px(plan.to), py(plan.from) - py(plan.to)) * JUMPS_PER_UNIT);
+}
+/** Jumps per map unit of straight-line distance along a typical far route (median of sampled far pairs at 100k: 0.0097). */
+const JUMPS_PER_UNIT = 1 / 105;
+
+/** `routeEstimate` for a pair of systems, without a search. Exact for 0 and 1 jumps only. */
+export function estimateJumps(from: number, to: number): number {
+  if (from === to || !validId(from) || !validId(to)) return 0;
+  return Math.max(1, Math.ceil(Math.hypot(px(from) - px(to), py(from) - py(to)) * JUMPS_PER_UNIT));
+}
+
+const planned = new Map<number, RoutePlan>();
+const PLANNED_CAP = 6;
+/**
+ * The plan for getting from `from` to `to`, for callers that ask again every frame (autopilot, HUD, map). Reuses the plan in progress and
+ * runs one more slice of it each time it is asked while it is still plotting; once done, `from` moving along the path drops what was flown.
+ * A few plans are kept (by target), so the map and the autopilot do not restart each other's.
+ */
+export function planFor(from: number, to: number): RoutePlan {
+  const p = planned.get(to);
+  if (p) {
+    if (p.plotting && p.from === from) { extendRoute(p); return p; }
+    if (!p.plotting) {
+      if (from === p.from) return p;
+      const at = p.path.indexOf(from); if (at >= 0) { p.path = p.path.slice(at + 1); p.from = from; return p; }
+    }
+    planned.delete(to);
+  }
+  const q = plotRoute(from, to); planned.set(to, q);
+  if (planned.size > PLANNED_CAP) planned.delete(planned.keys().next().value!);
+  return q;
+}
+/** Whether the plan for this trip is still being plotted (false when there is none or it is done). */
+export const isPlotting = (from: number, to: number): boolean => { const p = planned.get(to); return !!p && p.plotting && p.from === from; };
+
+function coarseSearch(a: number, b: number): Coarse {
+  const ax = cellX(a), ay = cellY(a), bx = cellX(b), by = cellY(b), len = Math.hypot(bx - ax, by - ay) || 1;
+  const stray = (si: number) => Math.abs((bx - ax) * (cellY(si) - ay) - (by - ay) * (cellX(si) - ax)) / len;
+  const h = (si: number) => COARSE_WEIGHT * (Math.abs(cellX(si) - bx) + Math.abs(cellY(si) - by));
+  const c: Coarse = { work: 0, out: null, x: -1, flip: -1, cost: new Map([[a, 0]]), prev: new Map([[a, -1]]), heap: new MinHeap(), done: new Set(), goal: b, stray, h };
+  c.heap.push([h(a), a]); return c;
+}
+/**
+ * Runs up to `budget` units of coarse work and records them in `c.work`: every heap pop (duplicates included), every step of reading the chain
+ * back from the goal, and every swap of reversing it. Returns the chain when it is complete, [] when the sectors run out, null when it needs another slice.
+ */
+function coarseStep(c: Coarse, budget: number): number[] | null {
+  let n = 0; c.work = 0;
+  const done = (r: number[] | null) => { c.work = n; return r; };
+  while (!c.out) {
+    if (!c.heap.size) return done([]);
+    if (n >= budget) return done(null);
+    const [, s] = c.heap.pop(); n++; if (c.done.has(s)) continue; c.done.add(s);
+    if (s === c.goal) { c.out = []; c.x = s; break; }
+    for (const m of neighbourSectors(s, false)) { const gn = c.cost.get(s)! + 1 + 0.02 * c.stray(m); if (gn >= (c.cost.get(m) ?? Infinity)) continue; c.cost.set(m, gn); c.prev.set(m, s); c.heap.push([gn + c.h(m), m]); }
+  }
+  const out = c.out!;
+  while (c.x !== -1) { if (n >= budget) return done(null); out.push(c.x); c.x = c.prev.get(c.x)!; n++; }
+  if (c.flip < 0) c.flip = 0;
+  while (c.flip < out.length >> 1) { if (n >= budget) return done(null); const i = c.flip++, j = out.length - 1 - i, t = out[i]; out[i] = out[j]; out[j] = t; n++; }
+  return done(out);
+}
+interface Coarse { work: number; out: number[] | null; x: number; flip: number; cost: Map<number, number>; prev: Map<number, number>; heap: MinHeap; done: Set<number>; goal: number; stray: (si: number) => number; h: (si: number) => number }
+/** A slight weight on the sector heuristic keeps the coarse search to the line between the ends instead of the whole rectangle of equal staircases. */
+const COARSE_WEIGHT = 1.02;
+function sectorChain(a: number, b: number): { chain: number[]; expanded: number } {
+  const c = coarseSearch(a, b); const chain = coarseStep(c, Infinity) ?? []; return { chain, expanded: c.done.size };
+}
+export const sectorRoute = (a: number, b: number): number[] => sectorChain(a, b).chain;
+
+const CORRIDOR_RING = 3;
 
 // ---------------------------------------------------------------- summary-level simulation (far regions)
 
@@ -475,9 +935,12 @@ export const summarisedSectors = () => summaryCache.size;
  * One line per sector of the galaxy, from the cheap owner layer (no lanes, no bodies) with the player's galaxy diff laid over it
  * and, for systems the player never touched, the sector's free-running summary war (`farFront`). Nothing is stored.
  */
+/** Whether a sector's summary is already computed. */
+export const summaryCached = (si: number): boolean => summaryCache.has(si);
 export function sectorSummary(si: number, day: number, diffOwner: Record<string, string> = {}): SectorSummary {
   let base = summaryCache.get(si);
   if (!base) {
+    scaleWork.summaries++;
     const o = ownersOf(si); const by: Record<string, number> = {}; let tech = 0, danger = 0, border = 0;
     for (let i = 0; i < SECTOR_SYSTEMS; i++) { by[o.faction[i]] = (by[o.faction[i]] ?? 0) + 1; tech += o.tech[i]; danger += o.danger[i]; if (o.danger[i] > 0.5) border++; }
     base = { sector: si, region: regionOfSector(si), systems: SECTOR_SYSTEMS, byFaction: by, dominant: '', tech: tech / SECTOR_SYSTEMS, danger: danger / SECTOR_SYSTEMS, border };
@@ -514,15 +977,13 @@ export function neighbourhood(from: number, maxJumps: number, limit = 400): Sys[
   return out;
 }
 
-/** Radius around the galaxy centre that story placement (the gate, rivals' homes) draws from at scaled sizes: the same ~180-system core as the original galaxy. */
+/** Radius around the story centre that story placement (the gate, rivals' homes) draws from at scaled sizes: the same ~180-system core as the original galaxy. */
 export const STORY_RADIUS = 1250;
-/** Systems the story may use: the whole galaxy at 180, otherwise those inside STORY_RADIUS of the centre. */
+/** Systems the story may use: the whole galaxy at 180, otherwise those inside STORY_RADIUS of the story centre. Visits only the sectors that overlap that circle. */
 export function storyPool(): Sys[] {
-  const out: Sys[] = [];
-  for (const si of Array.from({ length: sectorCount() }, (_, i) => i)) {
-    const b = sectorBounds(si);
-    if (b.x1 < -STORY_RADIUS || b.x0 > STORY_RADIUS || b.y1 < -STORY_RADIUS || b.y0 > STORY_RADIUS) continue;
-    for (const s of sectorSystems(si)) if (Math.hypot(s.x, s.y) <= STORY_RADIUS) out.push(s);
+  const out: Sys[] = []; const c = storyCentre(); const near: number[] = [];
+  for (const si of sectorsInRect(c.x - STORY_RADIUS, c.y - STORY_RADIUS, c.x + STORY_RADIUS, c.y + STORY_RADIUS, near)) {
+    for (const s of sectorSystems(si)) if (Math.hypot(s.x - c.x, s.y - c.y) <= STORY_RADIUS) out.push(s);
   }
   return out;
 }

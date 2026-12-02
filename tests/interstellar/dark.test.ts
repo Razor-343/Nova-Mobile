@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { galaxy, systemDetail } from '../../src/sim/game/galaxy';
+import { galaxy, systemDetail, type Sys } from '../../src/sim/game/galaxy';
 import { GALAXY_SIZES, LEGACY_SIZE, setGalaxySize } from '../../src/sim/game/galaxyScale';
 import { darkCell, darkSystem, darkSystemsNear, isDarkId, systemExists } from '../../src/sim/game/darkSystems';
 import { DARK, LY } from '../../src/content/data/interstellar';
@@ -15,6 +15,9 @@ function allDark(): number[] {
   return out;
 }
 
+/** The first `m` systems by id. Real-shaped galaxies number sectors by grid cell, so some ids hold no system and `g[i]` is undefined there. */
+const firstSystems = (g: Sys[], m: number): Sys[] => { const out: Sys[] = []; for (let i = 0; out.length < m && i < g.length; i++) { const s = g[i]; if (s) out.push(s); } return out; };
+
 describe('dark systems (ISL-64, AC2)', () => {
   it('ids decode to a cell and back', () => { expect(darkCell(DARK.idBase + 100 * 256 + 100)).toEqual([0, 0]); expect(darkCell(5)).toBeNull(); expect(isDarkId(5)).toBe(false); });
 
@@ -22,8 +25,7 @@ describe('dark systems (ISL-64, AC2)', () => {
     it(`at ${n} systems: lane-less, unclaimed, dangerous, clear of every lane system, deterministic`, () => {
       setGalaxySize(n);
       const ids = allDark(); expect(ids.length).toBeGreaterThan(n === 180 ? 3 : 10);
-      const g = galaxy(), lane: { x: number; y: number }[] = [];
-      for (let i = 0; i < Math.min(g.length, 700); i++) lane.push(g[i]);
+      const g = galaxy(), lane: { x: number; y: number }[] = firstSystems(g, 700);
       for (const id of ids.slice(0, 40)) {
         const s = g[id]; expect(s, 'galaxy()[id] resolves it').toBeDefined();
         expect(s.id).toBe(id); expect(s.dark).toBe(true); expect(s.links).toEqual([]); expect(s.faction).toBe('none'); expect(s.tech).toBe(0);

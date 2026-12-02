@@ -4,7 +4,7 @@ import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
 import { FACTION, YARD_VARIANTS, MAKER_MODULES, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
 import {
-  Batch, DOT_K, ICON_K, LabelGrid, buildNext, clearWanted, detailAlpha, drawOverview, drawStarDots, facCol, haloText, labelAlpha, laneStyle, lodOf, markRadius, posX, posY,
+  Batch, DOT_K, ICON_K, LabelGrid, beginRedraw, buildNext, clearWanted, detailAlpha, drawOverview, drawStarDots, facCol, haloText, labelAlpha, laneStyle, lodOf, markRadius, posX, posY,
   sectorAtScreen, smooth, systemMix, textWidth, visibleSectors, wantSector, wantedSectors, zoomIntoSector, zoomRange,
 } from './galaxyLod';
 import { GALAXY_SIZES, LEGACY_SIZE, SIZE_LABEL, galaxySize, isScaled, sectorBuilt, sectorOf, sectorSystems } from '../sim/game/galaxyScale';
@@ -50,6 +50,7 @@ import { initHoldingsActs } from './holdingsActs';
 import { claimCard, holdingView } from './basesPanel';
 import { facilitiesText } from './holdingSteps';
 import { initBasesActs } from './basesActs';
+import { initGatewayActs } from './gatewayActs';
 import { holdingAtBody, holdingOfSite, isOrbitalSite } from '../sim/game/bases';
 import { shipyardView, syncTurntable, disposeTurntable } from './shipyard';
 import { rankCard, skillsView, standingView, unlockList } from './progressView';
@@ -397,6 +398,7 @@ acts.slot = v => { slotTab = v as Slot; };
 acts.fit = id => { if (!installModule(id)) return; app.world.refit(); msgs = []; };
 // unfit, sellfit, storage, crew and assets actions: see holdingsActs.ts (unfit now moves the module to storage; selling is explicit)
 initBasesActs(acts, { site: () => site, body: () => body, say: m => { msgs = [m]; }, save, refresh: () => { systemDetail(body.sysId); site = body.sites.find(x => x.id === site?.id) ?? site; } });
+initGatewayActs(acts, { say: m => { msgs = [m]; }, save, refresh: () => { systemDetail(body.sysId); site = body.sites.find(x => x.id === site?.id) ?? site; }, arrived: from => { app.world.load(P.sys, from); close(); app.toast(`Through the gate: ${galaxy()[P.sys].name}`); } });
 initJobsActs(acts, { say: m => { msgs = m ? [m] : []; }, save, hullChanged: () => { if (app.world) app.world.player.hull = P.hull; } });
 initHoldingsActs(acts, { site: () => site, say: m => { msgs = [m]; }, refit: () => app.world.refit(), wingsChanged: () => crewChanged(), save });
 
@@ -740,7 +742,7 @@ function galaxyRender(): string {
   const hereP = placeOf(P.deep ? { k: 'deep', id: P.deep.id } : { k: 'sys', id: P.sys }), lyHere = hereP ? lyBetween(hereP, s) : 0;
   const cost = app.world.jumpCost(), plan = planRoute(P.sys, s.id, cost, P.fuel), here = s.id === P.sys;
   const chain = plan.legs.length ? `<div class="gchain"><b>${t('map.chain')}</b>${plan.legs.map(l => `<div class="leg${l.left < -1e-9 ? ' out' : ''}">${t('map.leg', { from: esc(g[l.from].name), to: esc(g[l.to].name), fuel: fx(l.fuel), left: fx(Math.max(0, l.left)) })}</div>`).join('')}</div>` : '';
-  const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.jumps} jump${plan.jumps === 1 ? '' : 's'} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
+  const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.plotting ? '~' : ''}${plan.jumps} jump${plan.jumps === 1 ? '' : 's'}${plan.plotting ? ` · ${t('route.plotting')}` : ''} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
   const targets = campaignTargets().filter(x => x.sys === s.id).map(x => `<div class="dim pay">${esc(x.title)}: ${esc(x.text)}</div>`).join('');
   const secWarn = routeSecWarn(plan.legs);
   const short = plan.short > 0 ? `<div class="warn">${t('map.short', { n: fx(plan.short) })}</div>` : '';
@@ -780,7 +782,10 @@ function galaxyDraw() {
   const sx = (wx: number) => (wx - gv.x) * gv.k + W / 2, sy = (wy: number) => (wy - gv.y) * gv.k + H / 2;
   const cost = app.world.jumpCost(), reach = reachable(P.sys, cost, P.fuel);
   const bm = gopt.trade ? bestMargin(P.sys, gameDay(), 3, new Set(reach.keys())) : null;
-  const plan = P.routeTo !== null && P.routeTo !== P.sys ? planRoute(P.sys, P.routeTo, cost, P.fuel) : null;
+  const planOf = (to: number | null) => to !== null && to !== P.sys ? planRoute(P.sys, to, cost, P.fuel) : null;
+  let plan = planOf(P.routeTo);
+  // a far crossing is plotted a slice per frame (ISL-117): keep drawing until it is known, then redraw the panel with the real jump count
+  let selPlan = gsel !== P.routeTo && gsel >= 0 ? planOf(gsel) : null;
   const visited = new Set(P.visited), targets = campaignTargets();
   const dests = new Set([...P.missions.map(m => m.destSys), ...targets.map(t => t.sys)]);
   // Labels that always show, at every zoom: the player, the selection, the route target, mission targets and the best trade run.
@@ -788,12 +793,13 @@ function galaxyDraw() {
   const named = (id: number | null | undefined, name?: string) => { if (id != null && id >= 0 && !pri.has(id)) pri.set(id, name ?? g[id].name); };
   named(P.sys); named(gsel); named(P.routeTo); named(bm?.toSys); for (const m of P.missions) named(m.destSys, m.destName); for (const ct of targets) named(ct.sys);
   const vis: Sys[] = [], secs: number[] = [], built = new Set<number>();
-  let raf = 0;
+  let raf = 0, wasPlotting = false;
   const kick = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!c.isConnected) return; buildNext(12); draw(); }); };
   const draw = () => {
+    if (plan?.plotting) plan = planOf(P.routeTo); if (selPlan?.plotting) selPlan = planOf(gsel); // one more slice each frame
     const t0 = performance.now(), k = gv.k, mix = systemMix(k), grow = smooth(DOT_K, ICON_K, k);
     x.fillStyle = '#04060c'; x.fillRect(0, 0, W, H); x.textAlign = 'center';
-    mapLabels.reset(W, H);
+    mapLabels.reset(W, H); beginRedraw();
     const off = markRadius(k, true) + 6;
     for (const [id, name] of pri) mapLabels.place(sx(posX(id)), sy(posY(id)) - off + 3, textWidth(name, 11), 13, true);
     let more = drawOverview(x, W, H, gv, { alpha: 1 - mix, me: P.sys, day: gameDay(), diff: P.diff.owner, labels: mapLabels, deadline: t0 + 10 });
@@ -802,8 +808,7 @@ function galaxyDraw() {
       if (scaled) {
         clearWanted();
         for (const si of visibleSectors(gv, W, H, 40, secs)) { if (sectorBuilt(si)) { built.add(si); for (const s of sectorSystems(si)) vis.push(s); } else wantSector(si); }
-        drawStarDots(x, W, H, gv, wantedSectors(), mix, 2 * markRadius(k, false));
-        if (wantedSectors().length) more = true;
+        if (drawStarDots(x, W, H, gv, wantedSectors(), mix, 2 * markRadius(k, false)) || wantedSectors().length) more = true;
       } else for (let i = 0; i < g.length; i++) vis.push(g[i]);
       const inView = (px: number, py: number, m: number) => px > -m && py > -m && px < W + m && py < H + m;
       if (gopt.terr) { for (const s of vis) { const o = systemOwner(s.id), px = sx(s.x), py = sy(s.y); if (FACTION[o] && inView(px, py, 60)) mapTerr.dot(facCol(o), px, py, 30 * k + 12); } mapTerr.fill(x, 0.13 * mix); }
@@ -866,6 +871,7 @@ function galaxyDraw() {
       x.beginPath(); x.moveTo(12, H - 14); x.lineTo(12 + len, H - 14); x.moveTo(12, H - 18); x.lineTo(12, H - 10); x.moveTo(12 + len, H - 18); x.lineTo(12 + len, H - 10); x.stroke();
       x.textAlign = 'left'; x.fillText(`${ly} ly`, 14, H - 22); x.textAlign = 'center'; }
     for (const [id, name] of pri) { x.fillStyle = id === gsel ? '#fff' : id === P.sys ? '#e8eefc' : 'rgba(200,215,240,0.85)'; haloText(x, name, sx(posX(id)), sy(posY(id)) - off); }
+    if (plan?.plotting || selPlan?.plotting) { wasPlotting = true; kick(); } else if (wasPlotting) { wasPlotting = false; refresh(); }
     if (more) kick();
   };
   draw();
