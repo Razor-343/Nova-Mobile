@@ -337,7 +337,7 @@ describe('weekly board', () => {
 
 describe('saves (no version bump)', () => {
   it('this feature adds no migration of its own: the chain ends at the v9 galaxy clock of ISL-65', () => {
-    expect(SAVE_VERSION).toBe(13); expect(MIGRATIONS.length).toBe(12);
+    expect(SAVE_VERSION).toBe(14); expect(MIGRATIONS.length).toBe(13);
   });
   it('a save without any exploration or endgame keys loads, with nothing discovered and the endgame locked', () => {
     const raw = JSON.parse(JSON.stringify(P)); for (const k of Object.keys(raw.looted)) if (k.startsWith('xp:')) delete raw.looted[k];

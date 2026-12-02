@@ -307,6 +307,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 /* Interstellar planner and trips (ISL-64) */
 .irow { display:flex; justify-content:space-between; gap:10px; padding:2px 0; font-size:13px; flex-wrap:wrap; } .irow span { color:var(--dim); } .irow b { text-align:right; }
 .card.hold { border-color:#ffc84a; } .card.warnbox { border-color:#6b4a22; } .card.warnbox .warn { font-size:12px; padding:2px 0; }
+ol.steps { margin: 4px 0 4px 18px; padding: 0; font-size: 12px; } ol.steps li.cur { color: #fff; }
 
 /* ---------- Phone density (ISL-143) ----------
    Phones (short side under 500 css px) show one panel at a time. Portrait: a bottom sheet from half the screen up to the free height, dragged by its title bar.

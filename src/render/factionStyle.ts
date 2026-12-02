@@ -1,12 +1,17 @@
 // Faction design language for hulls and stations (ISL-53, addendum B2, building on design 4.3). Each major faction has a shape
 // vocabulary (section profile, preferred forward sections, wings and hab parts), a decal set, and a detail density. The palette and
 // the panel livery stay in materials.ts (HULL_SETS). Minor groups reuse the parent culture picked from their style, plus a twist.
+// ISL-146 (addendum E9): a manufacturer build carries its maker's design language instead (makerStyle), which fills the same
+// FactionStyle shape plus the language-only fields (primitive, symmetry, fins, engine and radiator layout, windows, panels, nose).
 import { FACTION } from '../content/tables';
+import { shipMakerById, type ShipMaker } from '../content/shipMakers';
+import { DESIGN_LANGUAGE } from '../content/data/designLanguages';
+import type { DeckRule, EngineLayout, FinRule, HullPrimitive, PanelPattern, RadiatorLayout, Symmetry, WindowPattern } from '../content/schema';
 import { hashStr } from '../core/util';
 
 export type Cross = 'angular' | 'round' | 'ragged';
-export type FwdKind = 'bridge' | 'prow' | 'dish' | 'cockpit';
-export type WingKind = 'swept' | 'pylon' | 'fin' | 'strake' | 'none';
+export type FwdKind = 'bridge' | 'prow' | 'dish' | 'cockpit' | 'ram' | 'blunt';
+export type WingKind = 'swept' | 'pylon' | 'fin' | 'strake' | 'delta' | 'canard' | 'none';
 export type HabKind = 'ring' | 'wheel' | 'modules' | 'none';
 export type DecalKind = 'stripe' | 'chevron' | 'roundel' | 'hazard' | 'glyph' | 'cross';
 
@@ -20,6 +25,12 @@ export interface FactionStyle {
   beam: number;
   /** Adds spikes and jutting plates (raiders, cults). */
   jagged?: boolean;
+  /** Manufacturer language fields (ISL-146). Absent on faction styles: the classic grammar applies. */
+  lang?: {
+    primitive: HullPrimitive; symmetry: Symmetry; fins: FinRule; deck: DeckRule; engines: EngineLayout; radiators: RadiatorLayout; windows: WindowPattern; panels: PanelPattern;
+    /** Resolved proportions: depth and the two taper multipliers, the rest fractions of length. */
+    depth: number; taper: number; tailTaper: number; fwdAt: number; wingSpan: number; wingSweep: number; radSpan: number; nozzleR: number; extraRadiators: number;
+  };
 }
 
 const S = (cross: Cross, fwd: FwdKind[], wings: WingKind[], hab: HabKind[], decal: DecalKind, detail = 1, beam = 1, jagged = false): FactionStyle =>
@@ -60,7 +71,7 @@ FACTION_STYLES.ally = FACTION_STYLES.player;
 const MAJORS = Object.keys(FACTION_STYLES).filter(k => k !== 'player' && k !== 'ally' && k !== 'independent');
 
 /** The style a faction id resolves to, and the major culture behind it. */
-export interface ResolvedStyle { style: FactionStyle; parent: string; /** 0 for majors; minor groups get a deterministic twist index 1..3. */ twist: number }
+export interface ResolvedStyle { style: FactionStyle; parent: string; /** 0 for majors; minor groups get a deterministic twist index 1..3. */ twist: number; /** The manufacturer whose language this is (ISL-146), if any. */ maker?: ShipMaker }
 
 const cache = new Map<string, ResolvedStyle>();
 export function resolveStyle(faction: string): ResolvedStyle {
@@ -80,6 +91,28 @@ export function resolveStyle(faction: string): ResolvedStyle {
     out = { parent, twist, style: { ...base, decal: decals[(decals.indexOf(base.decal) + twist) % decals.length], beam: base.beam * (0.92 + 0.06 * twist), fwd: [...base.fwd].reverse() } };
   }
   cache.set(faction, out); return out;
+}
+
+/** A manufacturer's design language as a style: every enumeration already decided by the maker, every range already a number. */
+export function makerStyle(m: ShipMaker): FactionStyle {
+  const p = m.params, lang = DESIGN_LANGUAGE[m.language];
+  return {
+    cross: lang?.cross ?? 'angular', fwd: [p.nose], wings: [p.wings], hab: [p.hab], decal: p.decal, detail: p.greeble, beam: p.beam, ...(lang?.jagged ? { jagged: true } : {}),
+    lang: { primitive: p.primitive, symmetry: p.symmetry, fins: p.fins, deck: p.deck, engines: p.engines, radiators: p.radiators, windows: p.windows, panels: p.panels,
+      depth: p.depth, taper: p.taper, tailTaper: p.tailTaper, fwdAt: p.fwdAt, wingSpan: p.wingSpan, wingSweep: p.wingSweep, radSpan: p.radSpan, nozzleR: p.nozzleR, extraRadiators: p.extraRadiators },
+  };
+}
+const makerCache = new Map<string, ResolvedStyle>();
+/**
+ * The style for a hull: its maker's language when it is a manufacturer build (ISL-146), else the faction style as before.
+ * The parent culture is still the faction's, so liveries and station kin stay with the faction.
+ */
+export function resolveHullStyle(faction: string, makerId?: string): ResolvedStyle {
+  const m = makerId ? shipMakerById(makerId) : undefined;
+  if (!m) return resolveStyle(faction);
+  const key = `${faction}|${m.id}`; const hit = makerCache.get(key); if (hit) return hit;
+  const out: ResolvedStyle = { style: makerStyle(m), parent: resolveStyle(faction).parent, twist: 0, maker: m };
+  makerCache.set(key, out); return out;
 }
 
 export const missingStyles = (ids: readonly string[]): string[] => ids.filter(id => !FACTION_STYLES[id]);

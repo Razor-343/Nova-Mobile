@@ -2,6 +2,7 @@
 // one WebGL canvas per sheet. Driven by e2e/gallery.spec.ts, which screenshots it. Dev server only; never part of the build.
 import * as THREE from 'three';
 import { SHIPS, SHIP } from '/src/content/tables';
+import { SHIP_MAKERS, SHIP_CLASSES, HULL_CLASS, DESIGN_LANGUAGE, makerHull, hullLengthM, hullCrew, type MkTier, type SizeVariant } from '/src/content';
 import { shipMesh, stationMesh, ShipKit } from '/src/render/meshes';
 import { STATION_KINDS } from '/src/render/stationGen';
 import { playerStationMesh } from '/src/render/playerStation';
@@ -38,6 +39,22 @@ function sheet(name: string): { tiles: Tile[]; cols: number } {
       player('12 modules', upto(12)), player('12 · upgraded factory + rig', [...upto(6), m('factory', 'built', 3), ...order.slice(7, 10).map(id => m(id)), m('rig', 'built', 3), m('refinery', 'built', 3)]),
       player('4 + dock building', [...upto(1), m('habitat'), m('storage'), m('dock', 'building')]), player('4 · raid hit the market', [...upto(3), m('market', 'built', 1, 99)]),
     ] };
+  }
+  // ISL-146: manufacturer builds. One maker per design language (maker i uses language i mod 30), each on the same four classes.
+  const made = (def: ReturnType<typeof makerHull>, label: string): Tile => ({ label, yaw: -0.7, make: () => shipMesh(def, def.faction ?? 'independent', kit, true) });
+  m = /^makers-(\d)$/.exec(name);
+  if (m) {
+    const makers = SHIP_MAKERS.slice((+m[1] - 1) * 15, +m[1] * 15), classes: [string, string][] = [['warden', 'frigate'], ['lawgiver', 'cruiser'], ['mule', 'container'], ['paramount', 'carrier']];
+    return { cols: 4, tiles: makers.flatMap(mk => classes.map(([id, cls]) => made(makerHull(SHIP[id], mk, 2, 'M'), `${mk.short} · ${DESIGN_LANGUAGE[mk.language].name} · ${cls}`))) };
+  }
+  if (name === 'variants') { // one maker's frigate across Mk I-V, and its cruiser across the five sizes
+    const mk = SHIP_MAKERS[0], tiers: MkTier[] = [1, 2, 3, 4, 5], sizes: SizeVariant[] = ['S', 'M', 'L', 'XL', 'capital'];
+    return { cols: 5, tiles: [...tiers.map(tier => made(makerHull(SHIP.warden, mk, tier, 'M'), `${mk.short} Warden · Mk ${'I II III IV V'.split(' ')[tier - 1]}`)), ...sizes.map(s => made(makerHull(SHIP.lawgiver, mk, 2, s), `${mk.short} Lawgiver · ${s}`))] };
+  }
+  if (name === 'classes') { // one authored hull per real class, labelled with the real length and crew it stands for
+    const pick: Record<string, string> = { fighter: 'gnat', corvette: 'bulwark', frigate: 'warden', destroyer: 'tribune', cruiser: 'lawgiver', battlecruiser: 'sovereign', battleship: 'tyrant', carrier: 'paramount',
+      bulk: 'colossus', container: 'drover', tanker: 'brimstone', ore: 'laker', liner: 'grandtour', tug: 'pallet', mining: 'pickaxe', survey: 'wayfinder', salvage: 'gantry', support: 'rivet' };
+    return { cols: 6, tiles: SHIP_CLASSES.map(c => { const id = pick[c.id]; if (HULL_CLASS[id] !== c.id) throw new Error(`${id} is not a ${c.id}`); return hull(id, undefined, SHIP[id].stdModules, `${c.name} · ${SHIP[id].name} · ~${hullLengthM(SHIP[id])} m · crew ${hullCrew(SHIP[id])}`); }) };
   }
   if (name === 'factions') {
     const facs = ['concord', 'hegemony', 'combine', 'freehold', 'covenant', 'drift', 'redwake', 'ashen', 'korvane', 'helix', 'ironvein', 'thalassa', 'kestrel', 'sable', 'stellan', 'orison'];

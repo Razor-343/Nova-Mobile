@@ -79,10 +79,99 @@ export interface ShipDef {
   sizeClass: SizeClass;
   /** Real-world analogue (a vessel or aircraft class) and the research note that records the figures (addendum A1). */
   ref: Ref;
-  /** In-game manufacturer id (see MANUFACTURERS in generators.ts), if the hull has one. */
+  /** In-game manufacturer id (MANUFACTURERS in generators.ts, or a generated ship maker from shipMakers.ts), if the hull has one. */
   maker?: string;
   /** Set on procedural variants only: the authored hull this was derived from. */
   variantOf?: string;
+  /** Tech tier Mk I..V (1..5) of a manufacturer build (shipMakers.ts makerHull). Absent on authored hulls (read as Mk II). */
+  mk?: MkTier;
+  /** Size variant of a manufacturer build. Absent on authored hulls (read as 'M'). */
+  sizeVariant?: SizeVariant;
+}
+
+/** Variant axes of addendum E9: tech tier and size. Gear uses the quality tiers above; hulls use these. */
+export type MkTier = 1 | 2 | 3 | 4 | 5;
+export const MK_TIERS: readonly MkTier[] = [1, 2, 3, 4, 5];
+export const MK_LABEL: Record<MkTier, string> = { 1: 'Mk I', 2: 'Mk II', 3: 'Mk III', 4: 'Mk IV', 5: 'Mk V' };
+export type SizeVariant = 'S' | 'M' | 'L' | 'XL' | 'capital';
+export const SIZE_VARIANTS: readonly SizeVariant[] = ['S', 'M', 'L', 'XL', 'capital'];
+
+// ---------------------------------------------------------------- ship classes (addendum E9)
+
+/** The real-world ship classes hulls belong to. Figures are the real bands (metres, tonnes, people); `sizeClasses` is the hull-point band they map to. */
+export type ShipClassId = 'fighter' | 'corvette' | 'frigate' | 'destroyer' | 'cruiser' | 'battlecruiser' | 'battleship' | 'carrier'
+  | 'bulk' | 'container' | 'tanker' | 'ore' | 'liner' | 'tug' | 'mining' | 'survey' | 'salvage' | 'support';
+export const SHIP_CLASS_IDS: readonly ShipClassId[] = ['fighter', 'corvette', 'frigate', 'destroyer', 'cruiser', 'battlecruiser', 'battleship', 'carrier',
+  'bulk', 'container', 'tanker', 'ore', 'liner', 'tug', 'mining', 'survey', 'salvage', 'support'];
+export type ShipClassGroup = 'warship' | 'hauler' | 'industrial';
+export interface ShipClassDef {
+  id: ShipClassId; name: string; group: ShipClassGroup;
+  /** Real-world bands: overall length in metres, displacement or full-load mass in tonnes, crew (people). */
+  lengthM: [number, number]; massT: [number, number]; crew: [number, number];
+  /** Prose from the research note: typical armament, main drive and what the cargo space is for. */
+  armament: string; drive: string; cargo: string;
+  /** Cargo capacity band in tonnes (0 for ships that carry none). */
+  cargoT: [number, number];
+  /** Hull-point size classes (SIZE_CLASSES) a hull of this class may have. */
+  sizeClasses: [SizeClass, SizeClass];
+  /** Hull roles this class is made of. */
+  roles: ShipDef['role'][];
+  ref: Ref;
+}
+
+// ---------------------------------------------------------------- design languages (addendum E9)
+
+/** Shape vocabulary of a manufacturer design language. Every field is a closed enumeration or a [min, max] range the generator picks from. */
+export type HullPrimitive = 'slab' | 'wedge' | 'cylinder' | 'twin' | 'disc' | 'spindle' | 'trunk' | 'hammer' | 'cathedral' | 'lattice' | 'needle' | 'pod';
+export const HULL_PRIMITIVES: readonly HullPrimitive[] = ['slab', 'wedge', 'cylinder', 'twin', 'disc', 'spindle', 'trunk', 'hammer', 'cathedral', 'lattice', 'needle', 'pod'];
+export type Symmetry = 'bilateral' | 'radial3' | 'radial4' | 'asymmetric' | 'stacked';
+export const SYMMETRIES: readonly Symmetry[] = ['bilateral', 'radial3', 'radial4', 'asymmetric', 'stacked'];
+export type Silhouette = 'needle' | 'brick' | 'delta' | 'ring' | 'hammerhead' | 'catamaran' | 'spindle' | 'saucer' | 'tower' | 'cluster';
+export const SILHOUETTES: readonly Silhouette[] = ['needle', 'brick', 'delta', 'ring', 'hammerhead', 'catamaran', 'spindle', 'saucer', 'tower', 'cluster'];
+export type EngineLayout = 'single' | 'twin' | 'cluster' | 'bank' | 'ring' | 'outboard';
+export const ENGINE_LAYOUTS: readonly EngineLayout[] = ['single', 'twin', 'cluster', 'bank', 'ring', 'outboard'];
+export type RadiatorLayout = 'flank' | 'dorsal' | 'wrap' | 'tail' | 'none';
+export const RADIATOR_LAYOUTS: readonly RadiatorLayout[] = ['flank', 'dorsal', 'wrap', 'tail', 'none'];
+export type WingRule = 'swept' | 'pylon' | 'fin' | 'strake' | 'delta' | 'canard' | 'none';
+export const WING_RULES: readonly WingRule[] = ['swept', 'pylon', 'fin', 'strake', 'delta', 'canard', 'none'];
+export type FinRule = 'dorsal' | 'ventral' | 'x' | 'twin' | 'none';
+export const FIN_RULES: readonly FinRule[] = ['dorsal', 'ventral', 'x', 'twin', 'none'];
+export type WindowPattern = 'strip' | 'dots' | 'bands' | 'none';
+export const WINDOW_PATTERNS: readonly WindowPattern[] = ['strip', 'dots', 'bands', 'none'];
+export type PanelPattern = 'smooth' | 'plated' | 'ribbed' | 'riveted';
+export const PANEL_PATTERNS: readonly PanelPattern[] = ['smooth', 'plated', 'ribbed', 'riveted'];
+export type NoseKind = 'bridge' | 'prow' | 'dish' | 'cockpit' | 'ram' | 'blunt';
+export const NOSE_KINDS: readonly NoseKind[] = ['bridge', 'prow', 'dish', 'cockpit', 'ram', 'blunt'];
+export type HabRule = 'ring' | 'wheel' | 'modules' | 'none';
+export const HAB_RULES: readonly HabRule[] = ['ring', 'wheel', 'modules', 'none'];
+export type DecalRule = 'stripe' | 'chevron' | 'roundel' | 'hazard' | 'glyph' | 'cross';
+export const DECAL_RULES: readonly DecalRule[] = ['stripe', 'chevron', 'roundel', 'hazard', 'glyph', 'cross'];
+/** Where the deckhouse sits on a slab or box hull: forward, amidships, right aft, a raised fore deck with an aft house, or no house at all. */
+export type DeckRule = 'fore' | 'mid' | 'aft' | 'stepped' | 'flat';
+export const DECK_RULES: readonly DeckRule[] = ['fore', 'mid', 'aft', 'stepped', 'flat'];
+
+export interface DesignLanguage {
+  id: string; name: string;
+  /** One line on the look and the real design lineage it draws on (the research note has more). */
+  summary: string;
+  primitives: HullPrimitive[]; symmetry: Symmetry[]; silhouette: Silhouette;
+  cross: 'angular' | 'round' | 'ragged';
+  nose: NoseKind[]; hab: HabRule[]; wings: WingRule[]; fins: FinRule[];
+  engines: EngineLayout[]; radiators: RadiatorLayout[];
+  windows: WindowPattern[]; panels: PanelPattern[]; decals: DecalRule[];
+  /** Deckhouse placements the language allows (slab, lattice and twin hulls). Absent: any. */
+  decks?: DeckRule[];
+  /** Parameter ranges, every one as a fraction of hull length (or a plain multiplier where noted). */
+  ranges: {
+    /** beam, depth and the nose and tail tapers are multipliers on the hull primitive's base proportions. */
+    beam: [number, number]; depth: [number, number]; taper: [number, number]; tailTaper: [number, number]; fwdAt: [number, number];
+    wingSpan: [number, number]; wingSweep: [number, number]; radSpan: [number, number]; nozzleR: [number, number];
+    /** Greeble density multiplier on the size-class default. */
+    greeble: [number, number];
+    /** Radiator count added to the role's default (integers). */
+    radiators: [number, number];
+  };
+  jagged?: boolean;
 }
 
 /** Six size classes (addendum A1), fighter to capital. Independent of the 1-3 `size` mount tier. */
@@ -351,4 +440,8 @@ export interface ContentPack {
   boarding?: BoardingContent;
   /** M6 industry jobs (ISL-66): recipes and fabricated items. Optional so packs that predate it still validate. */
   jobs?: JobsContent;
+  /** Addendum E9 (ISL-146): real ship classes and the hull -> class map, and the manufacturer design languages. Optional for older packs. */
+  shipClasses?: ShipClassDef[];
+  hullClasses?: Record<string, ShipClassId>;
+  designLanguages?: DesignLanguage[];
 }
