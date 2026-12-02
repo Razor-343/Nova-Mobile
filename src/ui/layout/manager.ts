@@ -210,7 +210,9 @@ export function runLayout(): void {
     // Portrait: half the screen up to the free height under the fixed clusters (status block); the bottom edge is CSS-anchored above the dock.
     const bottom = f.el.getBoundingClientRect().bottom, lo = Math.round(vh * 0.5);
     const top = Math.max(area.t, ...fixed.filter(x => visible(x.el)).map(x => x.el.getBoundingClientRect()).filter(r => r.bottom <= bottom + 1).map(r => r.bottom + GAP));
-    f.el.style.height = Math.round(clamp(f.sheetH ?? lo, lo, Math.max(lo, bottom - top))) + 'px';
+    // Full height is capped (55% of the screen) so a clear band stays above the sheet for the player's reticle (ISL-161 decision).
+    const hi = Math.min(bottom - top, Math.round(vh * 0.55));
+    f.el.style.height = Math.round(clamp(f.sheetH ?? lo, lo, Math.max(lo, hi))) + 'px';
   }
   // 1. fixed clusters (measured where CSS put them)
   const fixedItems = [...fixed, ...(phone ? sheetFloats : [])].filter(f => visible(f.el)).map(f => { const r = f.el.getBoundingClientRect(); return { id: f.id, rect: { l: r.left, t: r.top, r: r.right, b: r.bottom } }; });

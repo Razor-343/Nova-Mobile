@@ -394,9 +394,6 @@ function measureBlocks() {
   // A phone sheet covers the middle of the screen: tell the scene, which slides the ship into the free rect even outside combat framing.
   const sheet = phoneSheetOpen();
   w.panelOpen = sheet;
-  // On a crowded phone no free spot may exist (full-height sheet on a small screen): the ring is then hidden rather than drawn under the sheet.
-  const ring = document.getElementById('rt-ring'), rr = ring?.getBoundingClientRect();
-  $('hud').toggleAttribute('data-ring-covered', !!(sheet && rr && rr.width > 0 && hudBlocks(0).some(b => rr.left < b.r && rr.right > b.l && rr.top < b.b && rr.bottom > b.t)));
   w.safeRect = gap ?? safe;
 }
 
