@@ -41,7 +41,7 @@ A gate is a ring `ringKm` (3 km) across; a ship that flies within `captureKm` (4
 
 - Jumps to other systems only happen at gates: fly into the gate. The JUMP button sets a course for the gate to the next system of the route; the route autopilot flies into each gate in turn.
 - Many stars hold no gate: those are the dark systems, and only the interstellar drive reaches them (interstellar.md, "The flown drive").
-- Old saves: the network is a pure function of the galaxy seed, the stars and the positions, so nothing about it is stored. A save from before ISL-145 migrates to v13 and finds its lanes replaced by the gate network; routes are re-planned on load.
+- Old saves: the network is a pure function of the galaxy seed, the stars and the positions, so nothing about it is stored. A save from before ISL-145 migrates to v15 and finds its lanes replaced by the gate network; routes are re-planned on load.
 
 ## Multiplayer-readiness (Addendum D5)
 

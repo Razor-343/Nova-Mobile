@@ -33,8 +33,8 @@ import { basesVersion, holdingById } from '../sim/game/bases';
 import { gameDay } from '../sim/clock';
 import { JumpTunnel } from './vfx/jump';
 import { Rect } from './hudmath';
-import { BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, pickFramingTarget } from './combatCamera';
-import { HitStop, PushIn, Popups, Shake, FeelSettings, hitStopMs, leadOffset, loadFeel, saveFeel, speedZoom } from './gamefeel';
+import { RIG, BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, pickFramingTarget } from './combatCamera';
+import { HitStop, PushIn, Popups, Shake, FeelSettings, hitStopMs, loadFeel, saveFeel, speedZoom } from './gamefeel';
 
 export type Ship = SimShip;
 export type Roid = SimRoid;
@@ -89,7 +89,7 @@ export class World {
   private dust!: THREE.Points; private dustSeed = new Float32Array(0);
   private pickupGeo = keep(new THREE.OctahedronGeometry(4));
   private pickupMats = new Map<number, THREE.MeshStandardMaterial>();
-  private lean = [0, 0, 0, 0]; private lead = [0, 0]; private camInit = false;
+  private camInit = false;
   private playerImpact = false; private fov = 48;
 
   // The simulation's state, exposed to the HUD and panels.
@@ -252,7 +252,7 @@ export class World {
     this.scene.add(this.jump.mesh);
     this.sweep = makeSweepRing(); this.scene.add(this.sweep);
     if (!this.camInit) { this.camInit = true; this.camH = shipLength(SHIP[P.ship]) * (window.innerWidth < window.innerHeight ? 18 : 10); }
-    this.camHNow = this.camH; this.lead[0] = this.lead[1] = 0; this.frameF = 0; this.frameShip = null; this.combatBias = 1;
+    this.camHNow = this.camH; this.frameF = 0; this.frameShip = null; this.combatBias = 1;
     this.syncScene(0);
     this.precompile();
   }
@@ -404,8 +404,8 @@ export class World {
     // Camera: velocity lead, speed zoom, push-in on a kill, and shake.
     const sp = Math.hypot(p.vx, p.vz);
     let want = this.camH * (1 + p.cruiseF * 2.2) * speedZoom(sp * (1 - p.cruiseF), 520, 0.18) * this.pushIn.step(dt);
-    // Near a large body, pull back and lean the view toward it so the world fills the frame under the ship.
-    let lean = 0, lx = ix, ly = 0, lz = iz, star: Body | null = null;
+    // Near a large body, pull back so the world fills the frame under the ship.
+    let lean = 0, star: Body | null = null;
     for (const b of this.det.bodies) {
       if (b.kind === 'star' && !star) star = b;
       if (b.radius < 150) continue;
@@ -413,23 +413,18 @@ export class World {
       let f = clamp(1 - d / (b.radius * 1.2 + 500), 0, 1); f = f * f * (3 - 2 * f);
       // Real-layout worlds are thousands of km across: pull back only a few times the flight view, not to fit the world.
       const fit = b.radius * (b.kind === 'star' ? 1.5 : 2.0), top = this.arena.real ? Math.min(fit, this.camH * 4) : fit;
-      if (f > lean) { lean = f; lx = b.x; ly = BODY_SINK(b) * 0.6; lz = b.z; want = Math.max(want, this.camH + (top - this.camH) * f); }
+      if (f > lean) { lean = f; want = Math.max(want, this.camH + (top - this.camH) * f); }
     }
-    const lk = Math.min(1, dt * 2.5); this.lean[0] += (lean * 0.6 - this.lean[0]) * lk;
-    if (lean > 0) { this.lean[1] = lx - ix; this.lean[2] = ly; this.lean[3] = lz - iz; }
-    // Leaning toward a world's centre thousands of km away would swing the view off the ship: real-layout leans stay near it.
-    if (this.arena.real) { const ll2 = Math.hypot(this.lean[1], this.lean[2], this.lean[3]), cap = this.camH * 3; if (ll2 > cap) { const k = cap / ll2; this.lean[1] *= k; this.lean[2] *= k; this.lean[3] *= k; } }
     const f = this.updateFraming(dt, ix, iz);
-    const [tlx, tlz] = leadOffset(p.vx, p.vz, this.camHNow); const ll = Math.min(1, dt * 2.2);
-    this.lead[0] += (tlx - this.lead[0]) * ll; this.lead[1] += (tlz - this.lead[1]) * ll;
-    // Combat framing owns the centre while it is on: the lean toward a world (always near on the real layout) fades out like the lead.
-    const f0 = this.frameF, lw = this.lean[0] * (1 - f0);
-    const cx = ix + this.lean[1] * lw + this.lead[0] * (1 - f0) + this.frameOff[0] * f0, cy = this.lean[2] * lw, cz = iz + this.lean[3] * lw + this.lead[1] * (1 - f0) + this.frameOff[1] * f0;
+    // ISL-140: outside combat framing the camera is centred exactly on the ship, so it sits at the screen centre at every zoom. The velocity lead
+    // and the lean toward a world used to shift the centre by a fixed world distance, which moved the ship across the screen as zoom changed.
+    const f0 = this.frameF;
+    const cx = ix + this.frameOff[0] * f0, cy = 0, cz = iz + this.frameOff[1] * f0;
     if (f > 0) want = Math.exp(Math.log(want) + (Math.log(this.frameH) - Math.log(want)) * f);
     this.camHNow += (want - this.camHNow) * Math.min(1, dt * 3);
     const h = this.camHNow, sh = this.shake.offset(h);
-    this.camera.position.set(cx + sh.x, cy + h, cz + h * 0.62 + sh.z);
-    this.camera.lookAt(cx, cy, cz - h * 0.06);
+    this.camera.position.set(cx + sh.x, cy + h, cz + h * RIG.back + sh.z);
+    this.camera.lookAt(cx, cy, cz + h * RIG.look);
     if (sh.roll) this.camera.rotateZ(sh.roll);
     const fov = 48 + this.jump.phase.tunnel * 26 + this.jump.phase.charge * 6;
     if (Math.abs(fov - this.fov) > 0.05) { this.fov = fov; this.camera.fov = fov; this.camera.updateProjectionMatrix(); }

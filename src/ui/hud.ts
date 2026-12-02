@@ -1,4 +1,5 @@
 // Flight HUD: touch stick, action buttons, status bars, radar, on-screen markers, keyboard.
+import { createInteriorButton } from '../interior';
 import { app } from './app';
 import { drawBubble } from './driveBubble';
 import { World, isShip, Ship, Roid } from '../render/scene';
@@ -138,6 +139,7 @@ function initHudLayout() {
   registerObstacle(document.getElementById('rt-ring') as unknown as SVGElement, 'reticle'); registerObstacle($('bracket'), 'bracket'); // world-anchored: reserved, never moved
   registerFloat($('radial'), 'radial', 'top-left', 'tl', { below: 'status' }); // the context (radial) menu opens under the menu row
   registerFloat($('fleet'), 'wing-chips', 'top-right', 'tr');
+  registerFloat(createInteriorButton($('hud'), w), 'interior', 'bottom-right', 'br', { below: 'buttons' }); // enter your own ship's interior (ISL-154)
   registerFloat($('readouts'), 'readouts', 'top-center', 'tc'); // target readout over the destination box: one stacked block, so the two can never overlap or swap sides
   registerFloat($('cmb'), 'combat', 'bottom-left', 'bl', { elastic: document.getElementById('cmb-body')! });
   registerFloatWhenPresent('coach', 'coach', 'top-center', 'tc', { widths: [420, 300, 200] }); // tutorial coach line, created after the HUD

@@ -33,11 +33,11 @@ const poseAtHomeWorld = (page: Page) => page.evaluate(k => {
   pl.x = b.x; pl.z = b.z + b.radius * k; pl.vx = 0; pl.vz = 0;
   return { id: b.id as string, sub: b.sub as string, radius: Math.round(b.radius) };
 }, MATCH_K);
-/** Waits until the camera's height and lean toward a world stop easing (they step on capped render dt, so this counts frames, not ms). */
+/** Waits until the camera's height stops easing (they step on capped render dt, so this counts frames, not ms). */
 const cameraSettled = async (page: Page) => { await page.evaluate(() => { delete (window as any).__camPrev; }); await page.waitForFunction(() => {
-  const w = (window as any).__game.world, g = window as any, s = [w.camHNow as number, w.lean[0] as number], p = g.__camPrev as number[] | undefined;
+  const w = (window as any).__game.world, g = window as any, s = [w.camHNow as number], p = g.__camPrev as number[] | undefined;
   g.__camPrev = s; g.__camN = p ? (g.__camN ?? 0) + 1 : 0;
-  const still = !!p && Math.abs(s[0] - p[0]) <= s[0] * 0.002 && Math.abs(s[1] - p[1]) <= 0.002;
+  const still = !!p && Math.abs(s[0] - p[0]) <= s[0] * 0.002;
   if (!still) g.__camN = 0;
   return g.__camN >= 10;
 }, undefined, { polling: 'raf', timeout: 180_000 }); };

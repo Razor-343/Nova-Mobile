@@ -60,4 +60,4 @@ The halo's globular clusters (`globularClusters`, in proportion to the galaxy's 
 
 ## Old games
 
-Games started before ISL-145 (saves before v13) keep the stars they were made with: drawn with no population, so every system's bodies and their ids stay put. Their lanes move onto the gate network (jump-gates.md), which is built from the same rules on their stars.
+Games started before ISL-145 (saves before v15) keep the stars they were made with: drawn with no population, so every system's bodies and their ids stay put. Their lanes move onto the gate network (jump-gates.md), which is built from the same rules on their stars.

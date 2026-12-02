@@ -7,19 +7,29 @@ import type { ChainChoice } from '../schema';
  *  neighbour at 5-6 ly (the Sun's is Proxima, 4.2 ly; the 10 pc sample has a median near 5 ly). */
 export const LY = { perUnit: 0.06 };
 
-/** Dark systems (unclaimed, lane-less, richer, more dangerous). One cell of the grid holds at most one. */
+/** Dark systems (unclaimed, lane-less, richer, more dangerous). A cell of the grid holds up to `perCell`. */
 export const DARK = {
-  /** Cell side in map units (36 ly) and the chance a cell holds a dark system: about one dark system per 20 lane systems. */
+  /** Cell side in map units (36 ly) and the chance each of a cell's slots holds a dark system. */
   cell: 600, chance: 0.7,
-  /** Ids from `idBase` up: idBase + (cx + idOffset) * idStride + (cy + idOffset). Above every lane id of every galaxy size (a 1,000,000-system real-shaped galaxy numbers sectors by grid cell, so its ids run past 1,000,000). */
+  /** Ids from `idBase` up: idBase + (cx + idOffset) * idStride + (cy + idOffset). Above every lane id of every galaxy size (a 1,000,000-system real-shaped galaxy numbers sectors by grid cell, so its ids run past 1,000,000).
+   *  This is slot 0 of the cells within +-idOffset: the ids saves from before ISL-141 hold, kept so those saves name the same stars. */
   idBase: 100_000_000, idStride: 256, idOffset: 100,
+  /**
+   * Slots per cell (ISL-141): slot 0 is the original dark system (same id, same place); slots 1+ each roll `chance` again, in their own
+   * stream. With the lane-separation rule that is about one gate-less star for every five lane stars (docs/research/interstellar.md).
+   */
+  perCell: 4,
+  /** Ids of slots 1+ everywhere, and of every slot of a cell outside the +-idOffset window:
+   *  extBase + ((cx + extOffset) * extStride + (cy + extOffset)) * perCell + slot. The window holds the 1,000,000-system galaxy (176 cells from the centre). */
+  extBase: 200_000_000, extStride: 1024, extOffset: 512,
   /** A dark system keeps at least this many map units from every lane system (the sector generator's minimum is 62). */
   minSeparation: 62,
   danger: [0.7, 1] as [number, number],
   /** Multiplier on ore richness of every body, capped at 1. */
   richness: 1.6,
-  /** Dark systems this close (ly) to the pilot's system are seen as unlit stars on the map; charting shows the rest. */
-  sightLy: 30,
+  /** Interstellar range (ly): every dark system this close to the pilot is on the map as an unlit star and in the planner's
+   *  destination list (the planner's reach); charting shows the rest by name. */
+  sightLy: 45,
   suffix: ['Deep', 'Reach', 'Void', 'Drift', 'Shoal', 'Dark'],
 };
 
@@ -28,10 +38,12 @@ export const DARK = {
  * and the white dwarfs: docs/research/jump-gates.md), so there are about 3.3 dark systems per lane system: a cell of 75 units with a
  * 0.9 chance, kept 40 units (2.4 ly) clear of lane systems, gives that at the sector generator's density (100 systems per 1600 x 1600).
  * Notes: docs/research/interstellar.md, "The flown drive".
- * Ids from `idBase` up, above every first-grid id, so the two grids never collide and a save made before ISL-145 keeps its dark ids.
+ * Ids from `idBase` up, above every first-grid id (both of its ranges), so the two grids never collide and a save made before ISL-145
+ * keeps its dark ids. One slot per cell: idBase + (cx + idOffset) * idStride + (cy + idOffset). The +-idOffset window spans the same
+ * 307,200 units as the first grid's extended window, so it holds the 1,000,000-system galaxy.
  */
 export const DARK_FORMED = {
-  cell: 75, chance: 0.9, idBase: 300_000_000, idStride: 2001, idOffset: 1000, minSeparation: 40,
+  cell: 75, chance: 0.9, idBase: 300_000_000, idStride: 8193, idOffset: 4096, minSeparation: 40,
   /** Dark systems this close (ly) are seen as unlit stars on the map: nearer than the first grid's, as there are many more of them. */
   sightLy: 15,
 };

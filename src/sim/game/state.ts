@@ -19,9 +19,18 @@ import { BasesState, basesDefaults } from './baseTypes';
 import type { GatesState } from './gateTypes';
 import { JobsState, jobsDefaults } from '../jobs';
 import type { SurveyState, Trip } from './interstellar';
+import type { GenStep, ArcState } from '../../content/gen/missions';
 
+/** A procedurally generated contract's objective state (ISL-144, src/content/gen/missions.ts). `type: 'gen'`; the top-level destSys,
+ *  destSite, bodyId, cargo, pax and target fields mirror the current step so the board, markers and arena read them as before. */
+export interface GenInfo {
+  a: string; c: string[]; tw: string; at: number; steps: GenStep[]; patron: string; role: string;
+  trk: SkillTrack; fx: 'deliveryPay' | 'paxPay' | 'bounty' | 'miningPay' | 'surveyPay'; arc?: { id: string; th: string; n: number; of: number };
+}
 export interface Mission {
-  id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle';
+  id: string; type: 'delivery' | 'passenger' | 'bounty' | 'mining' | 'survey' | 'smuggle' | 'gen';
+  /** Generated contracts only. */
+  gen?: GenInfo;
   title: string; desc: string; faction: string; reward: number; deadline: number;
   destSite?: string; destSys: number; destName: string;
   cargo?: { id: string; qty: number }; pax?: number;
@@ -60,6 +69,8 @@ export interface Player extends LivingState {
   v: number; name: string; credits: number; ship: string; mods: string[];
   cargo: Record<string, number>; hull: number; fuel: number; sys: number;
   rep: Record<string, number>; missions: Mission[]; visited: number[];
+  /** Generated-mission arcs in progress (ISL-144, save v13): at most ARC_LIMITS.maxActive small records. */
+  arcs: ArcState[];
   scanned: Record<string, number>; data: number; clock: number; kills: number;
   pos: { x: number; z: number } | null; routeTo: number | null;
   depleted: Record<string, number>; looted: Record<string, number>; taken: Record<string, number>;
@@ -78,7 +89,7 @@ export interface Player extends LivingState {
   bases: BasesState;
   /** ISL-63 (optional, no version bump): 'real' for games started on the real star-system layout; absent = legacy layout. */
   layout?: 'real';
-  /** Save v13 (ISL-145): true for games started on the formed galaxy (formation.ts); saves migrated from v12 and before keep their unformed stars. */
+  /** Save v15 (ISL-145): true for games started on the formed galaxy (formation.ts); saves migrated from v14 and before keep their unformed stars. */
   formed: boolean;
   /** ISL-63, real layout only: id of the body `pos` is measured from (orbits move bodies while docked, so `pos` is relative). */
   frame?: string;
@@ -153,7 +164,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
   const mods = ['reactor1', 'pulse1', 'shield1', 'thruster1', 'cargo1', 'scanner1'];
   P = {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
-    rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], visited: [startSys], scanned: {}, data: 0,
+    rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], arcs: [], visited: [startSys], scanned: {}, data: 0,
     clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
     xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(), bases: basesDefaults(1), jobs: jobsDefaults(), formed: true,
   };
@@ -165,7 +176,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 14;
+export const SAVE_VERSION = 15;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {

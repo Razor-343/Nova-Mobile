@@ -4,7 +4,7 @@ import { WEAPONS, AMMO, MANUFACTURERS } from '../content';
 import { WEAPON_MODULE_PREFIX } from '../content/data/weaponModules';
 import { FACTION, YARD_VARIANTS, MAKER_MODULES, FACTIONS, COMMODITIES, COMMODITY, MODULES, MODULE, SHIPS, SHIP, ECON, SLOT_NAME, Slot, ModuleDef, ShipDef, autoFit, RANKS } from '../content/tables';
 import {
-  Batch, DOT_K, ICON_K, LabelGrid, beginRedraw, buildNext, clearWanted, detailAlpha, drawOverview, drawStarDots, facCol, haloText, labelAlpha, laneStyle, lodOf, markRadius, posX, posY,
+  Batch, DOT_K, ICON_K, LabelGrid, beginRedraw, buildNext, clearWanted, darkInView, detailAlpha, drawOverview, facCol, haloText, labelAlpha, laneStyle, lodOf, markRadius, posX, posY,
   sectorAtScreen, smooth, systemMix, textWidth, visibleSectors, wantSector, wantedSectors, zoomIntoSector, zoomRange,
 } from './galaxyLod';
 import { GALAXY_SIZES, LEGACY_SIZE, SIZE_LABEL, galaxySize, isScaled, sectorBuilt, sectorOf, sectorSystems } from '../sim/game/galaxyScale';
@@ -18,6 +18,7 @@ import { t } from '../core/i18n';
 import { QUALITIES, getQuality, setQuality } from '../core/quality';
 import { resetHudLayout } from './layout/manager';
 import { surveyValue, bankSurvey, buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, payLandingFee, customsCheck } from '../sim/game/economy';
+import { genScan, wantsScan } from '../sim/game/missionGen';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import { nextChain, startChain, chooseChain, chainView, OutcomeReport, ChainView } from '../sim/game/chains';
@@ -43,6 +44,7 @@ import { crewView } from './crewPanel';
 import { jobsTab, jobsBadge, initJobsActs } from './jobsPanel';
 import { initInterstellarActs, interstellarActive, interstellarRender, selectDestination, tickInterstellar } from './interstellarPanel';
 import { knownDarkSystems, lyBetween, placeOf, type PlaceRef } from '../sim/game/interstellar';
+import { pilotMarks } from '../sim/game/mapNotable';
 import { LY } from '../content/data/interstellar';
 import { fmtLy } from './interstellarModel';
 import { settleJobs } from '../sim/game/jobs';
@@ -216,6 +218,7 @@ function orbitScreen(): string {
   h += msgs.map(m => `<p class="msg">${m}</p>`).join('');
   h += '<div class="card"><h3>Orbital operations</h3><div class="btns">';
   if (b.kind !== 'derelict') h += btn(P.scanned[b.id] ? 'Surveyed' : 'Run survey scan', 'scan', '', '', P.scanned[b.id] ? ' ' : st.scan ? '' : 'Needs Survey Scanner');
+  if (b.kind !== 'derelict' && P.scanned[b.id] && wantsScan(b.id)) h += btn('Log scan for contract', 'genscan', '', 'pri', st.scan ? '' : 'Needs Survey Scanner');
   if (giant) h += btn('Skim the atmosphere', 'skim', '', '', st.scoop ? (P.fuel >= st.fuelMax && cargoFree() <= 0 ? 'Tanks and hold full' : '') : 'Needs Fuel Scoop');
   if (b.kind === 'field') h += btn('Anchor and core-drill', 'drill', '', '', st.drill ? (cargoFree() <= 0 ? 'Hold full' : '') : 'Needs Core Drill');
   if (b.kind === 'derelict') h += btn((P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? 'Picked clean' : 'Board the derelict', 'explore', b.id, 'pri', (P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? ' ' : '');
@@ -242,7 +245,10 @@ acts.scan = () => {
   bus.emit('scannerPing', { x: app.world.player.x, z: app.world.player.z });
   msgs = [`Survey complete. Data worth about ${cr(val)} to a cartographer.`, ...firsts.lines];
   for (const m of P.missions) if (m.type === 'survey' && m.bodyId === b.id && !m.done) { m.done = true; msgs.push(finish(m)); }
+  msgs.push(...genScan(b.id));
 };
+/** A generated contract that wants a scan of a body already surveyed: log it without banking the data twice (ISL-144). */
+acts.genscan = () => { msgs = genScan(body.id); };
 acts.skim = () => {
   bus.emit('skimStarted', {});
   const st = stats(); const out = skimPass(st, body.id, new RNG(Date.now())); syncWorld();
@@ -420,9 +426,16 @@ acts.buyship = id => {
 };
 
 // missions
+/** Steps of a generated contract: done ones struck through, the current one marked (ISL-144). */
+function genSteps(m: ReturnType<typeof offers>[0]): string {
+  const g = m.gen; if (!g) return '';
+  const steps = g.steps.map((s, i) => `<li class="${i < g.at ? 'dim' : i === g.at ? 'cur' : ''}">${i < g.at ? '✓ ' : i === g.at ? '▶ ' : ''}${s.txt}</li>`).join('');
+  const arc = g.arc ? `<div class="dim">Thread: part ${g.arc.n} of ${g.arc.of}</div>` : '';
+  return `<div class="dim">${g.role} ${g.patron}${g.c.length ? ' · ' + g.c.join(', ') : ''}</div>${arc}<ol class="steps">${steps}</ol>`;
+}
 function missionCard(m: ReturnType<typeof offers>[0], foot: string): string {
   const j = jumpsTo(m.destSys);
-  return `<div class="card site"><div><b>${m.title}</b> ${facTag(m.faction)}<div class="dim">${m.desc}</div><div class="dim">${m.destName} · ${j} jump${j === 1 ? '' : 's'} · ${deadlineText(m.deadline)}</div></div><div class="col r"><b class="pay">${cr(missionPay(m))}</b>${foot}</div></div>`;
+  return `<div class="card site"><div><b>${m.title}</b> ${facTag(m.faction)}<div class="dim">${m.desc}</div>${genSteps(m)}<div class="dim">${m.destName} · ${j} jump${j === 1 ? '' : 's'} · ${deadlineText(m.deadline)}</div></div><div class="col r"><b class="pay">${cr(missionPay(m))}</b>${foot}</div></div>`;
 }
 const boardOffers = (s: Site) => [...tutorialOffers(s), ...offers(s)];
 function branchCards(s: Site): string {
@@ -803,10 +816,12 @@ acts.autoroute = v => {
   const why = engageRoute(); if (why) { app.toast(why); return; }
   save(); close(); app.toast(t('route.engaged'));
 };
-/** Opacity of a system dot: unvisited systems and, with the range overlay, systems out of fuel range are dimmer. */
+/** Opacity of a system's star point once systems show: unvisited systems and, with the range overlay, systems out of fuel range are dimmer. */
 const DIM = [1, 0.55, 0.6, 0.33];
-const mapDots = DIM.map(() => new Batch()), mapRings = new Batch(), mapTerr = new Batch(), mapLabels = new LabelGrid();
-if (import.meta.env.DEV && typeof window !== 'undefined') (window as any).__mapLabels = mapLabels; // e2e: placed label boxes of the last frame
+const mapRings = new Batch(), mapTerr = new Batch(), mapLabels = new LabelGrid();
+/** Dark stars drawn in the last frame, with their screen positions: what a tap can select (and the e2e reads). */
+const darkDrawn: { id: number; x: number; y: number; inRange: boolean }[] = [];
+if (import.meta.env.DEV && typeof window !== 'undefined') Object.assign(window as any, { __mapLabels: mapLabels, __mapDark: darkDrawn, __mapView: gv }); // e2e: placed label boxes, dark stars and the view of the last frame
 function galaxyDraw() {
   const c = document.getElementById('gmap') as HTMLCanvasElement; if (!c) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1); const W = c.clientWidth, H = c.clientHeight; c.width = W * dpr; c.height = H * dpr;
@@ -822,8 +837,9 @@ function galaxyDraw() {
   let plan = planOf(P.routeTo);
   // a far crossing is plotted a slice per frame (ISL-117): keep drawing until it is known, then redraw the panel with the real jump count
   let selPlan = gsel !== P.routeTo && gsel >= 0 ? planOf(gsel) : null;
-  const visited: { has(id: number): boolean } = mapRevealed() ? { has: () => true } : new Set(P.visited), targets = campaignTargets();
+  const visited: { has(id: number): boolean } = mapRevealed() ? { has: () => true } : new Set(P.visited), targets = campaignTargets(), marks = pilotMarks();
   const dests = new Set([...P.missions.map(m => m.destSys), ...targets.map(t => t.sys)]);
+  const inRange = new Map(darkKnown.map(d => [d.id, d.charted]));
   // Labels that always show, at every zoom: the player, the selection, the route target, mission targets and the best trade run.
   const pri = new Map<number, string>();
   const named = (id: number | null | undefined, name?: string) => { if (id != null && id >= 0 && !pri.has(id)) pri.set(id, name ?? g[id].name); };
@@ -838,13 +854,15 @@ function galaxyDraw() {
     mapLabels.reset(W, H); beginRedraw();
     const off = markRadius(k, true) + 6;
     for (const [id, name] of pri) mapLabels.place(sx(posX(id)), sy(posY(id)) - off + 3, textWidth(name, 11), 13, true);
-    let more = drawOverview(x, W, H, gv, { alpha: 1 - mix, me: P.sys, day: gameDay(), diff: P.diff.owner, labels: mapLabels, deadline: t0 + 10 });
+    // stars (ISL-141): the galaxy image, the star field and the star points, each point dimmed by visit and fuel range as systems show
+    const dim = (id: number) => 1 - mix * (1 - DIM[(visited.has(id) ? 0 : 1) + (gopt.range && !reach.has(id) ? 2 : 0)]);
+    let more = drawOverview(x, W, H, gv, { alpha: 1 - mix, me: P.sys, day: gameDay(), diff: P.diff.owner, labels: mapLabels, deadline: t0 + 10, stars: { dim }, terr: gopt.terr });
     vis.length = 0; built.clear();
     if (mix > 0.004) {
       if (scaled) {
         clearWanted();
         for (const si of visibleSectors(gv, W, H, 40, secs)) { if (sectorBuilt(si)) { built.add(si); for (const s of sectorSystems(si)) vis.push(s); } else wantSector(si); }
-        if (drawStarDots(x, W, H, gv, wantedSectors(), mix, 2 * markRadius(k, false)) || wantedSectors().length) more = true;
+        if (wantedSectors().length) more = true;
       } else for (let i = 0; i < g.length; i++) vis.push(g[i]);
       const inView = (px: number, py: number, m: number) => px > -m && py > -m && px < W + m && py < H + m;
       if (gopt.terr) { for (const s of vis) { const o = systemOwner(s.id), px = sx(s.x), py = sy(s.y); if (FACTION[o] && inView(px, py, 60)) mapTerr.dot(facCol(o), px, py, 30 * k + 12); } mapTerr.fill(x, 0.13 * mix); }
@@ -868,19 +886,26 @@ function galaxyDraw() {
     // the route and the trade run show at every zoom
     if (plan) { x.lineWidth = 1.5 + grow; for (const l of plan.legs) { x.strokeStyle = l.left >= -1e-9 ? '#40e0ff' : '#ff7a5a'; x.beginPath(); x.moveTo(sx(posX(l.from)), sy(posY(l.from))); x.lineTo(sx(posX(l.to)), sy(posY(l.to))); x.stroke(); } }
     if (bm) { x.strokeStyle = '#6fe08a'; x.lineWidth = 1 + grow; x.setLineDash([6, 5]); x.beginPath(); x.moveTo(sx(posX(P.sys)), sy(posY(P.sys))); x.lineTo(sx(posX(bm.toSys)), sy(posY(bm.toSys))); x.stroke(); x.setLineDash([]); }
-    if (vis.length) {
-      const r = markRadius(k, false), rc = markRadius(k, true), det = detailAlpha(k);
+    // who holds a system: a ring in the faction's colour around its star (capitals wider), part of a ring while a war has its control below 100%
+    const ringA = smooth(0.16, 0.3, k) * mix;
+    if (vis.length && ringA > 0.004) {
+      const det = detailAlpha(k);
       for (const s of vis) {
         const px = sx(s.x), py = sy(s.y); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
-        const owner = systemOwner(s.id), col = facCol(owner);
-        mapDots[(visited.has(s.id) ? 0 : 1) + (gopt.range && !reach.has(s.id) ? 2 : 0)].dot(col, px, py, s.capital ? rc : r);
-        if (det > 0.004 && FACTION[owner]) { const cv = controlOf(s.id, owner); if (cv < 100) mapRings.arc(col, px, py, 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * cv / 100); } // war: control below 100% shows as a partial ring
+        const owner = systemOwner(s.id); if (!FACTION[owner]) continue;
+        const cv = det > 0.004 ? controlOf(s.id, owner) : 100, rr = markRadius(k, !!s.capital) + 2.5;
+        mapRings.arc(facCol(owner), px, py, rr, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(100, cv) / 100);
       }
-      mapDots.forEach((b, i) => b.fill(x, DIM[i] * mix)); mapRings.stroke(x, det * mix, 2);
+      mapRings.stroke(x, ringA * 0.8, 1.2);
     }
     // markers, at every zoom: mission targets, the player, the selection
     const mk = 0.6 + 0.4 * grow;
     x.lineWidth = 2; x.strokeStyle = '#ffd24a'; for (const id of dests) { const px = sx(posX(id)), py = sy(posY(id)); x.strokeRect(px - 8 * mk, py - 8 * mk, 16 * mk, 16 * mk); }
+    // your holdings (a diamond) and your gateways (a double diamond), at every zoom
+    x.lineWidth = 1.5; x.strokeStyle = '#7fe0a0'; x.beginPath();
+    for (const id of marks.holdings) { const px = sx(posX(id)), py = sy(posY(id)), d = 7 * mk; x.moveTo(px, py - d); x.lineTo(px + d, py); x.lineTo(px, py + d); x.lineTo(px - d, py); x.closePath(); }
+    for (const id of marks.gates) { const px = sx(posX(id)), py = sy(posY(id)), d = 10 * mk; x.moveTo(px, py - d); x.lineTo(px + d, py); x.lineTo(px, py + d); x.lineTo(px - d, py); x.closePath(); }
+    x.stroke();
     x.strokeStyle = '#fff'; x.beginPath(); x.arc(sx(posX(P.sys)), sy(posY(P.sys)), 10 * mk, 0, 7); x.stroke();
     if (gsel >= 0) { x.strokeStyle = '#40e0ff'; x.lineWidth = 1.5; x.beginPath(); x.arc(sx(posX(gsel)), sy(posY(gsel)), 14 * mk, 0, 7); x.stroke(); }
     // names: ordinary systems where they fit (capitals first), then the always-on ones reserved at the start
@@ -894,13 +919,21 @@ function galaxyDraw() {
       }
     }
     x.globalAlpha = 1;
-    // dark systems (ISL-64): unlit stars near you and charted ones, as rings with no lanes
-    for (const k of darkKnown) {
-      const d = g[k.id]; if (!d) continue; const px = sx(d.x), py = sy(d.y); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) continue;
-      x.strokeStyle = k.charted ? '#c9a0ff' : 'rgba(170,150,200,0.65)'; x.lineWidth = 1.5; x.setLineDash(k.charted ? [] : [2, 3]);
-      x.beginPath(); x.arc(px, py, 3.5 + 3 * grow, 0, 7); x.stroke(); x.setLineDash([]);
-      if (k.charted && !pri.has(k.id) && mapLabels.place(px, py - 10 + 3, textWidth(d.name, 11), 13)) { x.fillStyle = 'rgba(201,160,255,0.9)'; haloText(x, d.name, px, py - 10); }
-    }
+    // dark systems (ISL-64, ISL-141): every one within interstellar range and the charted ones at every zoom, as rings with no lanes
+    // (notable stars: interstellar targets); zoomed in, every other dark star on screen too, a fainter ring. Each is its own star
+    // point first, in its star's colour, so a gate-less star reads as a star.
+    darkDrawn.length = 0;
+    const dv = darkInView(gv, W, H); if (dv.more) more = true;
+    const drawDark = (id: number, charted: boolean, near: boolean) => {
+      const d = g[id]; if (!d) return; const px = sx(d.x), py = sy(d.y); if (px < -40 || py < -40 || px > W + 40 || py > H + 40) return;
+      darkDrawn.push({ id, x: px, y: py, inRange: near });
+      x.globalAlpha = near ? 1 : 0.7; x.fillStyle = hex(starOf(d).color); x.beginPath(); x.arc(px, py, Math.max(1, markRadius(k, false) * 0.8), 0, 7); x.fill();
+      x.strokeStyle = charted ? '#c9a0ff' : near ? 'rgba(190,170,225,0.8)' : 'rgba(170,150,200,0.45)'; x.lineWidth = near ? 1.5 : 1; x.setLineDash(charted ? [] : [2, 3]);
+      x.beginPath(); x.arc(px, py, 3.5 + 3 * grow, 0, 7); x.stroke(); x.setLineDash([]); x.globalAlpha = 1;
+      if (charted && !pri.has(id) && mapLabels.place(px, py - 10 + 3, textWidth(d.name, 11), 13)) { x.fillStyle = 'rgba(201,160,255,0.9)'; haloText(x, d.name, px, py - 10); }
+    };
+    for (const id of dv.ids) if (!inRange.has(id)) drawDark(id, false, false);
+    for (const dk of darkKnown) drawDark(dk.id, dk.charted, true);
     // galactic landmarks (ISL-145): the halo's globular clusters and the central black hole of a formed galaxy
     for (const l of mapLandmarks()) {
       const px = sx(l.x), py = sy(l.y); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue;
@@ -936,7 +969,7 @@ function galaxyDraw() {
       const r = c.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; let best = -1, bd = 30 * 30;
       if (lodOf(gv.k) !== 'sector') { const si = sectorAtScreen(gv, W, H, mx, my); down = null; if (si >= 0) { zoomIntoSector(gv, si); draw(); } return; }
       for (const s of vis) { const d = (sx(s.x) - mx) ** 2 + (sy(s.y) - my) ** 2; if (d < bd) { bd = d; best = s.id; } }
-      for (const k of darkKnown) { const q = g[k.id]; if (!q) continue; const d = (sx(q.x) - mx) ** 2 + (sy(q.y) - my) ** 2; if (d < bd) { bd = d; best = k.id; } }
+      for (const q of darkDrawn) { const d = (q.x - mx) ** 2 + (q.y - my) ** 2; if (d < bd) { bd = d; best = q.id; } }
       if (best >= 0) { gsel = best; down = null; refresh(); return; }
     }
     down = null;
