@@ -19,7 +19,9 @@ test('interior: enter and exit 10 times with no WebGL resource leak, within the 
     await page.evaluate(() => (window as any).__game.interior.exit()); await frame();
     return stats;
   };
-  const first = await cycle(); await page.evaluate(() => (window as any).__game.world.render(0.016)); // settle shared caches
+  const first = await cycle();
+  // Settle shared caches: the world creates exterior resources lazily, a few frames at a time (a slow CI runner had only 53 of the ~85 geometries at the first render), so render until the counts hold still for 8 frames before taking the baseline.
+  await page.evaluate(() => { const w = (window as any).__game.world; const key = () => { const c = w.gpuCounts(); return `${c.geometries}/${c.textures}/${c.programs}`; }; let last = '', still = 0; for (let i = 0; i < 600 && still < 8; i++) { w.render(0.016); const k = key(); still = k === last ? still + 1 : 0; last = k; } });
   const baseline = await counts(page);
   let stats = first; for (let i = 0; i < 10; i++) stats = await cycle();
   await page.evaluate(() => (window as any).__game.world.render(0.016));
