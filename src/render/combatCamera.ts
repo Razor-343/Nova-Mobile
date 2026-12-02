@@ -2,8 +2,8 @@
 // HUD-free safe rectangle. No DOM and no three.js; the scene feeds the result in as a smoothed bias on its usual camera.
 import { Rect } from './hudmath';
 
-/** The scene's fixed camera rig (scene.render): eye at (cx, h, cz + 0.62h) looking at (cx, 0, cz - 0.06h). */
-export const RIG = { back: 0.62, look: -0.06 } as const;
+/** The scene's fixed camera rig (scene.render): eye at (cx, h, cz + 0.62h) looking at the centre itself (look = 0), so a ship at (cx, cz) projects to the exact screen centre at every height (ISL-140; it was -0.06, which put it ~5% of the screen height low). */
+export const RIG = { back: 0.62, look: 0 } as const;
 export const MIN_SHIP_PX = 28;
 export const BIAS_MIN = 0.85, BIAS_MAX = 2.5;
 export const CAM_H_MIN = 70, CAM_H_MAX = 9000;
