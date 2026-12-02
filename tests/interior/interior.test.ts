@@ -6,6 +6,7 @@ import { generateInterior, isConnected, inputOfShip, seedOf } from '../../src/in
 import { roomForModule, ROOMS } from '../../src/interior/rooms';
 import { spawnAvatar, stepAvatar, clear } from '../../src/interior/avatar';
 import { buildAvatar, buildInteriorScene } from '../../src/interior/scene';
+import { releaseFlightInput } from '../../src/interior/controls';
 import { disposeObject } from '../../src/render/dispose';
 
 const fit = (ship: string, mods: string[]) => generateInterior(inputOfShip(ship, mods));
@@ -74,5 +75,13 @@ describe('interior scene', () => {
     expect(meshes.length).toBeLessThanOrEqual(8);
     let disposed = 0; for (const m of meshes) { m.geometry.addEventListener('dispose', () => disposed++); (m.material as THREE.Material).addEventListener('dispose', () => disposed++); }
     disposeObject(g); expect(disposed).toBe(meshes.length * 2);
+  });
+});
+
+describe('flight input handoff', () => {
+  it('releases held flight keys and joystick values so a key released inside cannot stay latched', () => {
+    const input = { jx: 0.5, jy: -1, jmag: 1, left: true, right: false, up: true, fire: true, fire2: true, touchAim: true, face: true };
+    releaseFlightInput(input);
+    expect(input).toEqual({ jx: 0, jy: 0, jmag: 0, left: false, right: false, up: false, fire: false, fire2: false, touchAim: false, face: true }); // face-target is a toggle and survives
   });
 });

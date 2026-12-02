@@ -9,7 +9,7 @@ import { t } from '../core/i18n';
 import { isOpen } from '../ui/panels';
 import { inputOfShip } from './generate';
 import { InteriorView } from './view';
-import { attachControls, type Controls } from './controls';
+import { attachControls, releaseFlightInput, type Controls } from './controls';
 
 let view: InteriorView | null = null, controls: Controls | null = null, overlay: HTMLElement | null = null, hudLabel: HTMLElement | null = null, world: World | null = null;
 
@@ -33,7 +33,7 @@ export function interiorBlock(w: World): string | null {
 
 export function enterInterior(w: World): boolean {
   if (interiorBlock(w)) return false;
-  world = w; view = new InteriorView(inputOfShip(P.ship, P.mods), interiorMode(w) === 'zerog');
+  releaseFlightInput(w.input); world = w; view = new InteriorView(inputOfShip(P.ship, P.mods), interiorMode(w) === 'zerog');
   overlay = document.createElement('div'); overlay.id = 'interior';
   overlay.innerHTML = `<div class="i-bar"><button id="i-exit">${t('interior.exit')}</button><span id="i-where"></span></div><div class="i-stick"><i class="i-knob"></i></div><div class="i-hint">${t('interior.hint')}</div>`;
   document.body.appendChild(overlay); hudLabel = overlay.querySelector('#i-where');
@@ -45,7 +45,7 @@ export function enterInterior(w: World): boolean {
 export function exitInterior(): void {
   if (!view) return;
   controls?.dispose(); controls = null; overlay?.remove(); overlay = null; hudLabel = null;
-  view.dispose(); view = null; world?.resize(); world = null; document.body.classList.remove('interior');
+  view.dispose(); view = null; if (world) releaseFlightInput(world.input); world?.resize(); world = null; document.body.classList.remove('interior');
 }
 
 /** One frame inside; call from the main loop. Returns true while the interior owns the frame (the flight view is skipped). */

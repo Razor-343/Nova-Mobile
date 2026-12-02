@@ -3,6 +3,11 @@ import type { InteriorView } from './view';
 
 export interface Controls { dispose(): void; /** Keyboard events, forwarded by index.ts (which owns the first window listener so the flight keys never see them). */ key(e: KeyboardEvent, down: boolean): void; }
 
+/** Release every held flight control. The interior swallows keyup, so a key held across entry or exit would otherwise stay latched in the flight input. */
+export function releaseFlightInput(input: Record<string, unknown>): void {
+  for (const k of Object.keys(input)) { if (k === 'face') continue; /* a toggle, not a held control */ if (typeof input[k] === 'boolean') input[k] = false; else if (typeof input[k] === 'number') input[k] = 0; }
+}
+
 export function attachControls(el: HTMLElement, view: InteriorView, onExit: () => void): Controls {
   const keys = new Set<string>(); let stick: { id: number; x: number; y: number } | null = null, look: { id: number; x: number; y: number } | null = null; let sx = 0, sy = 0;
   const knob = el.querySelector<HTMLElement>('.i-knob'), base = el.querySelector<HTMLElement>('.i-stick');

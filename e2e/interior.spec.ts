@@ -66,3 +66,49 @@ test('interior: the HUD button enters, the avatar moves with the keyboard and th
   expect(await page.evaluate(() => document.body.classList.contains('interior'))).toBe(false);
   await btn.click(); await expect(page.locator('#interior')).toBeVisible(); await page.locator('#i-exit').click(); await expect(page.locator('#interior')).toHaveCount(0);
 });
+
+// Review fix (PR #44): a flight key held before entry and released inside must not stay latched after exit.
+test('interior: a flight key held before entry and released inside is not latched after exit', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => { const g = (window as any).__game; g.world.player.vx = g.world.player.vz = 0; g.world.render(0.016); });
+  await page.keyboard.down('Space');
+  expect(await page.evaluate(() => (window as any).__game.world.input.fire)).toBe(true);
+  expect(await page.evaluate(() => (window as any).__game.interior.enter())).toBe(true);
+  await page.keyboard.up('Space'); // swallowed by the interior's capture listener
+  await page.evaluate(() => (window as any).__game.interior.exit());
+  expect(await page.evaluate(() => (window as any).__game.world.input.fire)).toBe(false);
+});
+
+// Review fix (PR #44): measured frame time on the mobile profile (Pixel 5 viewport, 4x CPU throttle, software WebGL) for the largest hull with every module family fitted.
+// Software GL makes absolute numbers pessimistic and not a phone result: the budget is a regression gate (design 11.1: 60 fps target is not provable here), the CPU ms/frame is the portable figure.
+test('interior: frame time and memory on the mobile profile for each hull size class, largest fit included', async ({ page }, info) => {
+  test.setTimeout(180_000);
+  await start(page);
+  const cdp = await page.context().newCDPSession(page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await page.evaluate(() => { const g = (window as any).__game; g.world.player.vx = g.world.player.vz = 0; g.world.render(0.016); });
+  const results = await page.evaluate(async () => {
+    const g = (window as any).__game; const { SHIPS, MODULES } = await import('/src/data.ts'); const P = g.P();
+    const own = { ship: P.ship, mods: [...P.mods] };
+    const fam = new Map<string, string>(); for (const m of MODULES) if (!fam.has(m.fam)) fam.set(m.fam, m.id);
+    const out: any[] = [];
+    const classes = [...new Set<number>(SHIPS.map((s: any) => s.sizeClass))].sort();
+    for (const c of classes) {
+      const hull = SHIPS.filter((s: any) => s.sizeClass === c).pop(); P.ship = hull.id; P.mods = [...fam.values()];
+      if (!g.interior.enter()) { out.push({ c, hull: hull.id, blocked: g.interior.block() }); continue; }
+      for (let i = 0; i < 10; i++) await new Promise(r => requestAnimationFrame(() => r(null))); // warm up
+      const dts: number[] = []; let last = performance.now();
+      for (let i = 0; i < 60; i++) { await new Promise(r => requestAnimationFrame(() => r(null))); const n = performance.now(); dts.push(n - last); last = n; }
+      dts.sort((a, b) => a - b); const stats = g.interior.stats(); g.interior.exit();
+      out.push({ c, hull: hull.id, median: dts[30], p95: dts[57], ...stats });
+    }
+    P.ship = own.ship; P.mods = own.mods; return out;
+  });
+  console.log('interior frame time per size class', JSON.stringify(results));
+  await info.attach('frame-times', { body: JSON.stringify(results), contentType: 'application/json' });
+  for (const r of results) {
+    expect(r.blocked, `${r.hull} could not enter`).toBeUndefined();
+    expect(r.bytes).toBeLessThan(150 * 1024 * 1024); // design 11.1 GPU budget
+    expect(r.triangles).toBeLessThan(60_000);
+    expect(r.median, `${r.hull} median frame ms`).toBeLessThan(200); // software GL at 4x throttle: regression gate only
+  }
+});
