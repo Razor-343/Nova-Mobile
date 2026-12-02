@@ -25,6 +25,8 @@ export interface WindowItem {
   anchor: Anchor; size: Size; min: Size;
   /** Larger = more recently brought to front. */
   front: number;
+  /** Larger = opened more recently. Windows are placed newest-opened first when given, so focusing a window does not shuffle the others' slots; falls back to `front`. */
+  opened?: number;
   /** Phone portrait sheets: the least height (half the screen) the sheet starts at and can be dragged down to. */
   snapH?: number;
 }
@@ -68,7 +70,7 @@ export function computeLayout(input: LayoutInput): LayoutResult {
     const sizes = f.sizes.map(s => { if (s.minH !== undefined && s.minH < s.h) want.set(f.id, Math.max(want.get(f.id) ?? 0, s.h)); return s.minH !== undefined ? { ...s, h: s.minH, minH: s.minH } : s; });
     put(f.id, placeIn(sizes, s => { if (f.at) return f.at; const a = anchorPoint(f.anchor, s.w, s.h, bounds); return { x: a.x + (f.dx ?? 0), y: a.y + (f.dy ?? 0) }; }, bounds, obstacles));
   };
-  const placeWindows = () => { for (const w of [...input.windows].sort((a, b) => b.front - a.front)) put(w.id, placeWindow(w, bounds, obstacles)); };
+  const placeWindows = () => { for (const w of [...input.windows].sort((a, b) => (b.opened ?? b.front) - (a.opened ?? a.front))) put(w.id, placeWindow(w, bounds, obstacles)); };
   const softObs: Rect[] = (input.soft ?? []).map(o => ({ l: o.rect.l - gap, t: o.rect.t - gap, r: o.rect.r + gap, b: o.rect.b + gap }));
   if (input.phone) { placeWindows(); obstacles.push(...softObs); }
   for (const f of input.floats) if (!f.late) placeFloat(f);

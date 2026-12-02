@@ -343,6 +343,10 @@ ol.steps { margin: 4px 0 4px 18px; padding: 0; font-size: 12px; } ol.steps li.cu
 #hud[data-phone] #radial .rb { width:100%; height:auto; min-height:56px; border-radius:12px; font-size:11px; }
 
 /* Inventory windows (ISL-149): one window per container; phones get one swap sheet with two panes. Above the station overlay so docked drag and drop works. */
+/* Windows sit in #hud, which is under the station overlay (z 20): lift the HUD above it while a window is open, and let everything that is not a window pass clicks through to the overlay. */
+body.inv-open #hud { z-index:25; pointer-events:none; }
+body.inv-open #hud :not(.inv-win, .inv-win *) { pointer-events:none !important; }
+body.inv-open #hud .inv-win, body.inv-open #hud .inv-win * { pointer-events:auto; }
 .inv-win { display:none; z-index:30 !important; }
 .inv-win[data-front] { z-index:31 !important; }
 .inv-win.open { display:flex; }

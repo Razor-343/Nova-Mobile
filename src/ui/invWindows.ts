@@ -221,7 +221,7 @@ export function openInv(id: ContainerId): void {
   if (!w) { w = new InvWin(id.replace(/[^a-z0-9]+/gi, '-'), false, [id]); wins.set(id, w); }
   w.root.classList.add('open'); render(); requestLayout();
 }
-export const closeInv = (): void => { for (const w of [...wins.values(), ...(swapWin ? [swapWin] : [])]) w.root.classList.remove('open'); requestLayout(); };
+export const closeInv = (): void => { for (const w of [...wins.values(), ...(swapWin ? [swapWin] : [])]) w.root.classList.remove('open'); requestLayout(); render(); };
 export const openInvIds = (): ContainerId[] => [...wins.values()].filter(w => w.isOpen).map(w => w.panes[0].container);
 
 function allPanes(): Pane[] { return [...wins.values(), ...(swapWin ? [swapWin] : [])].filter(w => w.isOpen).flatMap(w => w.panes); }
@@ -247,7 +247,10 @@ function transfer(from: Pane, to: ContainerId, keys: ItemKey[]): void {
   render();
 }
 
-export function render(): void { for (const w of [...wins.values(), ...(swapWin ? [swapWin] : [])]) if (w.isOpen) w.draw(); }
+export function render(): void {
+  let any = false; for (const w of [...wins.values(), ...(swapWin ? [swapWin] : [])]) if (w.isOpen) { w.draw(); any = true; }
+  document.body.classList.toggle('inv-open', any); // lifts the HUD (and so the windows) above the station overlay, which would otherwise cover and swallow their pointer events
+}
 
 // ------------------------------------------------------------------ drag and drop (pointer events: mouse, pen and touch)
 

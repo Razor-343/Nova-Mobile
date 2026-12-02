@@ -33,6 +33,7 @@ async function openWindows(page: Page, site: string) {
 }
 /** Mouse drag in small steps (the window starts a drag after a few pixels). */
 async function drag(page: Page, from: Locator, to: Locator) {
+  await from.scrollIntoViewIfNeeded(); // the phone lists are short, so a row can sit below the fold of its list
   const a = (await from.boundingBox())!, b = (await to.boundingBox())!;
   await page.mouse.move(a.x + 40, a.y + a.height / 2); await page.mouse.down(); // on the icon, clear of the row's move button
   await page.mouse.move(a.x + 52, a.y + a.height / 2 + 12, { steps: 3 });
@@ -45,7 +46,7 @@ for (const [label, size] of [['desktop 1280x800', { width: 1280, height: 800 }],
 
     test('drag the hold to storage, split a stack, refuse an over-capacity drop', async ({ page }, info) => {
       const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
-      await start(page); const site = await dockAtMarket(page); await setCargo(page, { food: 20, helium: 100 });
+      await start(page); const site = await dockAtMarket(page); await setCargo(page, { food: 20 });
       await openWindows(page, site);
       await expect(pane(page, 'hold')).toBeVisible(); await expect(pane(page, `store|${site}`)).toBeVisible();
       await expect(item(page, 'hold', 'c:food')).toBeVisible();
@@ -61,7 +62,8 @@ for (const [label, size] of [['desktop 1280x800', { width: 1280, height: 800 }],
       await drag(page, item(page, `store|${site}`, 'c:food'), pane(page, 'hold').locator('.inv-list'));
       expect(await held(page, 'food')).toBe(5); expect(await stored(page, site, 'food')).toBe(15);
 
-      // over capacity: 100 t of helium-3 is far more than 1,000 m³
+      // over capacity: 100 t of helium-3 (about 1,700 m³) is far more than 1,000 m³. The hold only carries 29 t, so the helium is added now, after the split above needed the room.
+      await setCargo(page, { food: 5, helium: 100 }); await expect(item(page, 'hold', 'c:helium')).toBeVisible();
       await drag(page, item(page, 'hold', 'c:helium'), pane(page, `store|${site}`).locator('.inv-list'));
       expect(await held(page, 'helium')).toBe(100); expect(await stored(page, site, 'helium')).toBe(0);
       await expect(pane(page, `store|${site}`).locator('.inv-msg')).toContainText(/full/i);
