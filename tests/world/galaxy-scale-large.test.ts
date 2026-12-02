@@ -54,7 +54,7 @@ describe('sizes', () => {
     // home system must not change by a bit. ISL-145 replaced the lanes with the Antecedent gate network: every system's identity (main a4cd9c5),
     // the summaries and the home are still those digests; the full fingerprint and the three cross-galaxy routes are re-pinned on the gate network.
     const want: Record<number, [string, string, string, number, string]> = {
-      600: ['1110165009', '3421008864', '87532386', 552, '1598183954'], 2000: ['2180193589', '3911233504', '781316221', 1035, '482047028'], 10000: ['1726123487', '1060745870', '1116121089', 5066, '1788126458'],
+      600: ['1110165009', '3612642356', '87532386', 552, '2355356299'], 2000: ['2180193589', '1328700100', '781316221', 1035, '619261890'], 10000: ['1726123487', '1902588972', '1116121089', 5066, '2483690235'],
     };
     for (const size of [600, 2000, 10000] as const) {
       setGalaxySize(size); const sums: unknown[] = [];

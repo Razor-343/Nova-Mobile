@@ -9,11 +9,11 @@ The gates are fiction: nobody knows how to fold space. The fiction is applied co
 An Antecedent gate is anchored in a star's gravity well, so only stars that are "deep enough" and stable carry them.
 
 - Depth is measured as log₂ of the star's mass over `depthMassSun` (0.5 M☉): every doubling of mass adds `capSlope` (8) to the capacity, on top of `capBase` (2). The capacity is zero at about 0.42 M☉, so a red dwarf (0.08–0.45 M☉, 75–80% of all stars: Kroupa IMF, astro-stars.md) rarely holds a gate, and a star of a solar mass or more holds the most.
-- Stability: a main-sequence star younger than `stableAgeGyr` (1 Gyr) is still settling: its capacity scales with its age over that. Evolved stars and remnants use `stability` in place of age: giants 0.3 (shedding mass), white dwarfs 0.6, neutron stars 0.8, black holes 1 (the quietest, deepest wells).
 - Old, deep stars (older than `oldAgeGyr`, 5 Gyr, and above the reference mass) carry `oldBonus` (0.5) more: the oldest gates sit at the oldest heavy stars.
+- Stability scales the whole capacity: a main-sequence star younger than `stableAgeGyr` (1 Gyr) is still settling, so its capacity scales with its age over that. Evolved stars and remnants use `stability` in place of age: giants 0.3 (shedding mass), white dwarfs 0.05 (a shallow, cooling well: few anchor a gate), neutron stars 0.5, black holes 1 (the quietest, deepest wells).
 - The count is the capacity plus a seeded fraction, rounded down, from 0 to `maxGates` (6).
 
-Measured over 20,000 systems at the Sun's radius (tests/formation): 69% of stars hold no gate (the dark systems, reached only by the interstellar drive), and the rest hold 1 to 6 (mean 3.9: 1 gate 4%, 2 gates 4%, 3 gates 5%, 4 gates 6.5%, 5 gates 2%, 6 gates 10% of all stars). The capacity figures were chosen so that the lane network keeps the connectivity the game was balanced on (mean 2.9 links a system at 180 systems, against 3.1 for the old nearest-neighbour lanes), which keeps the economy's balance gate inside its bands.
+Measured over 20,000 systems at the Sun's radius (tests/formation): 77% of stars hold no gate (the dark systems, reached only by the interstellar drive), and the rest hold 1 to 6 (mean 4.0: 1 gate 4.5%, 2 gates 2%, 3 gates 2.5%, 4 gates 2.3%, 5 gates 2%, 6 gates 9.6% of all stars). The lane systems of the 180-system galaxy are then 36% orange (K) stars, 36% red dwarfs (the heaviest ones, early M), 22% yellow (G and F) stars, 4% white dwarfs and a few neutron stars and blue giants. The capacity figures were chosen so that the lane network keeps the connectivity the game was balanced on (mean 2.9 links a system at 180 systems, against 3.1 for the old nearest-neighbour lanes), which keeps the economy's balance gate inside its bands.
 
 In a formed galaxy the lane systems of the map are the stars that hold gates: the system generator draws a lane system's primary from the IMF until it holds one (at most `primaryDraws` times) and a dark system's until it holds none, so lane and dark systems together keep the IMF's mix. Games from before ISL-145 keep their stars; a lane system there holds at least one gate.
 
@@ -25,7 +25,7 @@ In a formed galaxy the lane systems of the map are the stars that hold gates: th
 - **Counts are respected at both ends:** a link exists when each star ranks the other inside the room its gate count leaves. A red dwarf with one gate links once.
 - **One connected piece:** every sector's minimum spanning tree is always linked (forced), and each sector's hub (the star with the most gates, then the heaviest) has a **trunk** to the hub of each 4-adjacent sector. Trunks are the long Antecedent lanes: up to √5 sector cells (`MAX_TRUNK`). The 180-system galaxy is one sector; its trunks join its `hubs180` (8) biggest hubs along their own relative-neighbourhood graph.
 
-Every link joins the same or a 4-adjacent sector, so the sector Manhattan distance never overestimates the jumps left: route planning (A*) stays exact. Measured: a 1,000,000-system crossing is about 200 jumps (it was about 2,400 on the old lanes), a 100,000 crossing about 35.
+Every link joins the same or a 4-adjacent sector, so the sector Manhattan distance never overestimates the jumps left: route planning (A*) stays exact. Measured: a 1,000,000-system crossing is about 210 jumps (it was about 2,400 on the old lanes), a 100,000 crossing about 45 (it was about 470).
 
 ## Where a gate stands
 

@@ -93,10 +93,10 @@ function stability(s: GateStar): number {
   const k = s.kind as keyof typeof J.stability;
   return k in J.stability ? J.stability[k] : Math.min(1, s.ageGyr / J.stableAgeGyr);
 }
-/** The gate count before rounding: grows with the depth of the well (log2 of mass over the reference) times its stability, plus the old-star bonus. */
+/** The gate count before rounding: grows with the depth of the well (log2 of mass over the reference), scaled by how settled the star is, plus the old-star bonus. */
 export function gateCapacity(s: GateStar): number {
   const depth = Math.log2(Math.max(1e-6, s.mass) / J.depthMassSun);
-  return J.capBase + J.capSlope * depth * stability(s) + (depth > 0 && s.ageGyr >= J.oldAgeGyr ? J.oldBonus : 0);
+  return (J.capBase + J.capSlope * depth + (depth > 0 && s.ageGyr >= J.oldAgeGyr ? J.oldBonus : 0)) * stability(s);
 }
 /** Gates a star holds, 0..maxGates: the capacity plus a fraction drawn from `seed`, rounded down. Red dwarfs rarely hold one; old heavy stars are hubs. */
 export function gateCount(s: GateStar, seed: number): number {

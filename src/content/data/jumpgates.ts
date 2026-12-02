@@ -16,8 +16,9 @@ export const JUMPGATE = {
   /** Old, deep stars (older than oldAgeGyr, above the reference mass) carry oldBonus more. */
   oldAgeGyr: 5,
   oldBonus: 0.5,
-  /** Stability of evolved stars and remnants, in place of the age factor: giants are shedding mass, remnants are quiet. */
-  stability: { giant: 0.3, whitedwarf: 0.6, neutron: 0.8, blackhole: 1 } as const,
+  /** Stability of evolved stars and remnants, in place of the age factor (it scales the whole capacity): giants are shedding mass, a white dwarf's
+   *  shallow well rarely anchors a gate, neutron stars and black holes are deep and quiet. */
+  stability: { giant: 0.3, whitedwarf: 0.05, neutron: 0.5, blackhole: 1 } as const,
   /** Most gates any star holds. */
   maxGates: 6,
   /** A formed galaxy draws a lane system's primary from the IMF until it holds a gate (a dark system's until it holds none), at most this many times. */

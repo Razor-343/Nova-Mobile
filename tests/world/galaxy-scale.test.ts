@@ -38,7 +38,7 @@ function identity(): string {
 }
 const IDENTITY_180 = '4009776654';
 /** Full digest of the 180 galaxy on the gate network (ISL-145), formed (new games) and unformed (saves from before v12). */
-const FULL_180 = { formed: '1947199921', unformed: '454417631' };
+const FULL_180 = { formed: '1140601934', unformed: '2026403427' };
 const detailDigest = (ids: number[]) => String(hashStr(ids.map(i => JSON.stringify(systemDetail(i).bodies.map(b => [b.id, b.name, b.sites.map(q => q.name + q.services.join())]))).join('|')));
 
 describe('A1: 180 is the default and reproduces existing seeds exactly', () => {
@@ -154,9 +154,9 @@ describe('B4: routes are exact (A* never beats or loses to breadth-first search)
       expect(trunks, 'every sector hub has a trunk to each 4-adjacent hub').toBeGreaterThan(0);
     }
   });
-  it('matches breadth-first search from several starts at 10,000 systems (seed 7741 case: 0 -> 1850 is 22 jumps on the gate network)', () => {
+  it('matches breadth-first search from several starts at 10,000 systems (seed 7741 case: 0 -> 1850 is 21 jumps on the gate network)', () => {
     setGalaxySize(10000);
-    expect(route(0, 1850).length).toBe(22);
+    expect(route(0, 1850).length).toBe(21);
     for (const [a, b] of [[0, 1850], [0, 9999], [5000, 123], [2468, 7531], [9000, 40], [3333, 3400], [homeSystemId(), 8888]]) expect(route(a, b).length, `${a}->${b}`).toBe(bfs(a, b));
   });
 });
