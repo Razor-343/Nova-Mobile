@@ -13,7 +13,7 @@ const v1 = () => JSON.parse(readFileSync('tests/fixtures/save-v1.json', 'utf8'))
 const roundtrip = () => JSON.parse(JSON.stringify(P));
 
 describe('save v8 (now v9): assets section', () => {
-  it('is save version 9 with one migration per step', () => { expect(SAVE_VERSION).toBe(11); expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); });
+  it('is save version 9 with one migration per step', () => { expect(SAVE_VERSION).toBe(12); expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); });
   it('a v1 save (from before the M3 tutorial) loads and gets empty assets', () => {
     const p = migrateSave(v1())!; expect(p.v).toBe(SAVE_VERSION); expect(p.assets).toEqual(assetsDefaults(dayAt(p.gclock.epoch, p.gclock.seen))); expect(p.credits).toBe(8450);
   });
