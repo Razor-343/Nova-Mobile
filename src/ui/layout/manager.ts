@@ -158,11 +158,12 @@ function measureWindow(w: WinReg, vw: number, vh: number, area: Rect) {
 }
 
 const phoneNow = () => isPhone(window.innerWidth, window.innerHeight);
-let exclusive: () => void = () => { };
-/** Phones show one panel at a time: `f` closes the panels that are not windows (the radial menu) when a window opens. */
-export function onWindowOpened(f: () => void): void { exclusive = f; }
-/** Closes every open window on a phone (a panel that is about to open, or the dock, wants the screen to itself). */
-export function closePhoneWindows(): void { if (!phoneNow()) return; for (const w of wins) if (visible(w.o.root)) w.o.onClose(); requestLayout(); }
+let exclusive: () => void = () => { }, extraOpen: () => boolean = () => false;
+/** Phones show one panel at a time: `close` closes the panels that are not windows (the radial menu) when a window opens; `isOpen` says whether one is open
+ *  (it counts as a panel for the dock, like a window does). */
+export function onWindowOpened(close: () => void, isOpen: () => boolean = () => false): void { exclusive = close; extraOpen = isOpen; }
+/** Closes every open panel on a phone, windows and the radial menu (a panel that is about to open, or the dock, wants the screen to itself). */
+export function closePhoneWindows(): void { if (!phoneNow()) return; for (const w of wins) if (visible(w.o.root)) w.o.onClose(); exclusive(); requestLayout(); }
 /** One panel at a time on phones: the window that has just opened (else the front-most) stays, the rest close. */
 function enforceOnePanel(): void {
   const open = wins.filter(w => visible(w.o.root));
@@ -184,7 +185,7 @@ export function runLayout(): void {
   const phone = isPhone(vw, vh), portrait = vh > vw;
   if (phone) enforceOnePanel();
   flag(hud, 'phone', phone); hud.dataset.orient = portrait ? 'portrait' : 'landscape';
-  flag(hud, 'sheet', phone && wins.some(w => visible(w.o.root)));
+  flag(hud, 'sheet', phone && (wins.some(w => visible(w.o.root)) || extraOpen()));
   // 1. fixed clusters (measured where CSS put them)
   const fixedItems = fixed.filter(f => visible(f.el)).map(f => { const r = f.el.getBoundingClientRect(); return { id: f.id, rect: { l: r.left, t: r.top, r: r.right, b: r.bottom } }; });
   const obstacleItems = obstacles.filter(o => o.el.getClientRects().length > 0).map(o => {

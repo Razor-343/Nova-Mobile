@@ -142,9 +142,30 @@ for (const vp of PHONES) for (const panel of PANELS) {
     await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     await page.screenshot({ path: info.outputPath(`${panel.name}-${vp.name}.png`) });
     const label = `${panel.name} @ ${vp.name}`;
-    let problems = await hudProblems(page, label, HUD_SELECTORS);
-    for (let i = 0; i < 40 && problems.length; i++) { await page.waitForTimeout(250); problems = await hudProblems(page, label, HUD_SELECTORS); }
+    // The crowded state must still be present while overlaps are measured: toasts re-posted, combat HUD up, panel open. A retry can only wait for the
+    // layout to settle, never for the crowd to leave.
+    const crowded = async () => {
+      await ev(page, g => { for (const m of ['Assist on', 'Target locked', 'Shield low']) g.world.on.toast(m); });
+      await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+      return page.evaluate(root => {
+        const shown = (e: Element | null) => { if (!e) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+        return { toast: shown(document.getElementById('toast')) && !!document.querySelector('#toast > *'), combat: document.getElementById('hud')!.classList.contains('combat') && shown(document.getElementById('cmb')), panel: shown(document.querySelector(root)) };
+      }, panel.root);
+    };
+    let problems: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      expect(await crowded(), 'toasts, combat HUD and the panel are all present while measuring').toEqual({ toast: true, combat: true, panel: true });
+      problems = await hudProblems(page, label, HUD_SELECTORS);
+      if (!problems.length) break;
+      await page.waitForTimeout(250);
+    }
     expect(problems, problems.join('\n')).toEqual([]);
+    // Dock: with any panel open the rails collapse into the one dock button and the radar steps aside.
+    const dock = await page.evaluate(() => {
+      const shown = (e: Element) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden'; };
+      return { sheet: document.getElementById('hud')!.hasAttribute('data-sheet'), rails: [...document.querySelectorAll('#btns > *')].filter(shown).map(e => e.id || e.tagName), radar: shown(document.getElementById('radar')!) };
+    });
+    expect(dock, 'rails collapsed into the dock').toEqual({ sheet: true, rails: ['k-dock'], radar: false });
     const m = await page.evaluate(({ touch, root }) => {
       const shown = (e: Element) => { const r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false; for (let n: Element | null = e; n; n = n.parentElement) { const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') return false; } return true; };
       const open = ['#clist', '#wingmenu', '#menu.open #radial'].filter(s => { const e = document.querySelector(s); return !!e && shown(e); });

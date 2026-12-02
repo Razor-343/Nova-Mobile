@@ -132,7 +132,7 @@ export function initHud(world: World) {
 /** Registers every HUD element with the layout system (ISL-72). Fixed clusters are anchored by CSS and reserve their rects; the rest are placed
  *  into the free space, in priority order. New HUD elements join here: registerFixed for a corner cluster, registerFloat for anything movable. */
 function initHudLayout() {
-  initLayout($('hud')); onWindowOpened(closeRadial); // phones: one panel at a time
+  initLayout($('hud')); onWindowOpened(closeRadial, () => $('menu').classList.contains('open')); // phones: one panel at a time
   registerFixed($('lcol'), 'status', 'top-left');
   registerFixed($('radar'), 'radar', 'top-right'); registerFixed($('btns'), 'buttons', 'bottom-right');
   registerObstacle(document.getElementById('rt-ring') as unknown as SVGElement, 'reticle'); registerObstacle($('bracket'), 'bracket'); // world-anchored: reserved, never moved
