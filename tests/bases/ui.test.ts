@@ -79,11 +79,15 @@ describe('claim -> build -> haul -> staff -> produce -> trade, by the UI actions
 });
 
 describe('claim screen refresh (ISL-27 review)', () => {
-  it('claiming an orbit puts the new station into the current body\'s landing list', () => {
+  it('claiming an orbit puts the new station in space, not in the current body\'s landing list (ISL-120)', () => {
     const c = newGame(5e6); const u = setup(c);
     expect(c.orbit.sites.some(s => s.holding)).toBe(false);
     u.acts.bclaim('orbit');
-    expect(c.orbit.sites.some(s => s.holding === P.bases.list[0].id)).toBe(true);
+    expect(c.orbit.sites.some(s => s.holding)).toBe(false);
+    const st = systemDetail(c.sys).bodies.find(b => b.holding === P.bases.list[0].id)!;
+    expect(st.kind).toBe('station'); expect(st.parent).toBe(c.orbit.idx);
+    expect(st.sites.map(s => s.holding)).toEqual([P.bases.list[0].id]);
+    expect(u.said.at(-1)).toMatch(/dock there/);
   });
 });
 

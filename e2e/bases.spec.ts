@@ -39,12 +39,20 @@ test('claim, build, haul, staff, produce and sell: the station loop through the 
   await page.screenshot({ path: info.outputPath('claim.png') });
   await card(page, 'bclaim', 'orbit').click();
   expect(await P(page, 'P.bases.list.length')).toBe(1);
-  // The claim card turned into "Your station", and the landing site is badged. Land through that card, not by id.
+  // The claim card turned into "Your station" with Set course: the station is in orbit (ISL-120), not on the host's landing list.
   await expect(card(page, 'bclaim')).toHaveCount(0);
   await expect(page.locator('#overlay .card.yours')).toContainText('Your station:');
-  await expect(page.locator('#overlay .site .tag', { hasText: 'Yours' })).toBeVisible();
+  await expect(page.locator('#overlay .site .tag', { hasText: 'Yours' })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('claimed.png') });
-  await page.locator('#overlay .card.yours button[data-a="land"]').click();
+  await page.locator('#overlay .card.yours button[data-a="land"]', { hasText: 'Set course' }).click();
+  await page.waitForFunction(() => { const w = (window as any).__game.world; return w.autopilot && !!w.nav?.holding; });
+  // Come alongside it and dock.
+  await page.evaluate(() => {
+    const w = (window as any).__game.world, b = w.det.bodies.find((x: any) => x.holding), p = w.player;
+    p.x = b.x + b.radius + 80; p.z = b.z; p.vx = p.vz = 0; w.autopilot = false; w.cruise = false;
+  });
+  await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.label === 'DOCK' && !!c.body?.holding; });
+  await page.locator('#k-ctx').click();
   // Overview: you own it, nothing built yet.
   await expect(page.locator('#overlay')).toContainText('Owner'); await expect(page.locator('#overlay .tag', { hasText: /^You$/ })).toBeVisible();
   await expect(page.locator('#overlay')).toContainText('None yet: build the station core on the Holding tab');
@@ -105,7 +113,7 @@ test('claim, build, haul, staff, produce and sell: the station loop through the 
 // ISL-82 (ISL-27 review): landing on a holding whose host is hot and high-gravity, on a ship with neither upgrade, in every galaxy size.
 // The orbital station docks in orbit so it must be landable; the ground outpost sits on the surface so both restrictions must hold.
 for (const size of [180, 600, 2000, 10000]) {
-  test(`${size}-system galaxy: orbital station lands on a hot high-gravity host, ground outpost keeps both restrictions`, async ({ page }) => {
+  test(`${size}-system galaxy: orbital station docks above a hot high-gravity host, ground outpost keeps both restrictions`, async ({ page }) => {
     test.setTimeout(100_000);
     const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
     await page.goto(URL); await page.locator(`button[data-a="gsize"][data-v="${size}"]`).click();
@@ -147,8 +155,14 @@ for (const size of [180, 600, 2000, 10000]) {
     await expect(page.locator('#overlay button[data-a="land"][disabled]').first()).toContainText('Needs');
     await card(page, 'bclaim', 'orbit').click();
     const st = await P(page, 'P.bases.list.find(h => h.mode === "orbit").body + "/" + P.bases.list.find(h => h.mode === "orbit").id') as string;
-    await expect(land(st)).toBeEnabled(); await expect(goTo(st)).toBeEnabled();
+    await expect(land(st)).toHaveCount(0); // the station is in orbit now (ISL-120), not on the host's landing list
+    await expect(goTo(st)).toBeEnabled(); await expect(goTo(st)).toContainText('Set course');
     await page.locator('#overlay button[data-a="close"]').first().click();
+    // Docking at it works although the host is hot and heavy.
+    const stBody = await P(page, '(() => { const h = P.bases.list.find(h => h.mode === "orbit"); return h.sys + ":" + h.id; })()') as string;
+    await open(stBody);
+    await expect(page.locator('#overlay [data-a="tab"][data-v="base"]')).toBeVisible();
+    await page.locator('#overlay button[data-a="depart"]').click();
     // Ground outpost: heat is checked first, then gravity.
     await open(found!.ground);
     const og = await P(page, 'P.bases.list.find(h => h.mode === "ground").body + "/" + P.bases.list.find(h => h.mode === "ground").id') as string;

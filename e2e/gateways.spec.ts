@@ -48,16 +48,15 @@ test('build a gate pair, link it, set a toll and jump through', async ({ page },
   await start(page);
   const { a, b } = await buildPair(page);
   expect(await P(page, 'P.bases.list.every(h => h.modules.every(m => m.state === "built"))')).toBe(true);
-  // Park beside the first gate's host body and land on the station.
-  await page.evaluate((a) => {
+  // Come alongside the first gate's station in orbit (ISL-120: orbit holdings are docked at, not landed on) and dock.
+  const here = await page.evaluate((a) => {
     const g = (window as any).__game, w = g.world, P = g.P(); const h = P.bases.list.find((x: any) => x.sys === a);
     const from = P.sys; P.sys = a; P.pos = null; w.load(a, from);
-    const live = w.det.bodies.find((x: any) => x.id === h.body); w.player.x = live.x + live.radius + 60; w.player.z = live.z; w.player.vx = w.player.vz = 0; w.autopilot = false; w.cruise = false;
+    const st = w.det.bodies.find((x: any) => x.holding === h.id); w.player.x = st.x + st.radius + 80; w.player.z = st.z; w.player.vx = w.player.vz = 0; w.autopilot = false; w.cruise = false;
+    return { id: h.id };
   }, a);
-  await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.kind === 'body' && !!c.label; });
+  await page.waitForFunction((id) => { const c = (window as any).__game.world.context; return c.label === 'DOCK' && c.body?.holding === id; }, here.id);
   for (let i = 0; i < 6; i++) { const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click(); try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; } }
-  const here = await page.evaluate((a) => { const P = (window as any).__game.P(); const h = P.bases.list.find((x: any) => x.sys === a); return { id: h.id, site: `${h.body}/${h.id}` }; }, a);
-  await page.locator(`#overlay .card:not(.yours) button[data-a="land"][data-v="${here.site}"]`).click();
   await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
   await expect(page.locator('#overlay')).toContainText('Gate');
   await expect(page.locator('#overlay')).toContainText('Small gate');

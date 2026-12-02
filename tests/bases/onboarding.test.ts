@@ -24,12 +24,14 @@ describe('shortfallText', () => {
 });
 
 describe('claim card', () => {
-  it('turns into a Land card for the new station', () => {
+  it('turns into a Set course card for the new station', () => {
     const c = newGame(5e6); expect(claimCard(c.orbit, 'orbit')).toMatch(/bclaim/);
     claim(c.orbit, 'orbit'); const h = P.bases.list[0];
     const html = claimCard(c.orbit, 'orbit');
     expect(html).toContain(`Your station: ${h.name}`); expect(html).toMatch(new RegExp(`data-a="land" data-v="${holdingSiteId(h).replace('/', '\\/')}"`)); expect(html).not.toMatch(/bclaim/);
-    expect(claimCard(c.orbit, 'orbit', 'Needs Thermal Plating')).toMatch(/data-a="land"[^>]*disabled/);
+    expect(html).toContain('Set course');
+    // The station is in space (ISL-120): the host's surface hazards do not block it.
+    expect(claimCard(c.orbit, 'orbit', 'Needs Thermal Plating')).not.toMatch(/data-a="land"[^>]*disabled/);
   });
   it('a ground claim says outpost', () => {
     const c = newGame(5e6); claim(c.ground, 'ground');

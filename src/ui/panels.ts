@@ -255,7 +255,12 @@ acts.drill = () => {
   P.depleted['d' + key] = runs + 1; syncWorld();
   msgs = [got.length ? `Drilling yields ${got.join(', ')}.${eff < 0.5 ? ' The deposit is thinning out.' : ''}` : 'The bore comes up empty.'];
 };
-acts.land = (id: string) => { const s = body.sites.find(x => x.id === id)!; land(s); };
+acts.land = (id: string) => {
+  const s = body.sites.find(x => x.id === id); if (s) { land(s); return; }
+  // An orbit holding is a station in space (ISL-120), not a site on this body: set course for it instead.
+  const w = app.world, st = w.det.bodies.find(b => b.sites.some(x => x.id === id && x.holding));
+  if (st) { w.nav = st; w.autopilot = true; close(); app.toast(`Autopilot: ${st.name}`); }
+};
 
 function land(s: Site) {
   site = s; tab = 'overview'; msgs = [];
@@ -685,7 +690,7 @@ function systemRender(): string {
   const dist = (b: Body) => Math.hypot(b.x - p.x, b.z - p.z);
   // Real layout (ISL-63): kilometres, AU and light-time; the star's own class; mining patches are stretches of a belt.
   const distTxt = (b: Body) => (real ? hudDistance(Math.max(0, dist(b) - b.radius) * KM_PER_GU) : `${fmt(dist(b))} u`);
-  const kindName = (b: Body) => b.kind === 'star' ? starOf(sys).cls : b.kind === 'station' ? STATION_TYPES[b.sub].name : b.kind === 'field' ? (real ? `Dense belt patch (${b.sub})` : `Asteroid cluster (${b.sub})`) : b.kind === 'derelict' ? 'Derelict' : PLANET_TYPES[b.sub].name;
+  const kindName = (b: Body) => b.kind === 'star' ? starOf(sys).cls : b.kind === 'station' ? (b.holding !== undefined ? 'Your station' : STATION_TYPES[b.sub].name) : b.kind === 'field' ? (real ? `Dense belt patch (${b.sub})` : `Asteroid cluster (${b.sub})`) : b.kind === 'derelict' ? 'Derelict' : PLANET_TYPES[b.sub].name;
   const rowFor = (b: Body, indent: boolean) => `<div class="card site ${indent ? 'ind' : ''} ${w.nav === b ? 'sel' : ''}"><div><b>${b.name}</b> ${b.sites.some(s => s.faction !== 'none') ? facTag(b.faction) : ''}<div class="dim">${kindName(b)} · ${distTxt(b)}${b.sites.length ? ' · ' + b.sites.filter(s => s.kind !== 'wild').map(s => SITE_KIND[s.kind]).filter((v, i, a) => a.indexOf(v) === i).join(', ') : ''}</div></div>${b.kind === 'star' ? '' : btn('Set course', 'course', b.idx, 'sm pri')}</div>`;
   let h = `<div class="card"><div class="row"><span>Star</span><b>${starOf(sys).cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Security</span>${secTag(sys.id)}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div>${real ? boundaryRows(real.det) : ''}</div>`;
   const known = (b: Body) => w.arena.bodyKnown(b);

@@ -23,13 +23,17 @@ const crewText = (m: Partial<Record<string, number>>): string => Object.keys(m).
 
 /**
  * The claim card on an orbit screen (any planet, moon or asteroid cluster) and on a wild ground site. Once the body is claimed it
- * becomes a "Your station" card with a Land button (`landBlk` is the reason landing is blocked, if any).
+ * becomes a "Your station" card with a Land button (`landBlk` is the reason landing is blocked, if any), or Set course for an
+ * orbit holding, which is a station in space (ISL-120).
  */
 export function claimCard(b: Body, mode: 'ground' | 'orbit', landBlk = ''): string {
   const mine = holdingAtBody(b.id);
   if (mine) {
     const what = mine.kind === 'station' ? 'station' : 'outpost';
-    return `<div class="card site yours"><div><b>Your ${what}: ${esc(mine.name)}</b><div class="dim">Open the Holding tab to see what to build next.</div></div>${btn(`Go to your ${what}`, 'land', holdingSiteId(mine), 'pri', landBlk)}</div>`;
+    // An orbit holding is a station in space (ISL-120): the button sets course for it, and the host's surface hazards do not apply.
+    const go = mine.mode === 'orbit' ? btn('Set course', 'land', holdingSiteId(mine), 'pri') : btn(`Go to your ${what}`, 'land', holdingSiteId(mine), 'pri', landBlk);
+    const hint = mine.mode === 'orbit' ? 'Fly out and dock, then open the Holding tab to see what to build next.' : 'Open the Holding tab to see what to build next.';
+    return `<div class="card site yours"><div><b>Your ${what}: ${esc(mine.name)}</b><div class="dim">${hint}</div></div>${go}</div>`;
   }
   const blk = claimBlock(b, mode);
   const what = mode === 'ground'

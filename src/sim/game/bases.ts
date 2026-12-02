@@ -8,14 +8,17 @@
 // is ever simulated physically while the player is elsewhere, and nothing is deleted without a record: a lost raid carries off
 // part of the store and knocks a module offline for a few days; it never removes the holding.
 //
-// The holding is a Site (galaxy.ts overlay) on the claimed body, so docking, the storage tab, haulers, the market and the assets
-// overview all work with the code that already exists for stations.
+// The holding is a Site (galaxy.ts overlay): on the claimed body for a ground claim, on a station body in orbit around it for an
+// orbit claim (ISL-120, playerStations.ts), so docking, the storage tab, haulers, the market and the assets overview all work
+// with the code that already exists for stations.
 import { COMMODITY, FACTION, SHIP } from '../../content/tables';
 import { JOB_ITEM } from '../../content/jobs';
 import { BASE_LIMITS, BASE_MODULE, BASE_RULES, BaseModuleDef, BaseModuleId, BaseRole, RAID, STATION_NAMES } from '../../content/data/bases';
 import { GALAXY_SEED } from '../../content/expand';
 import { RNG, clamp, hashStr } from '../../core/util';
-import { Body, Site, SysDetail, bodyIn, findBody, galaxy, systemDetail, undisturbedPrice } from './galaxy';
+import { Body, Site, SysDetail, bodyIn, findBody, findSite, galaxy, undisturbedPrice } from './galaxy';
+import { isReal } from './layout';
+import { PLAYER_STATION_DESC, syncStationBodies } from './playerStations';
 import { gameDay } from '../clock';
 import { P, addCredits, computeStats, logLine } from './state';
 import { pushNews } from './news';
@@ -48,16 +51,25 @@ const def = (m: BaseModuleState): BaseModuleDef => BASE_MODULE[m.id];
 let version = 0;
 /** Marks the holdings' sites stale: the overlay rebuilds them on the next systemDetail(). */
 export const touchBases = (): void => { version++; };
+/** Bumped on every change to any holding: the renderer rebuilds player station models when it moves (ISL-120). */
+export const basesVersion = (): number => version;
 const applied = new WeakMap<SysDetail, { p: unknown; v: number }>();
 
-/** Adds the player's holdings of this system as sites on their bodies (and removes sites of holdings that no longer exist). */
+/**
+ * Adds the player's holdings of this system: a ground holding is a site on its body; an orbit holding is a station body in
+ * orbit around the claimed body, with the holding's site on it (ISL-120). Removes what no longer exists. Cheap when nothing
+ * changed, so the arena calls it every step to pick up a claim made while in the system.
+ */
 export function overlayHoldings(det: SysDetail): void {
   const rec = applied.get(det);
   if (rec && rec.p === P && rec.v === version) return;
   for (const b of det.bodies) if (b.sites.some(s => s.holding)) b.sites = b.sites.filter(s => !s.holding);
-  if (P?.bases) for (const h of P.bases.list) {
-    if (h.sys !== det.sys.id) continue;
-    const b = bodyIn(det.bodies, h.body); if (!b) continue;
+  const mine = P?.bases ? P.bases.list.filter(h => h.sys === det.sys.id) : [];
+  const orbits: { h: Holding; host: Body }[] = [];
+  for (const h of mine) { const host = h.mode === 'orbit' ? bodyIn(det.bodies, h.body) : null; if (host && host.holding === undefined) orbits.push({ h, host }); }
+  const stations = syncStationBodies(det, orbits, P, isReal());
+  for (const h of mine) {
+    const b = stations.get(h.id) ?? bodyIn(det.bodies, h.body); if (!b) continue;
     b.sites.push(holdingSite(h, b));
   }
   applied.set(det, { p: P, v: version });
@@ -75,7 +87,7 @@ function holdingSite(h: Holding, b: Body): Site {
   return {
     id: holdingSiteId(h), name: h.name, kind: station ? 'station' : 'outpost', econ: station ? 'industrial' : 'mining',
     services: holdingServices(h), tech: Math.max(2, sys.tech), faction: 'none',
-    desc: station ? 'Your station: modules bolted to a core, run by your own crew.' : 'Your outpost: a claim with a few structures and a pad.',
+    desc: station ? PLAYER_STATION_DESC : 'Your outpost: a claim with a few structures and a pad.',
     bodyIdx: b.idx, sysId: h.sys, fee: 0, minRep: -100, holding: h.id,
   };
 }
@@ -175,7 +187,8 @@ export function claim(b: Body, mode: 'ground' | 'orbit'): Result {
   P.bases.list.push(h); syncDiff(); touchBases();
   logLine(`Claimed ${b.name}: ${h.name}`);
   pushNews({ day: gameDay(), kind: 'player', text: `${P.name} stakes a claim on ${b.name}: ${h.name}.`, sys: b.sysId });
-  return ok(kit ? `${h.name} claimed with a ${JOB_ITEM[kit].name.toLowerCase()}.` : `${h.name} claimed for ${cost.toLocaleString()} cr.`);
+  const where = mode === 'orbit' ? ' Its beacon is in orbit now: dock there to order the core.' : '';
+  return ok((kit ? `${h.name} claimed with a ${JOB_ITEM[kit].name.toLowerCase()}.` : `${h.name} claimed for ${cost.toLocaleString()} cr.`) + where);
 }
 const spend = (n: number): void => { addCredits(-n); P.bases.ledger.spent += n; };
 
@@ -319,7 +332,7 @@ function holdingDay(h: Holding, day: number): void {
   raidCheck(h, day, notes);
   if (notes.length) h.last = `Day ${day}: ${notes.join(', ')}.`;
 }
-const findSiteOf = (h: Holding): Site | null => { const b = bodyIn(systemDetail(h.sys).bodies, h.body); return b?.sites.find(s => s.holding === h.id) ?? null; };
+const findSiteOf = (h: Holding): Site | null => findSite(holdingSiteId(h))?.site ?? null;
 
 // ------------------------------------------------------------------ raids
 

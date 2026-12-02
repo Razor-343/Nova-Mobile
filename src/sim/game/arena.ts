@@ -11,6 +11,7 @@
 import { FACTION, MODULE, SHIP, SHIPS, ShipDef, WeaponDef, autoFit, COMMODITIES, COMMODITY } from '../../content/tables';
 import type { AmmoRecord } from '../../content/schema';
 import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
+import { overlayHoldings } from './bases';
 import { bus, type FlightState, type NearKind } from '../../core/events';
 import { FixedStep } from '../../core/fixedstep';
 import { Rng } from '../../core/rng';
@@ -604,6 +605,7 @@ export class Arena {
   /** One fixed step. */
   step(dt: number = SIM_DT): void {
     P.clock += dt;
+    overlayHoldings(this.det); // a claim or a module change while in the system (ISL-120 station bodies); a no-op otherwise
     if (this.real) this.placeReal(); else updateOrbits(this.det, P.clock);
     this.sensors.step(dt);
     if (this.sim.tick % SENSE_TICKS === 0) this.senseNow();

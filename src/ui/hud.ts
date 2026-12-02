@@ -367,7 +367,7 @@ function drawMarkers() {
   labels.forEach((el, i) => {
     const o = on[i]; if (!o) { css(el, 'display', 'none'); return; }
     css(el, 'display', 'block'); css(el, 'transform', `translate(${o.s.x}px,${o.s.y}px) translate(-50%,8px)`);
-    txt(el, o.b.name); el.classList.toggle('nav', o.b === w.nav);
+    txt(el, o.b.name); el.classList.toggle('nav', o.b === w.nav); el.classList.toggle('own', o.b.holding !== undefined);
   });
   // Off-screen edge indicators: target, destination and incoming missiles, clamped to the inset screen rectangle.
   const edge = (el: HTMLElement, tx: number, tz: number, show: boolean, text: string, color = '') => {
