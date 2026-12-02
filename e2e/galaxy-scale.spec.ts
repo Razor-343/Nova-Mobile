@@ -151,11 +151,14 @@ for (const size of SIZES) {
     const heapAfter = await heapMB(cdp);
     // The soak ends in whatever system its route finished in, which can be a planet-filled software-GL scene far dearer than the home
     // system the first sample saw. Return to the home system first so the before/after comparison measures leaks, not the scene.
+    // The sample is taken at the matched home-world pose with the camera settled, like the pre-soak `matched` sample it is gated against
+    // (ISL-77 ruling): the opening view and a fresh load's camera lean differ in covered pixels, which software GL pays for per frame.
     await page.evaluate(home => { const g = (window as any).__game; const P = g.P(); const prev = P.sys; P.sys = home; P.pos = null; g.systemDetail(home); g.world.load(home, prev); g.world.render(0.016); }, homeSys);
     await page.waitForTimeout(800);
-    const idleAfter = await frames(page, 3000);
+    await poseAtHomeWorld(page); await cameraSettled(page);
+    const coverAfter = await largestCoverage(page); const idleAfter = await frames(page, 3000);
     const gpu = await page.evaluate(() => { const c = (window as any).__game.world.gpuCounts(); return { geometries: c.geometries, textures: c.textures }; });
-    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu, plot };
+    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n }, afterSoak: { coverage: coverAfter, idleFrameMsMean: idleAfter.mean, idleFrameMsP95: idleAfter.p95, idleFrames: idleAfter.n }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu, plot };
     console.log('PERF ' + JSON.stringify(row));
     expect(errors).toEqual([]);
     // Budgets (design 11.1 sets GPU memory <= 150 MB and 60 fps; it gives no JS heap or map-open figure, so these are this task's own
@@ -181,7 +184,13 @@ for (const size of SIZES) {
     expect(cover.frac, 'largest body screen coverage at the matched pose').toBeGreaterThan(0.2);
     if (size !== 180 && matched180.n > 0) expect(Math.abs(cover.frac - cover180), 'largest body coverage, matched pose, vs the 180 run').toBeLessThanOrEqual(0.1);
     if (size !== 180 && matched.n >= 20 && matched180.n >= 20) expect(matched.p95, 'idle frame p95 vs the 180 baseline').toBeLessThan(matched180.p95 * 1.25 + 8);
-    if (idle.n >= 20 && idleAfter.n >= 20) expect(idleAfter.p95, 'idle frame p95 after the soak vs before').toBeLessThan(idle.p95 * 1.25 + 8);
+    // Soak degradation: the same matched pose before and after. Only the baseline needs 20 frames in its window: a runner that could
+    // render 20 before the soak and cannot after is exactly what this gate is for, so the after-sample never excuses itself by being slow
+    // (the old `idleAfter.n >= 20` guard passed every run whose post-soak frames were the slowest).
+    if (matched.n >= 20) {
+      expect(Math.abs(coverAfter.frac - cover.frac), 'largest body coverage after the soak, matched pose, vs before').toBeLessThanOrEqual(0.1);
+      expect(idleAfter.p95, 'idle frame p95 after the soak vs before, matched pose').toBeLessThan(matched.p95 * 1.25 + 8);
+    }
     // Design 11.1's 6 s is cold start to title, not New Game to world, so it is not the reference here. New game must stay in the same
     // class as the 180 path; software GL on shared CI runners swings it 2x, so the gate is relative to the 180 baseline of this session:
     // the 10k galaxy may not cost much more than the 180 baseline measured in the same session. Absolute numbers are in PERF.
