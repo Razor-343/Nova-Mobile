@@ -77,7 +77,9 @@ for (const vp of [{ name: 'portrait', width: 390, height: 844 }, { name: 'landsc
     expect(hit(ping, cont)).toBe(false);
     await page.locator('#k-cont').click(); await expect(page.locator('#clist')).toBeVisible();
     const list = await box('#clist');
-    expect(hit(list, btns), 'contact list overlaps the button cluster').toBe(false); expect(hit(list, radar), 'contact list overlaps the radar').toBe(false);
+    // On phones the open list collapses the rails into the dock and hides the radar (ISL-143): compare with what is on screen now.
+    const nowBtns = await page.locator('#btns').boundingBox(), nowRadar = await page.locator('#radar').isVisible() ? await box('#radar') : null;
+    expect(nowBtns && hit(list, nowBtns), 'contact list overlaps the button cluster').toBeFalsy(); expect(nowRadar && hit(list, nowRadar), 'contact list overlaps the radar').toBeFalsy();
     await page.screenshot({ path: info.outputPath(`${vp.name}-contact-list.png`) });
     expect(errors).toEqual([]);
   });
