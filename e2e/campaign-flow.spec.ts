@@ -34,7 +34,14 @@ async function enter(page: Page, siteId?: string) {
   // A system can greet the player with a hail on arrival; it pauses the game over the context button. Close it.
   for (let i = 0; i < 6; i++) {
     const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click();
-    try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; }
+    try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) {
+      // On the CI runner's software GL the compositor can stall for seconds (the same stall that times out page.screenshot across
+      // branches). The click is then delivered but its acknowledgement is late, so Playwright reports a timeout for a press that landed:
+      // the context button holds focus and the screen it opens is up. Accept that as the press, instead of retrying into the overlay.
+      const landed = await page.evaluate(() => document.activeElement?.id === 'k-ctx' && !!document.querySelector('#overlay.open'));
+      if (landed) break;
+      if (i === 5) throw e;
+    }
   }
   if (siteId) { const land = page.locator(`#overlay button[data-a="land"][data-v="${siteId}"]`).last(); if (await land.count()) await land.click(); }
 }

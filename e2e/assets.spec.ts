@@ -1,6 +1,9 @@
 import { test, expect, Page } from '@playwright/test';
+import { evidence } from './evidence';
 
 // ISL-55: station storage, the global assets window and the crew tab. Runs against the dev server (window.__game).
+// The screenshots are records for the PR, not assertions: they go through `evidence()` (bounded, logged), because on the CI runner's
+// software GL `page.screenshot` stalls for 30 s now and then with the page healthy (seen here, in campaign-flow and on other branches).
 const URL = `http://localhost:${process.env.E2E_DEV_PORT ?? 5191}/?debug`;
 test.beforeEach(async ({ page }) => { await page.addInitScript(() => { try { localStorage.setItem('driftline.settings.quality', 'low'); } catch { /* ignore */ } }); });
 
@@ -28,7 +31,7 @@ test('unfitting stores the module (no auto-sell) and the assets window lists it 
   expect(after.credits).toBe(before.credits); expect(after.mods).toBe(before.mods - 1); expect(after.stored).toBe(1);
   await tab(page, 'storage'); await expect(page.locator('#overlay')).toContainText('Modules in storage');
   await expect(page.locator('#overlay button[data-a="sfit"]').first()).toBeVisible();
-  await page.screenshot({ path: info.outputPath('storage.png') });
+  await evidence(page, info, 'storage');
   // The same station's storage shows up in the global assets window, opened from the main menu while docked or in flight.
   await page.locator('#overlay button[data-a="depart"]').click(); await page.keyboard.press('Escape');
   await page.locator('#overlay [data-a="mtab"][data-v="assets"]').click();
@@ -36,7 +39,7 @@ test('unfitting stores the module (no auto-sell) and the assets window lists it 
   await expect(page.locator('#overlay')).toContainText('Estimated total');
   await page.locator('#overlay [data-a="akind"][data-v="storage"]').click();
   await expect(page.locator('#overlay .asset')).toHaveCount(1);
-  await page.screenshot({ path: info.outputPath('assets.png') });
+  await evidence(page, info, 'assets');
   expect(errors).toEqual([]);
 });
 
@@ -48,7 +51,7 @@ test('crew tab: hire, board and see the crew in the assets window', async ({ pag
   expect(await page.evaluate(() => (window as any).__game.P().assets.crew.length)).toBe(1);
   await page.locator('#overlay button[data-a="cboard"]').first().click();
   expect(await page.evaluate(() => (window as any).__game.P().assets.crew[0].ship)).toBe('flag');
-  await page.screenshot({ path: info.outputPath('crew.png') });
+  await evidence(page, info, 'crew');
   await page.locator('#overlay button[data-a="depart"]').click(); await page.keyboard.press('Escape');
   await page.locator('#overlay [data-a="mtab"][data-v="assets"]').click();
   await page.locator('#overlay [data-a="akind"][data-v="crew"]').click();

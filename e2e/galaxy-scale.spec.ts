@@ -145,7 +145,12 @@ for (const size of SIZES) {
       let slowest = first, calls = 1, nodes = p.lastExpanded; while (p.plotting) { const t = performance.now(); g.extendRoute(p); slowest = Math.max(slowest, performance.now() - t); calls++; nodes = Math.max(nodes, p.lastExpanded); }
       return { jumps: p.path.length, firstCallMs: first, slowestCallMs: slowest, totalMs: performance.now() - t0, calls, largestCallNodes: nodes };
     }) : null;
-    const samples: { jump: number; heapMB: number; gpuMB: number; gpuGeoMB: number; gpuTexMB: number }[] = [];
+    // Each sample's GPU estimate is taken in the home system, loaded fresh for the sample (`gpuMB`, gated), beside the estimate of the
+    // scene the block ended in (`routeGpuMB`, logged and counted against the budget only). `estimateGpuBytes` sums what is in the
+    // scene graph, so in the route's scene it measures the system the block happened to end in: its bodies and the ambient faction
+    // mix move the figure by 2-3 MB between samples on every branch (see the PERF rows of any run), which is the whole gate margin.
+    // Loading the same system for every sample makes the samples alike, so growth means objects accumulating across loads.
+    const samples: { jump: number; heapMB: number; gpuMB: number; gpuGeoMB: number; gpuTexMB: number; ships: number; routeGpuMB: number; routeShips: number }[] = [];
     let worstSimMs = 0, worstLoadMs = 0, simMs = 0, heapPeak = heapBefore, loads = 0;
     for (let i = 0; i < plan.length; i += 50) {
       const r = await page.evaluate(({ hops, from }) => {
@@ -159,9 +164,17 @@ for (const size of SIZES) {
         return { sim, load, total, loads };
       }, { hops: plan.slice(i, i + 50), from: i });
       worstSimMs = Math.max(worstSimMs, r.sim); worstLoadMs = Math.max(worstLoadMs, r.load); simMs += r.total; loads += r.loads;
+      // The route's scene first, then the home system (the same load the post-soak sample uses); the heap is read after that load too,
+      // so every sample sees the same scene. The next block's first hop sets P.sys again, so the route is unaffected.
+      const gb = await page.evaluate(home => {
+        const g = (window as any).__game, w = g.world, P = g.P(); const route = w.gpuBytes(), routeShips = w.arena.ships.length as number;
+        const prev = P.sys; P.sys = home; P.pos = null; g.systemDetail(home); w.load(home, prev); w.render(0.016);
+        return { route, routeShips, home: w.gpuBytes(), ships: w.arena.ships.length as number };
+      }, homeSys);
       const heap = await heapMB(cdp); heapPeak = Math.max(heapPeak, heap);
-      const gb = await page.evaluate(() => (window as any).__game.world.gpuBytes());
-      samples.push({ jump: i + 50, heapMB: Math.round(heap * 10) / 10, gpuMB: Math.round(gb.total / 1048576 * 10) / 10, gpuGeoMB: Math.round(gb.geometry / 1048576 * 10) / 10, gpuTexMB: Math.round(gb.texture / 1048576 * 10) / 10 });
+      const mb = (b: number) => Math.round(b / 1048576 * 10) / 10;
+      // the ambient ship count is logged with each estimate: the arena re-rolls its traffic on every load (clock-seeded), so it is the one part of the home scene that can differ between samples
+      samples.push({ jump: i + 50, heapMB: Math.round(heap * 10) / 10, gpuMB: mb(gb.home.total), gpuGeoMB: mb(gb.home.geometry), gpuTexMB: mb(gb.home.texture), ships: gb.ships, routeGpuMB: mb(gb.route.total), routeShips: gb.routeShips });
     }
     const soak = await page.evaluate(() => { const g = (window as any).__game; return { sectors: g.generatedSectors(), day: g.P().day, saveBytes: JSON.stringify(g.P()).length }; });
     Object.assign(soak, { jumps: plan.length, sceneLoads: loads, simMsTotal: simMs, worstSimJumpMs: worstSimMs, worstSceneLoadMs: worstLoadMs, heapPeak });
@@ -188,7 +201,7 @@ for (const size of SIZES) {
     const warm = samples[3], end = samples[samples.length - 1];
     expect(end.heapMB - warm.heapMB, 'JS heap growth across the second 200 jumps (after warm-up)').toBeLessThan(size >= 10000 ? 6 : 4);
     expect(end.gpuMB - warm.gpuMB, 'estimated GPU growth across the second 200 jumps').toBeLessThan(2);
-    expect(Math.max(...samples.map(x => x.gpuMB)), `estimated GPU memory vs the ${GPU_BUDGET_MB} MB budget (design 11.1)`).toBeLessThan(GPU_BUDGET_MB);
+    expect(Math.max(...samples.flatMap(x => [x.gpuMB, x.routeGpuMB])), `estimated GPU memory vs the ${GPU_BUDGET_MB} MB budget (design 11.1)`).toBeLessThan(GPU_BUDGET_MB);
     expect(heapAfter - heapBefore, 'JS heap growth over the whole soak').toBeLessThan(size >= 10000 ? 25 : 10);
     expect(heapPlay, 'JS heap while playing').toBeLessThan(64);
     expect(row.mapOpenMs, 'map open').toBeLessThan(500);
