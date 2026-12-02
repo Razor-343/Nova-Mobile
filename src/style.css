@@ -313,6 +313,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
    Landscape: a side sheet on the right (under half the width, so the game keeps over a third of the screen). While a panel is open the radar steps aside and the
    button rails collapse into one dock button; tapping it closes the panel and brings the rails back. Every control is at least 44 px. */
 #btns #k-dock { display:none; }
+#hud[data-ring-covered] #reticle { visibility:hidden; }
 #hud[data-sheet] #radar { display:none; }
 #hud[data-sheet] #btns > :not(#k-dock) { display:none !important; }
 #hud[data-sheet] #btns #k-dock { display:inline-flex; width:48px; min-width:48px; height:48px; padding:0; border-radius:12px; justify-content:center; align-items:center; }
