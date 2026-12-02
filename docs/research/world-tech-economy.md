@@ -48,14 +48,13 @@ anchors. Everything not anchored to a real source is marked **FICTION**.
 - Real anchor: none for the price curve. **FICTION.** The spread (`0.8` out and `1.4` in) is a game convention that sets
   the station margin; it is not calibrated to market data.
 
-## 5. Security and encounters
+## 5. Patrol coverage and encounters
 
-- Security is `securityOf(sysId)` (`src/sim/game/security.ts:14-23`), derived from danger, faction and capital. The formulas are in
-  `docs/security.md`. The lawful value is `1 − danger · 1.7`, the capital floor is 0.9, pirate systems sit near −0.7, and
-  unclaimed space is null-sec. The band thresholds are 0.5 (high) and 0.1 (low).
+- Patrol coverage is derived per system (`src/sim/game/patrol.ts`) from who patrols it, and shown as 0-100%. The formulas are in
+  `docs/patrol-coverage.md`. Bands: Patrolled (60-100%), Frontier (25-59%), Lawless (0-24%); unclaimed space is Lawless.
 - Danger (`galaxy.ts:172, 177, 184`): pirate 0.85; lawful `0.08 + 0.3 · d_norm`; unclaimed `U(0.4, 0.8)`; an enemy neighbour
   adds 0.25.
-- Encounter curve: `docs/security.md` lists it, with the measured per-band ambush rates. **Real anchor:** none. The rates are
+- Encounter curve: `docs/patrol-coverage.md` lists it, with the measured per-band ambush rates. **Real anchor:** none. The rates are
   FICTION calibrated by the test in `tests/world/encounters.sim.test.ts`.
 
 ## 6. Missions and hazards

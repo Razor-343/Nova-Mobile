@@ -7,6 +7,7 @@ import { ClockState, newClock, dayAt, wallNow } from '../sim/clock';
 import { Player, Mission, GenInfo, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, PropertyLot, Placement } from '../sim/game/holdings';
 import { BasesState, Holding, BaseModuleState, basesDefaults } from '../sim/game/baseTypes';
+import { PATROL } from '../content/data/patrol';
 import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
 import { GATE, isGateModule } from '../content/data/gateways';
 import { GatesState, Gate, GateAccess, gatesDefaults, newGate, openAccess } from '../sim/game/gateTypes';
@@ -239,6 +240,7 @@ function cleanDiff(d: unknown): GalaxyDiff {
   const out = emptyDiff(); if (!isObj(d)) return out;
   if (isObj(d.owner)) for (const k in d.owner) if (typeof d.owner[k] === 'string' && FACTION[d.owner[k]]) out.owner[k] = d.owner[k];
   out.strength = numRecord(d.strength);
+  if (isObj(d.patrol)) { const m = numRecord(d.patrol), lim = PATROL.drift.driftMax; for (const k in m) if (Math.abs(m[k]) >= 0.05) (out.patrol ??= {})[k] = Math.max(-lim, Math.min(lim, m[k])); }
   if (Array.isArray(d.destroyed)) out.destroyed = d.destroyed.filter((x: unknown) => typeof x === 'string').slice(0, 500);
   if (Array.isArray(d.outposts)) out.outposts = d.outposts.filter((x: any) => isObj(x) && Number.isInteger(x.sys) && typeof x.body === 'string' && typeof x.kind === 'string')
     .map((x: any) => ({ sys: x.sys, body: x.body, kind: x.kind })).slice(0, 100);

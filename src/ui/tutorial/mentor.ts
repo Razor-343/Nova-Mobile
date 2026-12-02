@@ -3,7 +3,7 @@
 import { RNG, hashStr } from '../../core/util';
 import { FACTION, SHIPS } from '../../content/tables';
 import { galaxy, allSites, findSite, systemDetail, Site } from '../../sim/game/galaxy';
-import { securityOf } from '../../sim/game/security';
+import { coverageOf } from '../../sim/game/patrol';
 import type { Mission, TutProgress } from '../../sim/game/state';
 import { t } from '../../core/i18n';
 
@@ -24,13 +24,13 @@ const SAFE_FACTIONS = ['concord', 'independent'];
 const onStation = (s: Site) => findSite(s.id)?.body.kind === 'station';
 const good = (s: Site) => safeMarket(s) && s.services.includes('missions') && s.services.includes('fuel') && s.services.includes('repair');
 
-/** The neighbouring Concord or Independent system with the highest security and a proper station (market, missions, repairs). */
+/** The neighbouring Concord or Independent system with the highest patrol coverage and a proper station (market, missions, repairs). */
 export function mentorSystem(home: number): number {
   const g = galaxy();
   const ok = (id: number) => SAFE_FACTIONS.includes(g[id].faction) && allSites(id).some(s => good(s) && onStation(s));
   const loose = (id: number) => SAFE_FACTIONS.includes(g[id].faction) && allSites(id).some(s => safeMarket(s) && s.services.includes('missions') && s.services.includes('fuel'));
   const pool = [g[home].links.filter(ok), nearby(home, 3).map(n => n.id).filter(ok), g[home].links.filter(loose)].find(p => p.length) ?? [];
-  return (pool.length ? pool : g[home].links).slice().sort((a, b) => securityOf(b) - securityOf(a) || a - b)[0];
+  return (pool.length ? pool : g[home].links).slice().sort((a, b) => coverageOf(b) - coverageOf(a) || a - b)[0];
 }
 
 /** The mentor's station: a market that also posts contracts and sells fuel. */

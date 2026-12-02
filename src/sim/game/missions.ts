@@ -9,6 +9,8 @@ import { XP, MISSION_TRACK, PerkFx } from '../../content/data/progression';
 import { WAR } from '../../content/data/world';
 import { applyWarEffort, atWar, claimants, systemOwner } from './war';
 import { syncWorld } from './worldTick';
+import { nudgeCoverage } from './patrol';
+import { PATROL } from '../../content/data/patrol';
 import { campaignArrive } from './campaign';
 import { gameDay } from '../clock';
 import { genBoard, genFollowUps, genDock, needsScanner, nearbySystems, finishGen, genAcceptBlock } from './missionGen';
@@ -164,6 +166,7 @@ export function finish(m: Mission): string {
   if (m.type === 'gen') return finishGen(m);
   const pay = missionPay(m);
   addCredits(pay); adjustRep(m.faction, (m.type === 'bounty' ? 4 : 2) * perkFx(P).repGain);
+  if (m.type === 'bounty') nudgeCoverage(m.destSys ?? P.sys, PATROL.drift.bountyDone);
   if (m.war) applyWarEffort(m.war.sys, m.war.faction, m.war.amount);
   P.missions = P.missions.filter(x => x.id !== m.id);
   bus.emit('missionUpdated', { id: m.id, state: 'complete' });
