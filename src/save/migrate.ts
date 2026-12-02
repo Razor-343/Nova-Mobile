@@ -59,7 +59,7 @@ function cleanGen(g: unknown): GenInfo | null {
   if (isObj(g.arc) && typeof g.arc.id === 'string' && arcTheme(g.arc.th) && Number.isInteger(g.arc.n) && Number.isInteger(g.arc.of) && g.arc.n >= 1 && g.arc.of >= g.arc.n && g.arc.of <= 10) out.arc = { id: safeText(g.arc.id, 40), th: g.arc.th, n: g.arc.n, of: g.arc.of };
   return out;
 }
-/** Arcs in progress (ISL-144, v12): small records, at most ARC_LIMITS.maxActive. */
+/** Arcs in progress (ISL-144, v13): small records, at most ARC_LIMITS.maxActive. */
 function cleanArcs(v: unknown): ArcState[] {
   const out: ArcState[] = [];
   for (const a of Array.isArray(v) ? v : []) {
@@ -129,7 +129,8 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 8 -> 9 */ o => ({ ...o, v: 9, gclock: o.gclock ?? clockFromDay(o.day) }), // the day counter becomes a wall-clock anchor (ISL-65)
   /* 9 -> 10 */ o => ({ ...o, v: 10, bases: isObj(o.bases) ? o.bases : basesDefaults(dayOfClock(isObj(o.gclock) ? o.gclock as ClockState : clockFromDay(o.day))) }), // outposts and stations (ISL-27)
   /* 10 -> 11 */ o => ({ ...o, v: 11, jobs: isObj(o.jobs) ? o.jobs : jobsDefaults() }), // industry jobs (ISL-66)
-  /* 11 -> 12 */ o => ({ ...o, v: 12, arcs: Array.isArray(o.arcs) ? o.arcs : [] }), // generated-mission arcs (ISL-144)
+  /* 11 -> 12 */ o => ({ ...o, v: 12, dev: o.dev === true }), // developer-menu mark (ISL-142)
+  /* 12 -> 13 */ o => ({ ...o, v: 13, arcs: Array.isArray(o.arcs) ? o.arcs : [] }), // generated-mission arcs (ISL-144)
 ];
 
 /**
@@ -514,6 +515,7 @@ export function migrateSave(raw: unknown): Player | null {
     ...cleanInterstellar(o),
     ...(o.layout === 'real' ? { layout: 'real' as const, ...(typeof o.frame === 'string' && o.frame.startsWith(`${o.sys}:`) ? { frame: o.frame } : {}) } : {}),
   };
+  if (o.dev === true) p.dev = true;
   const gates = cleanGates(o.gates, p.bases, dayOfClock(gclock)); if (gates) p.gates = gates;
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);

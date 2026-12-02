@@ -21,7 +21,7 @@ describe('old saves load with no gates', () => {
       expect(p).not.toBeNull(); expect(p.v).toBe(SAVE_VERSION); expect(p.name).toBe(raw.name); expect(p.gates).toBeUndefined(); expect(p.bases.list).toEqual(raw.bases?.list ?? []);
     });
   }
-  it('the version did not change for gates', () => { expect(SAVE_VERSION).toBe(12); });
+  it('the version did not change for gates (v12 is the ISL-142 dev mark, v13 the ISL-144 arcs)', () => { expect(SAVE_VERSION).toBe(13); });
 });
 
 describe('gates in a save', () => {

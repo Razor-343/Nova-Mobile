@@ -68,7 +68,7 @@ export interface Player extends LivingState {
   v: number; name: string; credits: number; ship: string; mods: string[];
   cargo: Record<string, number>; hull: number; fuel: number; sys: number;
   rep: Record<string, number>; missions: Mission[]; visited: number[];
-  /** Generated-mission arcs in progress (ISL-144, save v12): at most ARC_LIMITS.maxActive small records. */
+  /** Generated-mission arcs in progress (ISL-144, save v13): at most ARC_LIMITS.maxActive small records. */
   arcs: ArcState[];
   scanned: Record<string, number>; data: number; clock: number; kills: number;
   pos: { x: number; z: number } | null; routeTo: number | null;
@@ -102,6 +102,8 @@ export interface Player extends LivingState {
   survey?: SurveyState;
   /** ISL-67 (optional, no version bump): player-built gateways, kept in their own world section (sim/game/gateways.ts). */
   gates?: GatesState;
+  /** Save v12 (ISL-142): true once the developer cheat menu has changed this game; the HUD shows a DEV tag. Absent = never. */
+  dev?: boolean;
 }
 
 export interface Stats {
@@ -171,7 +173,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 12;
+export const SAVE_VERSION = 13;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {

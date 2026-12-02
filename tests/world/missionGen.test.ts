@@ -155,10 +155,11 @@ describe('save v12', () => {
     const back = migrateSave(json)!; expect(back).toBeTruthy();
     expect(back.missions.find(x => x.id === m.id)?.gen?.steps.length).toBe(found!.g.steps.length);
     expect(back.arcs).toHaveLength(1);
-    // an older save: no arcs field, version 11
-    const old = JSON.parse(JSON.stringify(P)); old.v = 11; delete old.arcs; old.missions = [];
+    // an older save: no arcs field, version 12 (the ISL-142 dev mark is v12; arcs arrive in v13)
+    const old = JSON.parse(JSON.stringify(P)); old.v = 12; delete old.arcs; old.missions = [];
     const loaded = migrateSave(old)!; expect(loaded.v).toBe(SAVE_VERSION); expect(loaded.arcs).toEqual([]);
-    expect(migrateRaw({ ...old, v: 11 })!.v).toBe(12);
+    expect(migrateRaw({ ...old, v: 12 })!.v).toBe(13);
+    const older = migrateRaw({ ...old, v: 11 })!; expect(older.v).toBe(13); expect(older.dev).toBe(false); expect(older.arcs).toEqual([]);
   });
   it('drops a generated mission whose objective record is broken', () => {
     newPlayer('Gen', 0);
