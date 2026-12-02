@@ -24,7 +24,7 @@ async function frames(page: Page, ms: number) {
  * window held 3-6 frames and its p95 was whatever the single worst frame was (967-1933 ms on every branch, leak or not). This waits, bounded
  * by `settleMs`, until the frame time is stable (the median of the last 8 frames within 25% of the 8 before, so the scene build's
  * shader compile / GPU backlog has drained), then collects a fixed number of frames and reports their p95. `settled` says whether the
- * condition was met; the caller asserts the frame count, so a runner too slow to render them fails loudly instead of skipping the gate.
+ * condition was met; the caller asserts both the frame count and `settled`, so a runner too slow to render them fails loudly instead of skipping the gate.
  */
 const STEADY_FRAMES = 40, STEADY_SETTLE_MS = 20_000, STEADY_MAX_MS = 90_000;
 async function steadyFrames(page: Page) {
@@ -261,6 +261,9 @@ for (const size of SIZES) {
     // does not skip the gate), and the budget is unchanged: 1.25x + 8 ms.
     expect(idleBase.n, 'frames in the idle baseline sample').toBe(STEADY_FRAMES);
     expect(idleAfter.n, 'frames in the post-soak idle sample').toBe(STEADY_FRAMES);
+    // A full frame count is not enough: if the bounded settle expired the scene was still unstable, so the p95 below would be noise.
+    expect(idleBase.settled, `idle baseline frame time settled within ${STEADY_SETTLE_MS} ms`).toBe(true);
+    expect(idleAfter.settled, `post-soak frame time settled within ${STEADY_SETTLE_MS} ms`).toBe(true);
     expect(Math.abs(coverAfter.frac - cover.frac), 'largest body coverage after the soak, matched pose, vs before').toBeLessThanOrEqual(0.1);
     expect(idleAfter.p95, 'idle frame p95 after the soak vs before').toBeLessThan(idleBase.p95 * 1.25 + 8);
     // Design 11.1's 6 s is cold start to title, not New Game to world, so it is not the reference here. New game must stay in the same
