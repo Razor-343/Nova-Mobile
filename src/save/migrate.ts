@@ -112,7 +112,7 @@ function cleanPlace(v: unknown): PlaceRef | null {
 }
 function cleanTripContact(c: unknown): TripContact | null {
   if (!isObj(c) || typeof c.id !== 'string' || !PLACE_ID.test(c.id) || typeof c.kind !== 'string' || !CONTACT[c.kind as ContactKind]) return null;
-  return { id: c.id, kind: c.kind as ContactKind, name: String(c.name ?? '').slice(0, 80), at: num(c.at, 0, 0, 1e13), ly: num(c.ly, 0, 0, 1e5), off: num(c.off, 0, 0, 1e3), seed: Math.floor(num(c.seed, 1, 0, 2 ** 32)), done: c.done === true };
+  return { id: c.id, kind: c.kind as ContactKind, name: String(c.name ?? '').slice(0, 80), at: num(c.at, 0, 0, 1e13), ly: num(c.ly, 0, 0, 1e5), off: num(c.off, 0, 0, 1e3), seed: Math.floor(num(c.seed, 1, 0, 2 ** 32)), done: c.done === true, ...(c.opt === true ? { opt: true } : {}) };
 }
 function cleanTrip(t: unknown, now: number): Trip | null {
   if (!isObj(t) || (t.mode !== 'sublight' && t.mode !== 'supercruise')) return null;

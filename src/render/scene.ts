@@ -110,6 +110,12 @@ export class World {
   nextHop() { return this.arena.nextHop(); }
   jumpCost() { return this.arena.jumpCost(); }
   startJump() { this.arena.startJump(); }
+  /** ISL-145: the flown interstellar drive (target, spool, bubble) and the system's gates. */
+  get drive() { return this.arena.drive; }
+  get bubble() { return this.arena.bubble; }
+  get gates() { return this.arena.gates; }
+  inTransit() { return this.arena.inTransit(); }
+  engageDrive() { return this.arena.engageDrive(); }
   cycleTarget(hostileOnly = false) { this.arena.cycleTarget(hostileOnly); }
   clearTarget() { this.arena.clearTarget(); }
   leadPoint() { return this.arena.leadPoint(); }
@@ -190,7 +196,7 @@ export class World {
 
   // ------------------------------------------------------------ system loading
 
-  load(sysId: number, from = -1) {
+  load(sysId: number, from = -1, via?: 'gate' | 'drive') {
     this.vfx?.dispose(); this.vfx = null; this.roidField?.dispose(); this.roidField = null; this.beltRocks?.dispose(); this.beltRocks = null;
     this.sky?.dispose(); this.sky = null; this.scene.background = null; this.scene.environment = null;
     disposeObject(this.scene); // geometry, materials and textures; shared resources are kept
@@ -200,7 +206,7 @@ export class World {
     this.combatOverlay?.dispose(); this.combatOverlay = null;
     this.shipMesh.clear(); this.pickupMesh.clear(); this.bodyMesh = []; this.popups.clear(); this.damageDirs.length = 0;
     this.arena.budgets = profileOf(getQuality());
-    this.arena.load(sysId, from);
+    this.arena.load(sysId, from, via);
     const det = this.det, sys = det.sys, q = getQuality(), real = !!this.arena.real;
     // Real layout: planets are thousands of km across and sit below the play plane, so the view reaches much further
     // (the logarithmic depth buffer keeps precision); the legacy layout keeps its near range.

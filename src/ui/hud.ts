@@ -145,9 +145,10 @@ function contextAction() {
   const c = w.context;
   if (c.kind === 'body' && c.body) { w.autopilot = false; w.cruise = false; approach(c.body); }
   else if (c.kind === 'jump') w.startJump();
+  else if (c.kind === 'drive') app.toast(w.engageDrive());   // ISL-145: spool (or cancel) the flown interstellar drive
   else if (c.kind === 'board') { const why = beginBoarding(w.arena); if (why) app.toast(why); }
   else if (c.kind === 'contact' && c.contact) investigateContact(c.contact);
-  else if (c.hint) app.toast(c.label === 'JUMP' ? i18n('hud.cannotJump', { reason: c.hint }) : c.hint);
+  else if (c.hint) app.toast(c.label === 'GATE' ? i18n('hud.cannotJump', { reason: c.hint }) : c.hint);
 }
 
 /** The context button next to an anomaly, drifting derelict or scan site: investigate it (the Frontier tab's action, from the cockpit). */
