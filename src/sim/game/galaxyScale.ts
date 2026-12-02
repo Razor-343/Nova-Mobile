@@ -711,6 +711,8 @@ export const heapPops = () => heapPopCount;
 class MinHeap {
   private h: [number, number][] = [];
   get size() { return this.h.length; }
+  /** Id of the entry `pop` would return next (the heap must not be empty). */
+  peekId(): number { return this.h[0][1]; }
   private less(a: [number, number], b: [number, number]) { return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]); }
   push(e: [number, number]): void { const h = this.h; let i = h.length; h.push(e); while (i > 0) { const p = (i - 1) >> 1; if (!this.less(e, h[p])) break; h[i] = h[p]; i = p; } h[i] = e; }
   pop(): [number, number] {
@@ -738,8 +740,8 @@ export const HIERARCHICAL_GAP = 4;
  *
  * Planning is time-sliced so that no single call does work that depends on the length of the route. `plotRoute` finds the coarse sector
  * chain (a few hundred sector pops at most) and starts the exact search; `extendRoute` runs the next slice of it, at most SLICE_NODES
- * system expansions, the same at every galaxy size. The plan says `plotting` until the search ends. Until then anything that shows a jump
- * count uses `routeEstimate`, which needs only the coarse level.
+ * system expansions (one that builds its sector's gate links counts COLD_SECTOR_UNITS), the same at every galaxy size. The plan says
+ * `plotting` until the search ends. Until then anything that shows a jump count uses `routeEstimate`, which needs only the coarse level.
  */
 export interface RoutePlan {
   from: number; to: number;
@@ -759,6 +761,11 @@ export interface RoutePlan {
 interface Search { g: Map<number, number>; prev: Map<number, number>; heap: MinHeap; done: Set<number>; corridor: ReadonlySet<number> | undefined; best: number }
 /** Every planning call expands at most this many systems (the coarse chain: sectors, as many as the chain is long), at every galaxy size. */
 export const SLICE_NODES = 800;
+/**
+ * Units a search expansion counts when its sector's gate links are not cached yet (ISL-145): building them draws the sector's stars and
+ * its neighbours' border links, far more work than an expansion, and a gate trunk carries the search into fresh sectors several at a time.
+ */
+export const COLD_SECTOR_UNITS = 100;
 
 const isFar = (from: number, to: number) => isRealShape(size) && sectorGap(sectorOf(from), sectorOf(to)) > HIERARCHICAL_GAP;
 
@@ -807,7 +814,9 @@ export function extendRoute(plan: RoutePlan): number {
   if (!s) return 0;
   const to = plan.to;
   while (s.heap.size && n < SLICE_NODES) {
-    const [, c] = s.heap.pop(); n++; if (s.done.has(c)) continue; s.done.add(c);
+    const top = s.heap.peekId(), cold = !s.done.has(top) && !adjCache.has(sectorOf(top)) ? COLD_SECTOR_UNITS : 0;
+    if (cold && n && n + 1 + cold > SLICE_NODES) break;   // the next slice starts with it
+    const [, c] = s.heap.pop(); n += 1 + cold; if (s.done.has(c)) continue; s.done.add(c);
     if (c === to) { const len = s.g.get(to)!; plan.trace = { path: new Array<number>(len), at: len - 1, x: to }; break; }
     if (hOf(c, to) < hOf(s.best, to)) s.best = c;
     const gc = s.g.get(c)!;
