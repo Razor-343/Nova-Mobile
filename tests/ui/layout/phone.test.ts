@@ -77,4 +77,11 @@ describe('phone density (ISL-143)', () => {
       expect(sheet.w).toBeGreaterThanOrEqual(w - 20);
     }
   });
+  it('an elastic floater grown back into free space never covers the reticle ring (soft obstacles stay reserved while growing)', () => {
+    const input: LayoutInput = { viewport: { w: 390, h: 844, inset: { l: 0, t: 0, r: 0, b: 0 } }, fixed: [], windows: [], phone: true,
+      floats: [{ id: 'f', anchor: 'tl', sizes: [{ w: 100, h: 200, minH: 40 }] }] };
+    const ring: FixedItem[] = [{ id: 'reticle', rect: { l: 8, t: 100, r: 108, b: 172 } }];
+    const f = computeLayoutSoft(input, ring).placed.f;
+    expect(f.t + f.h, 'grown rect stops above the ring').toBeLessThanOrEqual(100 + 0.5);
+  });
 });

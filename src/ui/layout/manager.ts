@@ -282,6 +282,9 @@ export function hudBlocks(pad = 0): Rect[] {
   return [...lastFixed, ...Object.values(lastPlaced).map(p => rectOf(p.l, p.t, p.w, p.h))].map(r => ({ l: r.l - pad, t: r.t - pad, r: r.r + pad, b: r.b + pad }));
 }
 
+/** True while a phone panel (window or radial menu) is open as a sheet, covering part of the screen. */
+export const phoneSheetOpen = (): boolean => !!hud && hud.hasAttribute('data-sheet');
+
 /** Forgets every registered element (the HUD markup is rebuilt for each new game). */
 export function clearLayoutRegistry(): void {
   listeners.clear(); lastSig = ''; fixed.length = 0; obstacles.length = 0; floats.length = 0; wins.length = 0; late.length = 0; live.clear(); lastPlaced = {}; }

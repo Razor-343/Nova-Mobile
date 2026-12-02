@@ -15,6 +15,8 @@ export const HUD_SELECTORS = [
   // ISL-71: world-anchored combat overlays (player reticle ring, target bracket) must stay clear of the HUD too.
   '#rt-ring', '#bracket',
 ];
+/** The open radial menu as a whole (the phone sheet, not just its buttons): the player's reticle ring must stay clear of it. Phone panel checks add it to HUD_SELECTORS. */
+export const MENU_SHEET = '#menu.open #radial';
 export const OVERLAY_SELECTORS = ['#overlay .mentor', '#overlay button', '#overlay h1', '#overlay h2'];
 const OVERFLOW_ROOTS = ['#hud', '#overlay', '#toast'];
 /** Full-screen, non-interactive layers (overflow:hidden) holding world-anchored children: the reticle, damage arcs, body labels and popups sit where the ship or body is and are clipped at the screen edge

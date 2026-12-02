@@ -69,14 +69,15 @@ export function computeLayout(input: LayoutInput): LayoutResult {
     put(f.id, placeIn(sizes, s => { if (f.at) return f.at; const a = anchorPoint(f.anchor, s.w, s.h, bounds); return { x: a.x + (f.dx ?? 0), y: a.y + (f.dy ?? 0) }; }, bounds, obstacles));
   };
   const placeWindows = () => { for (const w of [...input.windows].sort((a, b) => b.front - a.front)) put(w.id, placeWindow(w, bounds, obstacles)); };
-  if (input.phone) { placeWindows(); for (const o of input.soft ?? []) obstacles.push({ l: o.rect.l - gap, t: o.rect.t - gap, r: o.rect.r + gap, b: o.rect.b + gap }); }
+  const softObs: Rect[] = (input.soft ?? []).map(o => ({ l: o.rect.l - gap, t: o.rect.t - gap, r: o.rect.r + gap, b: o.rect.b + gap }));
+  if (input.phone) { placeWindows(); obstacles.push(...softObs); }
   for (const f of input.floats) if (!f.late) placeFloat(f);
   if (!input.phone) placeWindows();
   for (const f of input.floats) if (f.late) placeFloat(f);
   for (const f of input.floats) {
     const p = placed[f.id], h = want.get(f.id);
     if (!p || h === undefined || p.cramped || h <= p.h) continue;
-    const others = order.filter(id => id !== f.id).map(id => obstacleOf(placed[id], gap)).concat(fixedObs);
+    const others = order.filter(id => id !== f.id).map(id => obstacleOf(placed[id], gap)).concat(fixedObs, input.phone ? softObs : []);
     growHeight(p, h, f.anchor.startsWith('b'), others, bounds);
   }
   return { bounds, placed, hidden };

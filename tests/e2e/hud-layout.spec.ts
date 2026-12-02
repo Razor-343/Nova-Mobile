@@ -1,5 +1,5 @@
 import { test as base, expect, chromium, Page } from '@playwright/test';
-import { hudProblems, HUD_SELECTORS, OVERLAY_SELECTORS } from './helpers/hud-overlap';
+import { hudProblems, HUD_SELECTORS, MENU_SHEET, OVERLAY_SELECTORS } from './helpers/hud-overlap';
 
 // ISL-73 (for ISL-72): no two visible HUD elements overlap and nothing scrolls horizontally, in every HUD state at four viewports.
 // Runs against the dev server (window.__game). Each state/viewport saves a screenshot as a test artifact.
@@ -155,7 +155,7 @@ for (const vp of PHONES) for (const panel of PANELS) {
     let problems: string[] = [];
     for (let i = 0; i < 8; i++) {
       expect(await crowded(), 'toasts, combat HUD and the panel are all present while measuring').toEqual({ toast: true, combat: true, panel: true });
-      problems = await hudProblems(page, label, HUD_SELECTORS);
+      problems = await hudProblems(page, label, [...HUD_SELECTORS, MENU_SHEET]);
       if (!problems.length) break;
       await page.waitForTimeout(250);
     }
@@ -204,7 +204,7 @@ for (const vp of PHONES.filter(v => v.height > v.width)) {
     };
     const check = async (state: string) => {
       let problems: string[] = [];
-      for (let i = 0; i < 8; i++) { problems = await hudProblems(page, `menu sheet ${state} @ ${vp.name}`, HUD_SELECTORS); if (!problems.length) break; await page.waitForTimeout(250); }
+      for (let i = 0; i < 20; i++) { problems = await hudProblems(page, `menu sheet ${state} @ ${vp.name}`, [...HUD_SELECTORS, MENU_SHEET]); if (!problems.length) break; await page.waitForTimeout(250); }
       expect(problems, problems.join('\n')).toEqual([]);
     };
     await settle();

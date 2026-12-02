@@ -21,7 +21,7 @@ import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
 import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
-import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, requestLayout, runLayout, closePhoneWindows, onWindowOpened } from './layout/manager';
+import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, phoneSheetOpen, requestLayout, runLayout, closePhoneWindows, onWindowOpened } from './layout/manager';
 import { clamp as clampN } from './layout/geometry';
 import { KM_PER_GU, distanceReadout, formatSpeed, hudDistance } from '../sim/game/scale';
 import type { Zone } from '../sim/game/systemGen';
@@ -391,6 +391,9 @@ function measureBlocks() {
   const whole = { l: area.l, t: area.t, r: window.innerWidth - area.r, b: window.innerHeight - area.b };
   const full = safe.l === whole.l && safe.t === whole.t && safe.r === whole.r && safe.b === whole.b;
   const gap = full ? largestGap(whole, cam, SAFE_GAP_MIN) : null;
+  // A phone sheet covers the middle of the screen: tell the scene, which slides the ship into the free rect even outside combat framing.
+  const sheet = phoneSheetOpen();
+  w.panelOpen = sheet;
   w.safeRect = gap ?? safe;
 }
 
