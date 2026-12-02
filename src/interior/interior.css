@@ -1,0 +1,11 @@
+/* Interior view overlay (Addendum E8). The flight HUD hides while inside; this overlay carries the stick, the look area and the exit button. */
+#k-interior { background:rgba(12,22,40,.72); border:1px solid rgba(110,160,230,.45); border-radius:10px; color:#dbe6f7; font-weight:600; letter-spacing:.5px; height:44px; min-width:52px; padding:0 12px; font-size:11px; touch-action:manipulation; }
+#k-interior[hidden] { display:none; }
+body.interior #hud { visibility:hidden; }
+#interior { position:fixed; inset:0; z-index:60; touch-action:none; user-select:none; -webkit-user-select:none; }
+#interior .i-bar { position:absolute; left:calc(10px + env(safe-area-inset-left)); top:calc(10px + env(safe-area-inset-top)); display:flex; gap:10px; align-items:center; color:#dbe6f7; font-size:12px; text-shadow:0 1px 3px #000; }
+#interior .i-bar button { background:rgba(12,22,40,.8); border:1px solid rgba(110,160,230,.55); border-radius:10px; color:#dbe6f7; height:44px; min-width:64px; font-weight:600; font-size:12px; }
+#interior .i-hint { position:absolute; left:0; right:0; bottom:calc(12px + env(safe-area-inset-bottom)); text-align:center; color:#9fb4d4; font-size:11px; pointer-events:none; }
+#interior .i-stick { position:absolute; width:96px; height:96px; margin:-48px 0 0 -48px; border-radius:50%; border:2px solid rgba(160,200,255,.4); display:none; pointer-events:none; }
+#interior .i-stick.on { display:block; }
+#interior .i-knob { position:absolute; left:50%; top:50%; width:40px; height:40px; margin:-20px; border-radius:50%; background:rgba(160,200,255,.5); }
