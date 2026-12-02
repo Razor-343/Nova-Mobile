@@ -9,8 +9,8 @@ export const JUMPGATE = {
   // ---- how many gates a star holds
   /** Reference well depth (solar masses): a star of this mass sits on the threshold, and capacity grows by capSlope per doubling of mass above it. */
   depthMassSun: 0.5,
-  capBase: 1,
-  capSlope: 4,
+  capBase: 2,
+  capSlope: 8,
   /** A main-sequence star younger than this (Gyr) is still settling: capacity scales with age / stableAgeGyr. */
   stableAgeGyr: 1,
   /** Old, deep stars (older than oldAgeGyr, above the reference mass) carry oldBonus more. */

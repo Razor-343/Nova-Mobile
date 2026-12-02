@@ -5,6 +5,7 @@ import { dayAt, pulse } from '../sim/clock';
 import { migrateSave } from './migrate';
 import { migrateSized } from './galaxySize';
 import { setGalaxySize, LEGACY_SIZE } from '../sim/game/galaxyScale';
+import { setFormed } from '../sim/game/formation';
 import {
   AUTO_SLOTS, MANUAL_SLOT, SLOTS, SlotName, KEY_PREFIX, LEGACY_KEY, CORRUPT_PREFIX, slotKey,
   makeEnvelope, parseRecord, encodeExport, decodeExport,
@@ -143,7 +144,7 @@ export class SaveManager {
       else if (!best || rec!.savedAt > best.savedAt) best = { player: p, slot: 'legacy', savedAt: rec!.savedAt, quarantined };
     }
     if (best) best.quarantined = quarantined;
-    setGalaxySize(best?.player.galaxySize ?? LEGACY_SIZE); // each slot was validated at its own size; the winner's galaxy is the live one
+    setGalaxySize(best?.player.galaxySize ?? LEGACY_SIZE); setFormed(best ? best.player.formed !== false : true); // each slot was validated at its own size; the winner's galaxy is the live one
     return best;
   }
 

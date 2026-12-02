@@ -31,8 +31,13 @@ export const STRATEGIES: Strategy[] = ['trader', 'miner', 'fighter'];
 
 /** Bounty the arena puts on a pirate it spawns (arena.ts spawn(); tests/world/balance.sim.test.ts checks they agree). */
 export const pirateBounty = (def: ShipDef) => Math.round(def.cost * 0.04 + 300);
-/** Jump time in days between linked systems (arena.ts updateJump). */
-export const jumpDays = (a: number, b: number) => { const g = galaxy(); return 1 + Math.round(Math.hypot(g[b].x - g[a].x, g[b].y - g[a].y) / 90); };
+/**
+ * Time in days a jump costs between linked systems. A gate jump is instant whatever the lane's length (Addendum E2, ISL-145): what
+ * takes time is the cruise out to the gate and in from the far one, about the same in every system, so every jump costs the same.
+ * The old distance-scaled lanes charged 2 days on average (1 + length / 90 over lanes averaging 114 units) for a jump made anywhere
+ * clear of the star; a gate stands further out, past 1.5 times the habitable zone, so the cruise to it is longer: 2.5 days.
+ */
+export const jumpDays = (_a: number, _b: number) => 2.5;
 
 export interface Sample { h: number; day: number; credits: number; wealth: number; ship: string; tier: string }
 export interface Run {
@@ -307,8 +312,10 @@ class Agent {
       return;
     }
     // No contract: sweep the most dangerous system in reach. A hunter moves to the frontier once and works it, so the
-    // trip is amortised over `huntStay` sweeps; it needs a market within a jump to rearm and repair.
-    const g = galaxy(); const score = (s: number) => g[s].danger / (BALANCE.fighter.huntDays + travelDays(P.sys, s) / BALANCE.fighter.huntStay);
+    // trip is amortised over `huntStay` sweeps; it needs a market within a jump to rearm and repair, and when that market is
+    // in the next system every sweep pays the jump there and back (ISL-145: on the gate network that is the common case).
+    const g = galaxy(); const rearm = (s: number) => (markets(s).length ? 0 : 2 * jumpDays(s, s));
+    const score = (s: number) => g[s].danger / (BALANCE.fighter.huntDays + travelDays(P.sys, s) / BALANCE.fighter.huntStay + rearm(s));
     const to = within(P.sys, BALANCE.fighter.huntRange).filter(s => within(s, 1).some(x => markets(x).length)).sort((a, b) => score(b) - score(a) || a - b)[0] ?? P.sys;
     if (to !== P.sys) this.travel(to);
     const n = Math.round(BALANCE.fighter.huntKillsPerDanger * g[to].danger * BALANCE.fighter.huntDays / 3);

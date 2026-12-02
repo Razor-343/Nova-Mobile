@@ -4,9 +4,10 @@
 // system generator (systemGen.ts) draws the star from the IMF with this age, and its planets with this metallicity. Mass and age
 // then decide how many Antecedent gates the star holds (gateCount), which the gate network (gateNet.ts) and the dark systems read.
 //
-// Pure functions of their inputs plus one switch: `isFormed()`. Games started before ISL-145 keep the galaxy they were made with
-// (stars drawn with no population, so every body id stays put); new games are "formed". The switch is world data (Addendum D5),
-// set from the save like the layout, and every cache that depends on it is cleared when it flips.
+// Pure functions of their inputs plus one switch: `isFormed()`. Games started before ISL-145 (saves before v12) keep the stars they
+// were made with (drawn with no population, so every body id stays put); new games are "formed", and so is the galaxy before any
+// game is loaded. The switch is world data (Addendum D5), set from the save like the layout (state.ts setPlayer, save/galaxySize.ts),
+// and every cache that depends on it is cleared when it flips. Both kinds of galaxy have the gate network (gateNet.ts).
 // Every figure is a FORMATION or JUMPGATE parameter with a research note (docs/research/galaxy-formation.md, jump-gates.md).
 import { FORMATION as F } from '../../content/data/formation';
 import { JUMPGATE as J } from '../../content/data/jumpgates';
@@ -14,7 +15,7 @@ import { hashStr } from '../../core/util';
 
 // ---------------------------------------------------------------- the switch
 
-let formed = false;
+let formed = true;
 const hooks: (() => void)[] = [];
 export const isFormed = (): boolean => formed;
 /** Turns the formation model on or off (new games on, games started before ISL-145 off). Clears every dependent cache. */
