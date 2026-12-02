@@ -20,6 +20,35 @@ async function frames(page: Page, ms: number) {
 }
 
 /**
+ * Frame-time sample for the leak gate (ISL-181). A fixed 3 s window is not a sample: on software GL one frame can take 0.5-2 s, so the
+ * window held 3-6 frames and its p95 was whatever the single worst frame was (967-1933 ms on every branch, leak or not). This waits, bounded
+ * by `settleMs`, until the frame time is stable (the median of the last 8 frames within 25% of the 8 before, so the scene build's
+ * shader compile / GPU backlog has drained), then collects a fixed number of frames and reports their p95. `settled` says whether the
+ * condition was met; the caller asserts the frame count, so a runner too slow to render them fails loudly instead of skipping the gate.
+ */
+const STEADY_FRAMES = 40, STEADY_SETTLE_MS = 20_000, STEADY_MAX_MS = 90_000;
+async function steadyFrames(page: Page) {
+  return page.evaluate(({ frames, settleMs, maxMs }) => new Promise<{ mean: number; p95: number; worst: number; n: number; settled: boolean; settleMs: number }>(res => {
+    const W = 8, recent: number[] = [], d: number[] = []; const t0 = performance.now(); let last = t0, settling = true, settled = false, settleAt = 0;
+    const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length, med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
+    const f = (t: number) => {
+      const dt = t - last; last = t;
+      if (settling) {
+        recent.push(dt); if (recent.length > 2 * W) recent.shift();
+        settled = recent.length === 2 * W && Math.abs(med(recent.slice(W)) / med(recent.slice(0, W)) - 1) <= 0.25;
+        if (settled || t - t0 >= settleMs) { settling = false; settleAt = t - t0; }
+      } else d.push(dt);
+      if ((!settling && d.length >= frames) || t - t0 >= maxMs) {
+        const s = [...d].sort((x, y) => x - y);
+        return res({ mean: d.length ? mean(d) : 0, p95: s.length ? s[Math.floor(s.length * 0.95)] : 0, worst: s[s.length - 1] ?? 0, n: d.length, settled, settleMs: settleAt });
+      }
+      requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  }), { frames: STEADY_FRAMES, settleMs: STEADY_SETTLE_MS, maxMs: STEADY_MAX_MS });
+}
+
+/**
  * Matched framing for the size gate (ISL-77, Technical Director ruling): the opening views differ in content (the 10k home world fills
  * about half the screen, the 180 one shows its limb), and software GL pays per covered pixel. Both sizes are therefore also measured
  * from the same pose relative to their home world (the trade hub's parent): MATCH_K radii from its centre, the world straight
@@ -81,7 +110,7 @@ for (const size of SIZES) {
     const newGameMs = Date.now() - t0;
     await page.waitForTimeout(800);
     const heapPlay = await heapMB(cdp);
-    const idle = await frames(page, 3000); await cameraSettled(page); const openCover = await largestCoverage(page);
+    const idle = await frames(page, 3000); const idleBase = await steadyFrames(page); await cameraSettled(page); const openCover = await largestCoverage(page);
     const home = await poseAtHomeWorld(page); await cameraSettled(page);
     const cover = await largestCoverage(page); const matched = await frames(page, 3000);
     if (size === 180) { matched180 = matched; cover180 = cover.frac; }
@@ -152,10 +181,12 @@ for (const size of SIZES) {
     // The soak ends in whatever system its route finished in, which can be a planet-filled software-GL scene far dearer than the home
     // system the first sample saw. Return to the home system first so the before/after comparison measures leaks, not the scene.
     await page.evaluate(home => { const g = (window as any).__game; const P = g.P(); const prev = P.sys; P.sys = home; P.pos = null; g.systemDetail(home); g.world.load(home, prev); g.world.render(0.016); }, homeSys);
-    await page.waitForTimeout(800);
-    const idleAfter = await frames(page, 3000);
+    // The 20 scene loads above queued their GPU work faster than software GL drains it. A 1x1 readPixels blocks until the GPU process has
+    // executed everything queued so far, so the first measured frame is not paid for by the backlog (ISL-181: frames of 2-15 s otherwise).
+    const drainMs = await page.evaluate(() => { const t = performance.now(), gl = (window as any).__game.world.renderer.getContext() as WebGL2RenderingContext; gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); return performance.now() - t; });
+    const idleAfter = await steadyFrames(page); // settles first (replaces a fixed 800 ms wait), then a fixed frame count
     const gpu = await page.evaluate(() => { const c = (window as any).__game.world.gpuCounts(); return { geometries: c.geometries, textures: c.textures }; });
-    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu, plot };
+    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n }, idleFrameBaseP95: idleBase.p95, idleFrameBaseFrames: idleBase.n, idleFrameBaseSettled: idleBase.settled, idleFrameAfterSoakP95: idleAfter.p95, idleFrameAfterSoakFrames: idleAfter.n, idleFrameAfterSoakSettled: idleAfter.settled, idleFrameAfterSoakWorst: idleAfter.worst, gpuDrainMs: Math.round(drainMs), idleFrameAfterSoakSettleMs: Math.round(idleAfter.settleMs), heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu, plot };
     console.log('PERF ' + JSON.stringify(row));
     expect(errors).toEqual([]);
     // Budgets (design 11.1 sets GPU memory <= 150 MB and 60 fps; it gives no JS heap or map-open figure, so these are this task's own
@@ -175,13 +206,17 @@ for (const size of SIZES) {
     expect(gpu.geometries + gpu.textures, 'GPU resource count after the soak').toBeLessThan(2000);
     // Frame time. 60 fps on a phone cannot be proven on software GL, so what is gated is what the galaxy could change: the idle frame stays
     // in the 180 baseline's class, and does not degrade over the soak. Absolute p95 is printed in PERF as a regression reference only.
-    // A runner that cannot render 20 frames in 3 s (a loaded box with software GL) has no meaningful p95, so the gate applies only when it can.
+    // The size gate below still skips when the 3 s matched window holds under 20 frames; the soak leak gate samples a fixed frame count instead (steadyFrames).
     // The size gate compares the matched-framing frames (MATCH_K above), and checks that the framing really matched: the largest body's
     // screen coverage at both sizes within 10 points, and the home world actually on screen. The opening-view p95 is in PERF, not gated.
     expect(cover.frac, 'largest body screen coverage at the matched pose').toBeGreaterThan(0.2);
     if (size !== 180 && matched180.n > 0) expect(Math.abs(cover.frac - cover180), 'largest body coverage, matched pose, vs the 180 run').toBeLessThanOrEqual(0.1);
     if (size !== 180 && matched.n >= 20 && matched180.n >= 20) expect(matched.p95, 'idle frame p95 vs the 180 baseline').toBeLessThan(matched180.p95 * 1.25 + 8);
-    if (idle.n >= 20 && idleAfter.n >= 20) expect(idleAfter.p95, 'idle frame p95 after the soak vs before').toBeLessThan(idle.p95 * 1.25 + 8);
+    // The leak gate always runs: both samples must hold their full frame count (a runner that cannot render them in time fails here, it
+    // does not skip the gate), and the budget is unchanged: 1.25x + 8 ms.
+    expect(idleBase.n, 'frames in the idle baseline sample').toBe(STEADY_FRAMES);
+    expect(idleAfter.n, 'frames in the post-soak idle sample').toBe(STEADY_FRAMES);
+    expect(idleAfter.p95, 'idle frame p95 after the soak vs before').toBeLessThan(idleBase.p95 * 1.25 + 8);
     // Design 11.1's 6 s is cold start to title, not New Game to world, so it is not the reference here. New game must stay in the same
     // class as the 180 path; software GL on shared CI runners swings it 2x, so the gate is relative to the 180 baseline of this session:
     // the 10k galaxy may not cost much more than the 180 baseline measured in the same session. Absolute numbers are in PERF.
