@@ -17,8 +17,10 @@ const test = base.extend<{ hudPage: Page }>({
     const server = await chromium.launchServer(info.project.use.launchOptions);
     const own = await chromium.connect(server.wsEndpoint());
     try { await use(await (await own.newContext()).newPage()); } finally {
-      const done = Promise.race([own.close().catch(() => { }).then(() => 'closed'), new Promise<string>(r => setTimeout(() => r('timeout'), CLOSE_MS).unref())]);
-      if (await done === 'timeout') server.process().kill('SIGKILL'); else await server.close().catch(() => { });
+      // own.close() only drops the client connection; server.close() is the graceful process shutdown, so that is what the deadline bounds.
+      const deadline = new Promise<string>(r => setTimeout(() => r('timeout'), CLOSE_MS).unref());
+      const graceful = (async () => { await Promise.race([own.close().catch(() => { }), deadline]); await server.close().catch(() => { }); return 'closed'; })();
+      if (await Promise.race([graceful, deadline]) === 'timeout') server.process().kill('SIGKILL');
     }
   },
 });
