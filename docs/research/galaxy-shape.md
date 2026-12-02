@@ -24,7 +24,7 @@ One map unit is **0.5 ly** (`LY_PER_UNIT`) at every size, so the scale is a phys
 
 * Milky Way (1,000,000 systems, 10,000 sectors): the sector grid spans about 100,000 to 150,000 ly across, matching the real stellar disc (about 100,000 ly) with the arms reaching a little further.
 * Expanse (100,000 systems): the same shape scaled down by the square root of the sector ratio, a spiral about a third of the width (about 30,000 to 45,000 ly), like a small spiral galaxy next to a giant.
-* An ordinary lane (about 130 units) is about 65 ly and the longest is under 190 ly. The games's 1,000,000 systems are a sample of the galaxy's 100 to 400 billion stars (Gaia/ESA), roughly one in 100,000, the notable ones. ISL-64 (interstellar travel) has no coordinate convention yet; it should adopt `LY_PER_UNIT` / `unitsToLy`.
+* An ordinary gate link (about 130 units) is about 65 ly; trunks between sector hubs reach about 1,800 ly (ISL-145, jump-gates.md). The games's 1,000,000 systems are a sample of the galaxy's 100 to 400 billion stars (Gaia/ESA), roughly one in 100,000, the notable ones. ISL-64 (interstellar travel) has no coordinate convention yet; it should adopt `LY_PER_UNIT` / `unitsToLy`.
 
 Real positions are not used: this is the Milky Way's shape, not a catalogue. Real arm names are kept for the map's arm level.
 

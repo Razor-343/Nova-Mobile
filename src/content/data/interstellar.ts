@@ -24,9 +24,10 @@ export const DARK = {
 };
 
 /**
- * Dark systems of a formed galaxy (ISL-145): every star that holds no Antecedent gate. About 72% of stars hold none (the IMF's red dwarfs
- * and most white dwarfs: docs/research/jump-gates.md), so there are about 2.5 dark systems per lane system: a cell of 86 units with a
+ * Dark systems of a formed galaxy (ISL-145): every star that holds no Antecedent gate. About 70% of stars hold none (the IMF's red dwarfs
+ * and most white dwarfs: docs/research/jump-gates.md), so there are about 2.3-2.5 dark systems per lane system: a cell of 86 units with a
  * 0.9 chance, kept 40 units (2.4 ly) clear of lane systems, gives that at the sector generator's density (100 systems per 1600 x 1600).
+ * Notes: docs/research/interstellar.md, "The flown drive".
  * Ids from `idBase` up, above every first-grid id, so the two grids never collide and a save made before ISL-145 keeps its dark ids.
  */
 export const DARK_FORMED = {

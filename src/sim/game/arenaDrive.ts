@@ -80,7 +80,7 @@ export class DriveBubble {
   reset(rot: number): void { this.x = this.z = this.vx = this.vz = 0; this.rot = rot; }
   /** Stick (jx, jy, jmag) flies the ship at up to SUPERCRUISE.bubbleSpeed; the bubble wall stops it. */
   step(inp: { jx: number; jy: number; jmag: number }, dt: number): void {
-    const want = inp.jmag > 0.15 ? Math.min(1, inp.jmag) * SUPERCRUISE.bubbleSpeed : 0, a = Math.atan2(inp.jy, inp.jx);
+    const want = inp.jmag > 0.15 ? Math.min(1, inp.jmag) * SUPERCRUISE.bubbleSpeed : 0, a = Math.atan2(inp.jy, inp.jx);   // numerics: the arena's stick dead zone
     if (want > 0) this.rot += angDiff(this.rot, a) * Math.min(1, dt * 4);
     const k = Math.min(1, dt * 2), tx = want ? Math.cos(this.rot) * want : 0, tz = want ? Math.sin(this.rot) * want : 0;
     this.vx += (tx - this.vx) * k; this.vz += (tz - this.vz) * k;

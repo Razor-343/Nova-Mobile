@@ -87,8 +87,7 @@ export function lockRadius(det: SysDetail, b: Body): number {
   const rb = det.real.bodies.find(x => x.id === b.id); if (!rb) return b.radius;
   const host = rb.parent ? det.real.bodies.find(x => x.id === rb.parent) : null;
   const hostMassSun = host ? host.massE * PHYS.EARTH_MASS_SUN : det.real.binary?.type === 'P' ? det.real.totalMass : det.real.stars[0].mass;
-  const aKm = rb.parent ? rb.orbit.aAU * PHYS.AU_KM : rb.orbit.aAU * PHYS.AU_KM;
-  return Math.max(b.radius, kmToGu(hillRadius(aKm, rb.orbit.e, rb.massE * PHYS.EARTH_MASS_SUN, hostMassSun) * SUPERCRUISE.lockHill));
+  return Math.max(b.radius, kmToGu(hillRadius(rb.orbit.aAU * PHYS.AU_KM, rb.orbit.e, rb.massE * PHYS.EARTH_MASS_SUN, hostMassSun) * SUPERCRUISE.lockHill));
 }
 
 /**
