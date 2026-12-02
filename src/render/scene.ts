@@ -31,7 +31,7 @@ import { basesVersion, holdingById } from '../sim/game/bases';
 import { gameDay } from '../sim/clock';
 import { JumpTunnel } from './vfx/jump';
 import { Rect } from './hudmath';
-import { RIG, BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, pickFramingTarget } from './combatCamera';
+import { RIG, BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, groundCam, pickFramingTarget } from './combatCamera';
 import { HitStop, PushIn, Popups, Shake, FeelSettings, hitStopMs, loadFeel, saveFeel, speedZoom } from './gamefeel';
 
 export type Ship = SimShip;
@@ -51,6 +51,8 @@ export class World {
   camH = 260; camHNow = 260;
   /** Combat framing camera (ISL-71): the player's zoom as a multiplier on the framed height, and the HUD-free screen rect the HUD measures. */
   combatBias = 1; safeRect: Rect | null = null;
+  /** A phone sheet is open: the view slides so the ship sits in the free part of the screen (safeRect), also outside combat framing. */
+  panelOpen = false; private panelOff: [number, number] = [0, 0];
   private frameF = 0; private frameH = 260; private frameOff: [number, number] = [0, 0]; private frameShip: SimShip | null = null;
   private hostileBuf: SimShip[] = [];
   paused = false;
@@ -408,7 +410,14 @@ export class World {
     // ISL-140: outside combat framing the camera is centred exactly on the ship, so it sits at the screen centre at every zoom. The velocity lead
     // and the lean toward a world used to shift the centre by a fixed world distance, which moved the ship across the screen as zoom changed.
     const f0 = this.frameF;
-    const cx = ix + this.frameOff[0] * f0, cy = 0, cz = iz + this.frameOff[1] * f0;
+    // Portrait sheet open (it covers the middle of the screen) and no combat framing: slide the view so the ship's screen point lands at the middle of the free rect.
+    let pox = 0, poz = 0;
+    if (this.panelOpen && this.safeRect && f0 < 0.99 && window.innerHeight > window.innerWidth) {
+      const s = this.safeRect, q = groundCam(ix, iz, this.camHNow, this.fov, window.innerWidth, window.innerHeight).unproject((s.l + s.r) / 2, (s.t + s.b) / 2);
+      if (q) { pox = ix - q.x; poz = iz - q.z; }
+    }
+    const pk = Math.min(1, dt * 3.5); this.panelOff[0] += (pox - this.panelOff[0]) * pk; this.panelOff[1] += (poz - this.panelOff[1]) * pk;
+    const cx = ix + this.frameOff[0] * f0 + this.panelOff[0] * (1 - f0), cy = 0, cz = iz + this.frameOff[1] * f0 + this.panelOff[1] * (1 - f0);
     if (f > 0) want = Math.exp(Math.log(want) + (Math.log(this.frameH) - Math.log(want)) * f);
     this.camHNow += (want - this.camHNow) * Math.min(1, dt * 3);
     const h = this.camHNow, sh = this.shake.offset(h);
