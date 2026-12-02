@@ -48,6 +48,22 @@ function pickWeighted<T extends { weight: number }>(r: RNG, items: T[]): T {
  * no save space). Unclaimed systems hold more; the gate region always holds an anomaly.
  */
 export function contactsIn(sysId: number): Contact[] {
+  const inj = injected(sysId); const base = baseContacts(sysId);
+  return inj ? [...base, inj] : base;
+}
+/** Developer menu (ISL-142): one anomaly placed in a system by hand, kept as `xp:inj:<sys>` = CONTACTS index + 1. */
+function injected(sysId: number): Contact | null {
+  const k = P?.looted?.['xp:inj:' + sysId]; if (!k || !CONTACTS[k - 1]) return null;
+  return { id: `${sysId}:xd`, sys: sysId, def: CONTACTS[k - 1] };
+}
+/** Places an anomaly of kind `defId` in `sysId` as a fresh, undiscovered contact, whatever the system held. Returns its id. */
+export function injectContact(sysId: number, defId: string): string | null {
+  const i = CONTACTS.findIndex(c => c.id === defId); if (i < 0 || !galaxy()[sysId]) return null;
+  P.looted['xp:inj:' + sysId] = i + 1;
+  const id = `${sysId}:xd`; delete P.looted['xp:done:' + id]; delete P.looted['xp:seen:' + id];
+  return id;
+}
+function baseContacts(sysId: number): Contact[] {
   const hit = cache.get(sysId); if (hit) return hit;
   const sys = galaxy()[sysId]; if (!sys) return [];
   const r = new RNG(`contacts|${GALAXY_SEED}|${sysId}`);

@@ -20,9 +20,12 @@ export const NAME_SPACE = BASE_NAMES * DESIGNATION.length;
 
 function gcd(a: number, b: number): number { while (b) { [a, b] = [b, a % b]; } return a; }
 /** An invertible scramble of 0..m-1: (i * mul + add) mod m, with mul coprime to m, so no two inputs share an output. */
-function scramble(i: number, m: number, key: string): number {
+function scrambleParams(m: number, key: string): { mul: number; add: number } {
   let mul = (hashStr(key + '|m') % (m - 2)) + 1; while (gcd(mul, m) !== 1) mul++;
-  const add = hashStr(key + '|a') % m;
+  return { mul, add: hashStr(key + '|a') % m };
+}
+function scramble(i: number, m: number, key: string): number {
+  const { mul, add } = scrambleParams(m, key);
   // i * mul can pass 2^53 only for m above ~9e7; split the product so it stays exact either way
   const hi = Math.floor(i / 65536), lo = i % 65536;
   return ((((hi * mul) % m) * 65536 % m) + (lo * mul) % m + add) % m;
@@ -38,4 +41,29 @@ export function uniqueSystemName(key: string, id: number): string {
 /** Unique base word for a sector or region (a different key per level keeps the two lists independent). */
 export function uniqueBaseName(key: string, index: number): string {
   const i = index % BASE_NAMES; return base(scramble(i, BASE_NAMES, key)) + round(index, BASE_NAMES);
+}
+
+/** Modular inverse of `a` mod `m` (coprime), by the extended Euclidean algorithm. */
+function modInverse(a: bigint, m: bigint): bigint {
+  let [r0, r1, t0, t1] = [m, a % m, 0n, 1n];
+  while (r1 !== 0n) { const q = r0 / r1; [r0, r1] = [r1, r0 - q * r1]; [t0, t1] = [t1, t0 - q * t1]; }
+  return ((t0 % m) + m) % m;
+}
+let baseIndex: Map<string, number[]> | null = null;
+/** Finds the system id whose name is `name` (case-insensitive) without generating any system: the name is a bijection of the id, so the
+ *  scramble is undone. Returns null when the text is not a whole name. Costs a fixed table of base words once, never a scan of the galaxy. */
+export function idOfUniqueName(key: string, name: string): number | null {
+  const words = name.trim().toLowerCase().split(/\s+/);
+  if (words.length < 2 || words.length > 3) return null;
+  const d = DESIGNATION.findIndex(x => x.toLowerCase() === words[1]); if (d < 0) return null;
+  const round = words[2] === undefined ? 0 : /^\d+$/.test(words[2]) && +words[2] >= 2 ? +words[2] - 1 : -1; if (round < 0) return null;
+  if (!baseIndex) { baseIndex = new Map(); for (let n = 0; n < BASE_NAMES; n++) { const w = base(n).toLowerCase(); const a = baseIndex.get(w); if (a) a.push(n); else baseIndex.set(w, [n]); } }
+  const { mul, add } = scrambleParams(NAME_SPACE, key), M = BigInt(NAME_SPACE), inv = modInverse(BigInt(mul), M);
+  for (const n of baseIndex.get(words[0]) ?? []) {
+    const p = BigInt(d * BASE_NAMES + n);
+    const i = Number((((p - BigInt(add)) % M + M) % M) * inv % M);
+    const id = i + round * NAME_SPACE;
+    if (uniqueSystemName(key, id).toLowerCase() === words.join(' ')) return id;
+  }
+  return null;
 }

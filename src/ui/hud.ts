@@ -51,7 +51,7 @@ export function initHud(world: World) {
       <div class="bars">
         ${bar('b-sh', 'shield', '#4fb8ff', 'Shield')}${bar('b-hu', 'hull', '#ff9a4a', 'Hull')}${bar('b-en', 'energy', '#b6f04a', 'Energy')}${bar('b-fu', 'fuel', '#c09aff', 'Jump fuel')}${bar('b-dv', 'deltav', '#7de0c0', 'Delta-v: velocity change left in the reaction-mass tank')}
       </div>
-      <div id="info"><b id="i-sys"></b><br>Day <span id="i-day"></span> · <span id="i-cr"></span> cr<br><span id="i-sp"></span> <i class="cz" id="i-cz"></i><small id="i-zone"></small></div>
+      <div id="info"><b id="i-sys"></b> <i class="dev" id="i-dev" title="Developer menu used in this game" hidden>DEV</i><br>Day <span id="i-day"></span> · <span id="i-cr"></span> cr<br><span id="i-sp"></span> <i class="cz" id="i-cz"></i><small id="i-zone"></small></div>
     </div>
     <div id="mrow">
     <div id="menu">
@@ -276,7 +276,7 @@ function slowUpdate() {
   const p = w.player;
   const sys = w.det.sys;
   const sp = Math.hypot(p.vx, p.vz), rs = w.arena.real;
-  txt($('i-sys'), sys.name); txt($('i-day'), String(gameDay())); txt($('i-cr'), fmt(P.credits));
+  txt($('i-sys'), sys.name); { const dv = $('i-dev'); if (dv.hidden === !!P.dev) dv.hidden = !P.dev; } txt($('i-day'), String(gameDay())); txt($('i-cr'), fmt(P.credits));
   if (rs) {
     // Real layout (ISL-63): km/s or c, the cruise drive's state, and where in the system you are.
     const cz = rs.cruise.mode;

@@ -1,4 +1,5 @@
 // Transactions: trading, refining, repairs, outfitting, customs. State changes and result messages only, no UI.
+import { bodyRadiusKm } from './bodySize';
 import { COMMODITY, MODULE, SHIP, ModuleDef } from '../../content/tables';
 import { cr } from '../../core/util';
 import { bus } from '../../core/events';
@@ -106,10 +107,21 @@ export function refuelShip(): void {
   P.fuel += can; addCredits(-Math.round(can * 85));
 }
 
-/** Data value of surveying a body. A scientist aboard the flown ship raises it. Pure: records nothing. */
+/** Survey data per body (ISL-139): a log curve of the physical radius, flat per segment for belt fields. Credits, before the pilot's multipliers. */
+export const SURVEY = { base: 180, perDecade: 140, field: 320, ruins: 600, baseCeiling: 900, ceiling: 12000 };
+/**
+ * Base survey value of one body: planets, moons, stars and comets by the log of their radius in km (Earth ~430, Jupiter ~580,
+ * the Sun ~720); an asteroid field is one dense segment of a belt and pays a flat amount, whatever the belt's orbit or extent.
+ */
+export function surveyBase(b: Body): number {
+  if (b.kind === 'field' && (b as { realKind?: string }).realKind !== 'comet') return SURVEY.field;
+  return Math.min(SURVEY.baseCeiling, SURVEY.base + SURVEY.perDecade * Math.log10(1 + bodyRadiusKm(b) / 100));
+}
+/** Data value of surveying a body. A scientist aboard the flown ship raises it. Pure: records nothing. Never above SURVEY.ceiling. */
 export function surveyValue(b: Body): number {
   const st = stats(); const sys = galaxy()[b.sysId];
-  return Math.round((180 + b.radius * 1.2 + (b.sites.some(s => s.kind === 'ruins') ? 600 : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * flagCrewFx().scan * (sys.faction === 'none' ? 2.2 : 1));
+  const v = (surveyBase(b) + (b.sites.some(s => s.kind === 'ruins') ? SURVEY.ruins : 0)) * (1 + st.probes * 0.5) * (0.7 + st.scan * 0.3) * flagCrewFx().scan * (sys.faction === 'none' ? 2.2 : 1);
+  return Math.max(1, Math.min(SURVEY.ceiling, Math.round(v)));
 }
 /** Records the scan and banks `val` of survey data. */
 export function bankSurvey(b: Body, val: number): void { P.scanned[b.id] = stats().scan; P.data += val; }
