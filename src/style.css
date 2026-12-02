@@ -307,6 +307,7 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 /* Interstellar planner and trips (ISL-64) */
 .irow { display:flex; justify-content:space-between; gap:10px; padding:2px 0; font-size:13px; flex-wrap:wrap; } .irow span { color:var(--dim); } .irow b { text-align:right; }
 .card.hold { border-color:#ffc84a; } .card.warnbox { border-color:#6b4a22; } .card.warnbox .warn { font-size:12px; padding:2px 0; }
+ol.steps { margin: 4px 0 4px 18px; padding: 0; font-size: 12px; } ol.steps li.cur { color: #fff; }
 
 /* Test teardown (main.ts stop()): freeze everything the compositor would keep repainting on a software renderer. */
 .stopped *, .stopped *::before, .stopped *::after { animation:none !important; transition:none !important; backdrop-filter:none !important; }

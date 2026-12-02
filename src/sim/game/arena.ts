@@ -548,6 +548,21 @@ export class Arena {
 
   private spawnMissionTargets(): void {
     for (const m of P.missions) {
+      // ISL-144: a generated contract's current step. Kill steps spawn the target; any step may bring escorts (ambush, rival, gunboat).
+      const gs = m.type === 'gen' && !m.done && m.deadline >= gameDay() ? m.gen?.steps[m.gen.at] : undefined;
+      if (gs && gs.sys === P.sys) {
+        const spots = this.det.bodies.filter(x => x.kind !== 'star' && (!this.real || x.kind !== 'field'));
+        for (let i = 0; i < (gs.escorts ?? 0) && spots.length; i++) {
+          const b = this.rng.pick(spots), off = (this.real ? b.radius + 900 : 900) + i * 120;
+          const e = this.spawn('pirate', 'redwake', b.x + off, b.z - off, pickHull('redwake', 'pirate', 2, shipValue(), this.rng)); e.name = `${m.gen!.patron}'s ambush`;
+        }
+        if (gs.k === 'kill' && spots.length) {
+          const b = this.rng.pick(spots), off = this.real ? b.radius + 900 : 900;
+          const s = this.spawn('pirate', 'redwake', b.x + off, b.z + off, SHIP[gs.ship!]);
+          s.missionId = m.id; s.bounty = 0; s.hull *= 1.3; s.name = gs.target!;
+        }
+        continue;
+      }
       if (m.type !== 'bounty' || m.done || m.destSys !== P.sys || m.deadline < gameDay()) continue;
       const b = this.rng.pick(this.det.bodies.filter(x => x.kind !== 'star' && (!this.real || x.kind !== 'field')));
       const off = this.real ? b.radius + 900 : 900;
@@ -1900,7 +1915,7 @@ export class Arena {
         const lf = trafficFaction(this.det.sys.id); if (FACTION[lf] && !FACTION[lf].pirate) adjustRep(lf, 1.5);
         adjustRep(s.faction, -2);
       } else { adjustRep(s.faction, -14); this.on.toast(`${s.name} destroyed. ${f.short} standing falls`); }
-      if (s.missionId) { const m = P.missions.find(x => x.id === s.missionId); if (m) { m.done = true; this.on.missionDone(m); } }
+      if (s.missionId) { const m = P.missions.find(x => x.id === s.missionId); if (m) { if (m.type !== 'gen') m.done = true; this.on.missionDone(m); } }
     }
     // wreckage: cargo pods
     const n = this.rng.int(0, 1 + s.def.size + (P.mods.some(m => m.startsWith('salvage')) ? 2 : 0));
