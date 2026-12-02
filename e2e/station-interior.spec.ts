@@ -92,6 +92,28 @@ test.describe('phone portrait', () => {
     expect(await counts(page)).toEqual(baseline);
   });
 
+  test('docked station window: Enter station walks in from the window, Depart is still there, no overlap', async ({ page }) => {
+    test.setTimeout(300_000);
+    await start(page); await page.evaluate(() => { const g = (window as any).__game; g.world.player.vx = g.world.player.vz = 0; g.world.render(0.016); });
+    await page.waitForFunction(() => (window as any).__game.world.context.label === 'DOCK', null, { timeout: 15_000 });
+    await page.locator('#k-ctx').click(); await expect(page.locator('#overlay.open')).toBeVisible();
+    const enter = page.locator('#overlay button[data-a="enterstation"]'), depart = page.locator('#overlay button[data-a="depart"]');
+    await expect(enter).toBeVisible(); await expect(enter).toHaveText(/enter station/i); await expect(depart).toBeVisible();
+    const a = (await enter.boundingBox())!, b = (await depart.boundingBox())!, vp = page.viewportSize()!;
+    expect(a.x).toBeGreaterThanOrEqual(0); expect(b.x + b.width).toBeLessThanOrEqual(vp.width); expect(a.y + a.height).toBeLessThanOrEqual(vp.height);
+    expect(a.x + a.width, 'Enter station and Depart do not overlap').toBeLessThanOrEqual(b.x + 0.5);
+    mkdirSync(OUT, { recursive: true }); await page.screenshot({ path: `${OUT}/dock-window-enter-phone.png`, timeout: 120_000 });
+    await enter.click();
+    await expect(page.locator('#overlay.open')).toHaveCount(0); await expect(page.locator('#interior')).toBeVisible();
+    expect(await page.evaluate(() => (window as any).__game.interior.view().layout.kind)).toBe('station');
+    await page.screenshot({ path: `${OUT}/dock-window-entered-phone.png`, timeout: 120_000 });
+    // From the interior the station window does not offer Enter again (Depart returns to the interior).
+    await walkTo(page, 'missions'); await expect(page.locator('#i-act')).toBeVisible({ timeout: 20_000 }); await page.locator('#i-act').click();
+    await expect(page.locator('#overlay.open')).toBeVisible(); await expect(page.locator('#overlay button[data-a="enterstation"]')).toHaveCount(0);
+    await page.locator('#overlay button[data-a="depart"]').click(); await expect(page.locator('#interior')).toBeVisible();
+    await page.locator('#i-exit').click(); await expect(page.locator('#interior')).toHaveCount(0);
+  });
+
   test('a station still being built shows sealed sections and says so', async ({ page }) => {
     await start(page); await placePlayerStation(page, ['core', 'dock', 'habitat', 'market'], ['habitat']);
     await page.locator('#k-interior').click(); await page.locator('#i-pick-station').click(); await expect(page.locator('#interior')).toBeVisible();

@@ -310,8 +310,18 @@ function siteScreen(): string {
   const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${tabIcon(t)}<span>${names[t]}</span></button>`).join('')}</nav>`;
   const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore, storage: () => storageView(s), crew: () => crewView(s), base: () => holdingView(s) };
   const sys = galaxy()[s.sysId];
-  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${gameDay()}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
+  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${gameDay()}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), enterButton() + btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
 }
+/** Walk into the station you are docked at (ISL-186). Not offered when this screen was opened from inside the interior: Depart returns there. */
+function enterButton(): string {
+  if (body.kind !== 'station' || document.body.classList.contains('interior')) return '';
+  return btn(t('site.enter'), 'enterstation', '', 'big', scan ? 'Resolve the customs scan first' : '');
+}
+acts.enterstation = () => {
+  if (scan) return;
+  save(); disposeTurntable(); close(); // leaving through the door, not the launch bay: no police chase, the ship stays docked
+  import('../interior').then(m => { if (!m.enterInterior(app.world, 'station')) app.toast(m.stationBlock(app.world) ?? ''); });
+};
 /** After each render of the station screen: keep the shipyard turntable alive on its tab and free it everywhere else. */
 function siteAfter() { if (tab === 'shipyard') syncTurntable(yardPreview, site); else disposeTurntable(); }
 let yardPreview: ShipDef | null = null;

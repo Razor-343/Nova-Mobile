@@ -96,7 +96,7 @@ addLocale('en', {
   // site screens
   'site.tab.overview': 'Overview', 'site.tab.services': 'Services', 'site.tab.market': 'Market', 'site.tab.outfit': 'Outfitter',
   'site.tab.shipyard': 'Shipyard', 'site.tab.storage': 'Storage', 'site.tab.base': 'Holding', 'site.tab.crew': 'Crew', 'site.tab.missions': 'Missions', 'site.tab.bar': 'Cantina', 'site.tab.explore': 'Expedition',
-  'site.depart': 'Depart',
+  'site.depart': 'Depart', 'site.enter': 'Enter station',
   'site.kind.city': 'Port city', 'site.kind.colony': 'Colony', 'site.kind.outpost': 'Outpost', 'site.kind.dig': 'Mining camp', 'site.kind.ruins': 'Precursor ruins', 'site.kind.wild': 'Unclaimed ground', 'site.kind.station': 'Station',
   'svc.market': 'Market', 'svc.outfit': 'Outfitter', 'svc.shipyard': 'Shipyard', 'svc.missions': 'Missions', 'svc.repair': 'Repairs', 'svc.fuel': 'Fuel', 'svc.bar': 'Cantina',
   'svc.carto': 'Cartographers', 'svc.refine': 'Refinery', 'svc.black': 'Black market', 'svc.explore': 'Expedition', 'svc.drill': 'Dig site',
