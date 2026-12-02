@@ -5,7 +5,7 @@ import { hashStr } from '../../src/core/util';
 import { galaxy, route, systemDetail, N_SYSTEMS, undisturbedPrice, allSites } from '../../src/sim/game/galaxy';
 import {
   GALAXY_SIZES, LEGACY_SIZE, SECTOR_SYSTEMS, galaxySize, setGalaxySize, sectorOf, sectorSystems, generatedSectors, homeSystemId, regionCount, sectorCount,
-  regionOfSector, sectorsOfRegion, sectorMood, MAX_LANE, sectorBounds, sectorSummary, farFront, sectorTraffic, regionSummary, neighbourSectors, seededOwner, activeSectors,
+  regionOfSector, sectorsOfRegion, sectorMood, MAX_LANE, MAX_TRUNK, isTrunk, sectorBounds, sectorSummary, farFront, sectorTraffic, regionSummary, neighbourSectors, seededOwner, activeSectors,
 } from '../../src/sim/game/galaxyScale';
 import { newPlayer, P } from '../../src/sim/game/state';
 import { reconcileSector, contestedSystems, claimants, systemOwner, warDay, applyWarEffort, farWarDay, controlOf, frontBias } from '../../src/sim/game/war';
@@ -16,6 +16,7 @@ import { nextHop } from '../../src/sim/game/navigation';
 import { planRoute } from '../../src/ui/routeModel';
 import { migrateSave } from '../../src/save/migrate';
 import { migrateSized, sizeOfRaw } from '../../src/save/galaxySize';
+import { setFormed } from '../../src/sim/game/formation';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 afterEach(() => { setGalaxySize(LEGACY_SIZE); });
@@ -26,18 +27,34 @@ function fingerprint(): string {
   for (let i = 0; i < g.length; i++) { const x = g[i]; rows.push([x.id, x.name, Math.round(x.x * 1e6), Math.round(x.y * 1e6), x.faction, x.links, x.minors, x.seed, x.danger, x.tech, x.capital ?? 0, x.star]); }
   return String(hashStr(JSON.stringify(rows)));
 }
+/**
+ * The same digest without the lanes and the danger that border friction derives from them (ISL-145: the lanes are now the Antecedent
+ * gate network). Taken from origin/main (a4cd9c5) before the gate network: every system keeps its identity, place, owner, minors, seed and star.
+ */
+function identity(): string {
+  const g = galaxy(); const rows: unknown[] = [];
+  for (let i = 0; i < g.length; i++) { const x = g[i]; rows.push([x.id, x.name, Math.round(x.x * 1e6), Math.round(x.y * 1e6), x.faction, x.minors, x.seed, x.tech, x.capital ?? 0, x.star]); }
+  return String(hashStr(JSON.stringify(rows)));
+}
+const IDENTITY_180 = '4009776654';
+/** Full digest of the 180 galaxy on the gate network (ISL-145), formed (new games) and unformed (saves from before v12). */
+const FULL_180 = { formed: '1947199921', unformed: '454417631' };
 const detailDigest = (ids: number[]) => String(hashStr(ids.map(i => JSON.stringify(systemDetail(i).bodies.map(b => [b.id, b.name, b.sites.map(q => q.name + q.services.join())]))).join('|')));
 
 describe('A1: 180 is the default and reproduces existing seeds exactly', () => {
   it('has 180 systems and the same galaxy as before the sector generator existed', () => {
     expect(galaxySize()).toBe(180); expect(galaxy().length).toBe(N_SYSTEMS);
-    // Digests taken from origin/main (8e01e44) with the same function, before galaxyScale.ts was added.
-    expect(fingerprint()).toBe('1862229720');
+    // Digests taken from origin/main (8e01e44) with the same function, before galaxyScale.ts was added, re-pinned for the gate network (ISL-145).
+    expect(identity()).toBe(IDENTITY_180); expect(fingerprint()).toBe(FULL_180.formed);
     expect(detailDigest([0, 7, 99, 179])).toBe('3522636664');
+  });
+  it('a game from before the formation model (save v11) keeps every system and its stars; only lanes and border danger move (ISL-145)', () => {
+    setFormed(false);
+    try { expect(identity()).toBe(IDENTITY_180); expect(fingerprint()).toBe(FULL_180.unformed); expect(detailDigest([0, 7, 99, 179])).toBe('3522636664'); } finally { setFormed(true); }
   });
   it('lists the six sizes', () => { expect([...GALAXY_SIZES]).toEqual([180, 600, 2000, 10000, 100000, 1000000]); });
   it('an unknown size falls back to 180', () => { setGalaxySize(777); expect(galaxySize()).toBe(180); expect(galaxy().length).toBe(180); });
-  it('switching size and back gives back the identical 180 galaxy', () => { setGalaxySize(600); void galaxy()[5]; setGalaxySize(180); expect(fingerprint()).toBe('1862229720'); });
+  it('switching size and back gives back the identical 180 galaxy', () => { setGalaxySize(600); void galaxy()[5]; setGalaxySize(180); expect(fingerprint()).toBe(FULL_180.formed); });
 });
 
 describe.each([600, 2000, 10000] as const)('B4: a %i-system galaxy', size => {
@@ -58,9 +75,10 @@ describe.each([600, 2000, 10000] as const)('B4: a %i-system galaxy', size => {
     const g = galaxy(); let max = 0;
     for (let i = 0; i < size; i++) for (const l of g[i].links) {
       expect(g[l].links.includes(i), `${i}<->${l}`).toBe(true); expect(l).not.toBe(i);
-      max = Math.max(max, Math.hypot(g[i].x - g[l].x, g[i].y - g[l].y));
+      const d = Math.hypot(g[i].x - g[l].x, g[i].y - g[l].y);
+      if (isTrunk(i, l)) expect(d).toBeLessThanOrEqual(MAX_TRUNK); else max = Math.max(max, d);   // trunks: the long lanes between sector hubs (ISL-145)
     }
-    expect(max).toBeLessThan(450);
+    expect(max).toBeLessThanOrEqual(MAX_LANE);
     const seen = new Set<number>([0]); const q = [0];
     while (q.length) { const c = q.pop()!; for (const l of g[c].links) if (!seen.has(l)) { seen.add(l); q.push(l); } }
     expect(seen.size).toBe(size);
@@ -98,7 +116,7 @@ describe('B4: route planning across sectors', () => {
       for (const to of [0, size - 1, Math.floor(size / 2) + 17]) {
         const r = route(home, to); expect(r.length, `${size} ${home}->${to}`).toBeGreaterThan(0); expect(r[r.length - 1]).toBe(to);
         let at = home; for (const hop of r) { expect(g[at].links).toContain(hop); at = hop; }
-        if (sectorOf(home) !== sectorOf(to)) expect(new Set(r.map(sectorOf)).size).toBeGreaterThan(1);
+        if (sectorOf(home) !== sectorOf(to)) expect(new Set([home, ...r].map(sectorOf)).size).toBeGreaterThan(1);
         expect(route(to, home).length).toBe(r.length); // symmetric
       }
     }
@@ -113,7 +131,7 @@ describe('B4: route planning across sectors', () => {
     setGalaxySize(10000); const home = homeSystemId(); const far = galaxy().length - 1;
     let plan = planRoute(home, far, 0.5, 6); expect(plan.plotting, 'the first call does a slice, not the whole route').toBe(true);
     for (let i = 0; plan.plotting && i < 1000; i++) plan = planRoute(home, far, 0.5, 6); // the map asks again every frame
-    expect(plan.plotting).toBe(false); expect(plan.jumps).toBeGreaterThan(40); expect(plan.short).toBeGreaterThan(0);
+    expect(plan.plotting).toBe(false); expect(plan.jumps).toBeGreaterThan(15); expect(plan.short).toBeGreaterThan(0);
     expect(nextHop(home, far)).toBe(plan.chain[0]); expect(nextHop(home, home)).toBe(-1);
   });
   it('180 routes are untouched', () => { expect(route(0, 100)).toEqual(route(0, 100)); expect(route(0, 100).length).toBeGreaterThan(0); });
@@ -125,15 +143,20 @@ describe('B4: routes are exact (A* never beats or loses to breadth-first search)
     for (let i = 0; i < q.length && !d.has(to); i++) { const c = q[i]; for (const l of g[c].links) if (!d.has(l)) { d.set(l, d.get(c)! + 1); q.push(l); } }
     return d.get(to) ?? 0;
   };
-  it('no lane is longer than MAX_LANE at any scaled size, so the heuristic is admissible', () => {
+  it('every lane joins the same or 4-adjacent sectors, so the sector Manhattan distance is an admissible heuristic (ISL-145)', () => {
     for (const size of [600, 2000, 10000] as const) {
-      setGalaxySize(size); const g = galaxy();
-      for (let i = 0; i < size; i++) for (const l of g[i].links) expect(Math.hypot(g[i].x - g[l].x, g[i].y - g[l].y)).toBeLessThanOrEqual(MAX_LANE);
+      setGalaxySize(size); const g = galaxy(); let trunks = 0;
+      for (let i = 0; i < size; i++) for (const l of g[i].links) {
+        const a = sectorOf(i), b = sectorOf(l), d = Math.hypot(g[i].x - g[l].x, g[i].y - g[l].y);
+        if (a !== b) expect(neighbourSectors(a, false), `${i}-${l}`).toContain(b);
+        if (isTrunk(i, l)) { trunks++; expect(d).toBeLessThanOrEqual(MAX_TRUNK); } else expect(d).toBeLessThanOrEqual(MAX_LANE);
+      }
+      expect(trunks, 'every sector hub has a trunk to each 4-adjacent hub').toBeGreaterThan(0);
     }
   });
-  it('matches breadth-first search from several starts at 10,000 systems (seed 7741 case: 0 -> 1850 is 53 jumps)', () => {
+  it('matches breadth-first search from several starts at 10,000 systems (seed 7741 case: 0 -> 1850 is 22 jumps on the gate network)', () => {
     setGalaxySize(10000);
-    expect(route(0, 1850).length).toBe(53);
+    expect(route(0, 1850).length).toBe(22);
     for (const [a, b] of [[0, 1850], [0, 9999], [5000, 123], [2468, 7531], [9000, 40], [3333, 3400], [homeSystemId(), 8888]]) expect(route(a, b).length, `${a}->${b}`).toBe(bfs(a, b));
   });
 });
@@ -202,6 +225,13 @@ describe('B4: distant sectors are simulated in summary and rejoin the detailed s
   });
 });
 
+/** 200 jumps back and forth across the 10,000 galaxy (corner to corner and through the middle, as often as it takes). */
+function soakPath(from: number): number[] {
+  const out: number[] = []; let at = from;
+  for (let k = 0; out.length < 200; k++) { const to = [9999, 0, 5000, 4321][k % 4]; out.push(...route(at, to)); at = to; }
+  return out.slice(0, 200);
+}
+
 describe('B4: sectors generate on demand and memory stays bounded', () => {
   it('reading one system generates its sector and at most the 8 around it', () => {
     setGalaxySize(10000); expect(generatedSectors()).toBe(0); void galaxy()[5555]; expect(generatedSectors()).toBeLessThanOrEqual(1);
@@ -210,7 +240,7 @@ describe('B4: sectors generate on demand and memory stays bounded', () => {
   it('a 200-jump soak keeps the generated sectors and cached system details bounded', () => {
     setGalaxySize(10000); newPlayer('Soak', homeSystemId());
     const g = galaxy(); let at = homeSystemId(); let jumps = 0;
-    const path = route(at, 9999).concat(route(9999, 0)).slice(0, 200);
+    const path = soakPath(at);
     for (const hop of path) { at = hop; P.sys = at; systemDetail(at); jumps++; }
     expect(jumps).toBe(200); expect(generatedSectors()).toBeLessThanOrEqual(100); expect(g[at]).toBeTruthy();
   });
@@ -223,7 +253,7 @@ describe('B4: a long game stays small', () => {
   it('a save after 50 hours of play across the 10,000 galaxy (a 200-jump soak plus war work along the way) stays small', () => {
     setGalaxySize(10000); newPlayer('Long', homeSystemId()); P.lastTick = gameDay();
     // 50 hours at roughly 4 jumps an hour, a day passing every 4th jump; every sector flown through gets some war work done.
-    let at = homeSystemId(); const path = route(at, 9999).concat(route(9999, 0), route(0, 5000)).slice(0, 200); let jumps = 0;
+    let at = homeSystemId(); const path = soakPath(at); let jumps = 0;
     for (const hop of path) {
       at = hop; P.sys = at; if (!P.visited.includes(at)) P.visited.push(at); systemDetail(at); jumps++;
       if (jumps % 4 === 0) { advanceGameDays(1); syncWorld(); }
@@ -310,7 +340,7 @@ describe('A1: saves', () => {
   const base = () => { setGalaxySize(180); newPlayer('Tester', 5); return JSON.parse(JSON.stringify(P)); };
   it('a save with no size field loads as the 180 galaxy, unchanged', () => {
     const raw = base(); expect('galaxySize' in raw).toBe(false);
-    const p = migrateSized(raw, migrateSave)!; expect(p).toBeTruthy(); expect(p.galaxySize).toBeUndefined(); expect(galaxySize()).toBe(180); expect(fingerprint()).toBe('1862229720');
+    const p = migrateSized(raw, migrateSave)!; expect(p).toBeTruthy(); expect(p.galaxySize).toBeUndefined(); expect(galaxySize()).toBe(180); expect(fingerprint()).toBe(FULL_180.formed);
     expect(p.sys).toBe(5);
   });
   it('a 10,000 save keeps its size, accepts ids past 180, and survives a JSON round trip', () => {
