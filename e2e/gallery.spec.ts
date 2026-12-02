@@ -24,6 +24,30 @@ for (const sheet of SHEETS) {
   });
 }
 
+// ISL-146: manufacturer gallery (30 makers x 4 classes over two sheets), the Mk and size variants, and one hull per real class.
+// Every tile must stay within the size-class-6 triangle budget the unit tests enforce per hull (TRI_BUDGET in tests/render/shipGrammar.test.ts).
+// Sheets go to test-results/ (CI uploads that directory as the `gallery-isl-146-shard-N` artifact); the reviewed copies are committed under
+// docs/screenshots/isl-146/ by hand, so a CI run never dirties the tree.
+const OUT_146 = 'test-results/gallery-isl-146';
+const DEV = process.env.GALLERY_BASE ?? 'http://localhost:5191'; // override to render the sheets against another dev server
+for (const sheet of ['makers-1', 'makers-2', 'variants', 'classes']) {
+  test(`manufacturer gallery sheet ${sheet}`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+    await page.goto(`${DEV}/e2e/gallery/gallery.html?sheet=${sheet}`);
+    await page.waitForFunction(() => (window as any).__gallery?.done, null, { timeout: 90_000 });
+    const info = await page.evaluate(() => (window as any).__gallery);
+    await page.setViewportSize({ width: info.width, height: info.height });
+    mkdirSync(OUT_146, { recursive: true });
+    await page.screenshot({ path: `${OUT_146}/${sheet}.png`, fullPage: true });
+    console.log('GALLERY', JSON.stringify(info));
+    expect(info.tiles).toBe(sheet.startsWith('makers') ? 60 : sheet === 'variants' ? 10 : 18);
+    expect(info.maxTileTriangles).toBeLessThanOrEqual(11_000);
+    expect(errors).toEqual([]);
+  });
+}
+
 async function boot(page: Page) {
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(String(e)));

@@ -25,11 +25,12 @@
 //   - chain step: not reachable from the chain's `start` by following `next` links.
 // Hulls, factions and events are roots (always reachable); they are not orphan-checked.
 
-import { SLOTS, QUALITY_TIERS, SIZE_CLASSES, SIZE_CLASS_HULL, STAT_KEYS, WEAPON_FAMILIES, HARDPOINT_SIZES, ENGAGEMENT_CLASSES, ARMOUR_MATERIALS, FUZE_KINDS, WARHEAD_KINDS, SEEKER_KINDS, ENDINGS, PATRON_FACTIONS, RIVAL_EVENTS } from './schema';
+import { SLOTS, QUALITY_TIERS, SIZE_CLASSES, SIZE_CLASS_HULL, STAT_KEYS, MK_TIERS, SIZE_VARIANTS, WEAPON_FAMILIES, HARDPOINT_SIZES, ENGAGEMENT_CLASSES, ARMOUR_MATERIALS, FUZE_KINDS, WARHEAD_KINDS, SEEKER_KINDS, ENDINGS, PATRON_FACTIONS, RIVAL_EVENTS } from './schema';
 import type { ContentPack, ChainStep, DialogueNode, Effects, Requires } from './schema';
 import { POOL_SLOT, CHAIN_VARIANTS, MANUFACTURERS } from './generators';
 import { validateBoarding } from './validateBoarding';
 import { validateJobs } from './validateJobs';
+import { validateShipClasses, validateDesignLanguages } from './validateShips';
 import { CONTACTS } from './data/exploration';
 
 /** What a `find` codex entry can key on: each anomaly contact type (ISL-60) and the void storm. */
@@ -139,6 +140,7 @@ const SCHEMA = {
     slots: obj({ W: nonneg, T: nonneg, D: nonneg, C: nonneg, U: nonneg }), accel: pos, turn: pos, speed: pos, power: num,
     shape: str, tech: int, desc: str, role: oneOf(['civ', 'trade', 'mine', 'war', 'explore']), stdModules: opt(arr(str)),
     sizeClass: (v, p, e) => { if (!SIZE_CLASSES.includes(v as never)) e.push(`${p}: expected size class 1..6, got ${JSON.stringify(v)}`); }, ref: REF, maker: opt(str), variantOf: opt(str),
+    mk: opt((v, p, e) => { if (!MK_TIERS.includes(v as never)) e.push(`${p}: expected Mk tier 1..5, got ${JSON.stringify(v)}`); }), sizeVariant: opt(oneOf(SIZE_VARIANTS)),
   }),
   weapon: obj({
     id: str, name: str, desc: str, family: oneOf(WEAPON_FAMILIES), hardpoint: oneOf(HARDPOINT_SIZES), calibreMm: pos, mass: pos,
@@ -209,6 +211,8 @@ export function validatePack(input: unknown, opts: ValidateOptions = {}): Valida
   const factionIds = ids(pack.factions), commodityIds = ids(pack.commodities);
   if (input.boarding !== undefined) validateBoarding(input.boarding, factionIds, e); // ISL-59: optional, absent in older packs
   if (input.jobs !== undefined) validateJobs(input.jobs, commodityIds, ids(pack.codex), e, opts.fileExists, opts.readDoc); // ISL-66: optional, absent in older packs
+  if (input.shipClasses !== undefined || input.hullClasses !== undefined) validateShipClasses(pack, e, opts.fileExists, opts.readDoc); // ISL-146: optional
+  if (input.designLanguages !== undefined) validateDesignLanguages(Array.isArray(input.designLanguages) ? pack.designLanguages! : [], e);
   const moduleById = new Map(pack.modules.map(m => [m.id, m]));
   const ammoById = new Map(pack.ammo.map(a => [a.id, a]));
 

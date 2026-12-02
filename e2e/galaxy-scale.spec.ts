@@ -60,6 +60,23 @@ const largestCoverage = (page: Page) => page.evaluate(() => {
   return { frac: Math.round(hits[m] / (GX * GY) * 1000) / 1000, body: hits[m] ? bs[m].id as string : null };
 });
 
+/**
+ * What the renderer is drawing at a sample: the ships in the arena, the last frame's draw calls and triangles, live particles, and the
+ * GPU object counts. Logged beside both matched samples so a frame-time difference can be read against the scene's content: the arena
+ * re-rolls its ambient traffic from a clock-seeded RNG on every load, so the before and after scenes are the same system, not the same ships.
+ */
+const sceneAt = (page: Page) => page.evaluate(() => {
+  const w = (window as any).__game.world, c = w.gpuCounts();
+  return { ships: w.arena.ships.length as number, calls: w.stats.calls as number, triangles: w.stats.triangles as number, particles: (w.arena.fx?.length ?? 0) as number, geometries: c.geometries as number, textures: c.textures as number, programs: c.programs as number };
+});
+/**
+ * The pre-soak matched sample is taken about 8 s after the system loads: an 800 ms pause, the 3 s opening-view sample, two camera settles.
+ * The post-soak sample must follow the same schedule, because the first seconds after a load are not idle: the arena's first ambient
+ * spawn fires 4 s after load (a ship mesh built and uploaded in-frame, plus its arrival flash), the camera height is still easing, and
+ * the renderer is still warming shaders and buffers for the fresh scene. A sample taken 2 s after the load catches all of that inside its
+ * window and the earlier one none of it, which the soak gate then reads as degradation.
+ */
+const SETTLE_AFTER_LOAD_MS = 800;
 let base180 = 6000; let matched180 = { p95: 0, n: 0 }; let cover180 = 0;
 /** 200 jumps (~50 h) warm the caches up; the second 200 must run flat. */
 const JUMPS = 400;
@@ -79,11 +96,11 @@ for (const size of SIZES) {
     await page.waitForFunction(() => (window as any).__game?.world, undefined, { timeout: 60_000 });
     await page.waitForSelector('#i-sp', { state: 'attached' });
     const newGameMs = Date.now() - t0;
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(SETTLE_AFTER_LOAD_MS);
     const heapPlay = await heapMB(cdp);
     const idle = await frames(page, 3000); await cameraSettled(page); const openCover = await largestCoverage(page);
     const home = await poseAtHomeWorld(page); await cameraSettled(page);
-    const cover = await largestCoverage(page); const matched = await frames(page, 3000);
+    const cover = await largestCoverage(page); const matched = await frames(page, 3000); const matchedScene = await sceneAt(page);
     if (size === 180) { matched180 = matched; cover180 = cover.frac; }
 
     // Map open: a click on the radial's map button to the first drawn frame (synchronous in the handler).
@@ -128,7 +145,12 @@ for (const size of SIZES) {
       let slowest = first, calls = 1, nodes = p.lastExpanded; while (p.plotting) { const t = performance.now(); g.extendRoute(p); slowest = Math.max(slowest, performance.now() - t); calls++; nodes = Math.max(nodes, p.lastExpanded); }
       return { jumps: p.path.length, firstCallMs: first, slowestCallMs: slowest, totalMs: performance.now() - t0, calls, largestCallNodes: nodes };
     }) : null;
-    const samples: { jump: number; heapMB: number; gpuMB: number; gpuGeoMB: number; gpuTexMB: number }[] = [];
+    // Each sample's GPU estimate is taken in the home system, loaded fresh for the sample (`gpuMB`, gated), beside the estimate of the
+    // scene the block ended in (`routeGpuMB`, logged and counted against the budget only). `estimateGpuBytes` sums what is in the
+    // scene graph, so in the route's scene it measures the system the block happened to end in: its bodies and the ambient faction
+    // mix move the figure by 2-3 MB between samples on every branch (see the PERF rows of any run), which is the whole gate margin.
+    // Loading the same system for every sample makes the samples alike, so growth means objects accumulating across loads.
+    const samples: { jump: number; heapMB: number; gpuMB: number; gpuGeoMB: number; gpuTexMB: number; ships: number; routeGpuMB: number; routeShips: number }[] = [];
     let worstSimMs = 0, worstLoadMs = 0, simMs = 0, heapPeak = heapBefore, loads = 0;
     for (let i = 0; i < plan.length; i += 50) {
       const r = await page.evaluate(({ hops, from }) => {
@@ -142,20 +164,34 @@ for (const size of SIZES) {
         return { sim, load, total, loads };
       }, { hops: plan.slice(i, i + 50), from: i });
       worstSimMs = Math.max(worstSimMs, r.sim); worstLoadMs = Math.max(worstLoadMs, r.load); simMs += r.total; loads += r.loads;
+      // The route's scene first, then the home system (the same load the post-soak sample uses); the heap is read after that load too,
+      // so every sample sees the same scene. The next block's first hop sets P.sys again, so the route is unaffected.
+      const gb = await page.evaluate(home => {
+        const g = (window as any).__game, w = g.world, P = g.P(); const route = w.gpuBytes(), routeShips = w.arena.ships.length as number;
+        const prev = P.sys; P.sys = home; P.pos = null; g.systemDetail(home); w.load(home, prev); w.render(0.016);
+        return { route, routeShips, home: w.gpuBytes(), ships: w.arena.ships.length as number };
+      }, homeSys);
       const heap = await heapMB(cdp); heapPeak = Math.max(heapPeak, heap);
-      const gb = await page.evaluate(() => (window as any).__game.world.gpuBytes());
-      samples.push({ jump: i + 50, heapMB: Math.round(heap * 10) / 10, gpuMB: Math.round(gb.total / 1048576 * 10) / 10, gpuGeoMB: Math.round(gb.geometry / 1048576 * 10) / 10, gpuTexMB: Math.round(gb.texture / 1048576 * 10) / 10 });
+      const mb = (b: number) => Math.round(b / 1048576 * 10) / 10;
+      // the ambient ship count is logged with each estimate: the arena re-rolls its traffic on every load (clock-seeded), so it is the one part of the home scene that can differ between samples
+      samples.push({ jump: i + 50, heapMB: Math.round(heap * 10) / 10, gpuMB: mb(gb.home.total), gpuGeoMB: mb(gb.home.geometry), gpuTexMB: mb(gb.home.texture), ships: gb.ships, routeGpuMB: mb(gb.route.total), routeShips: gb.routeShips });
     }
     const soak = await page.evaluate(() => { const g = (window as any).__game; return { sectors: g.generatedSectors(), day: g.P().day, saveBytes: JSON.stringify(g.P()).length }; });
     Object.assign(soak, { jumps: plan.length, sceneLoads: loads, simMsTotal: simMs, worstSimJumpMs: worstSimMs, worstSceneLoadMs: worstLoadMs, heapPeak });
     const heapAfter = await heapMB(cdp);
     // The soak ends in whatever system its route finished in, which can be a planet-filled software-GL scene far dearer than the home
     // system the first sample saw. Return to the home system first so the before/after comparison measures leaks, not the scene.
+    // The sample is taken at the matched home-world pose with the camera settled, like the pre-soak `matched` sample it is gated against
+    // (ISL-77 ruling): the opening view and a fresh load's camera lean differ in covered pixels, which software GL pays for per frame.
+    // It also follows the pre-soak schedule after the load (SETTLE_AFTER_LOAD_MS, a 3 s opening-view sample, two settles), so the first
+    // ambient spawn and the fresh scene's warm-up fall before the window at both ends, as they did before the soak.
     await page.evaluate(home => { const g = (window as any).__game; const P = g.P(); const prev = P.sys; P.sys = home; P.pos = null; g.systemDetail(home); g.world.load(home, prev); g.world.render(0.016); }, homeSys);
-    await page.waitForTimeout(800);
-    const idleAfter = await frames(page, 3000);
+    await page.waitForTimeout(SETTLE_AFTER_LOAD_MS);
+    const idleAfterOpen = await frames(page, 3000); await cameraSettled(page);
+    await poseAtHomeWorld(page); await cameraSettled(page);
+    const coverAfter = await largestCoverage(page); const idleAfter = await frames(page, 3000); const afterScene = await sceneAt(page);
     const gpu = await page.evaluate(() => { const c = (window as any).__game.world.gpuCounts(); return { geometries: c.geometries, textures: c.textures }; });
-    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu, plot };
+    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n, scene: matchedScene }, afterSoak: { coverage: coverAfter, idleFrameMsMean: idleAfter.mean, idleFrameMsP95: idleAfter.p95, idleFrames: idleAfter.n, scene: afterScene, openView: { idleFrameMsMean: idleAfterOpen.mean, idleFrameMsP95: idleAfterOpen.p95, idleFrames: idleAfterOpen.n } }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu, plot };
     console.log('PERF ' + JSON.stringify(row));
     expect(errors).toEqual([]);
     // Budgets (design 11.1 sets GPU memory <= 150 MB and 60 fps; it gives no JS heap or map-open figure, so these are this task's own
@@ -165,7 +201,7 @@ for (const size of SIZES) {
     const warm = samples[3], end = samples[samples.length - 1];
     expect(end.heapMB - warm.heapMB, 'JS heap growth across the second 200 jumps (after warm-up)').toBeLessThan(size >= 10000 ? 6 : 4);
     expect(end.gpuMB - warm.gpuMB, 'estimated GPU growth across the second 200 jumps').toBeLessThan(2);
-    expect(Math.max(...samples.map(x => x.gpuMB)), `estimated GPU memory vs the ${GPU_BUDGET_MB} MB budget (design 11.1)`).toBeLessThan(GPU_BUDGET_MB);
+    expect(Math.max(...samples.flatMap(x => [x.gpuMB, x.routeGpuMB])), `estimated GPU memory vs the ${GPU_BUDGET_MB} MB budget (design 11.1)`).toBeLessThan(GPU_BUDGET_MB);
     expect(heapAfter - heapBefore, 'JS heap growth over the whole soak').toBeLessThan(size >= 10000 ? 25 : 10);
     expect(heapPlay, 'JS heap while playing').toBeLessThan(64);
     expect(row.mapOpenMs, 'map open').toBeLessThan(500);
@@ -181,7 +217,15 @@ for (const size of SIZES) {
     expect(cover.frac, 'largest body screen coverage at the matched pose').toBeGreaterThan(0.2);
     if (size !== 180 && matched180.n > 0) expect(Math.abs(cover.frac - cover180), 'largest body coverage, matched pose, vs the 180 run').toBeLessThanOrEqual(0.1);
     if (size !== 180 && matched.n >= 20 && matched180.n >= 20) expect(matched.p95, 'idle frame p95 vs the 180 baseline').toBeLessThan(matched180.p95 * 1.25 + 8);
-    if (idle.n >= 20 && idleAfter.n >= 20) expect(idleAfter.p95, 'idle frame p95 after the soak vs before').toBeLessThan(idle.p95 * 1.25 + 8);
+    // Soak degradation: the same matched pose, the same schedule after the load, before and after. Only the baseline needs 20 frames in its
+    // window: a runner that could render 20 before the soak and cannot after is exactly what this gate is for, so the after-sample never
+    // excuses itself by being slow (the old `idleAfter.n >= 20` guard passed every run whose post-soak frames were the slowest).
+    // Frame intervals on this runner are whole vsyncs (16.7 ms steps), so at a 33 ms baseline the margin is below one step: the two
+    // samples must really be alike, which is what the schedule above and the `scene` fields in PERF are for.
+    if (matched.n >= 20) {
+      expect(Math.abs(coverAfter.frac - cover.frac), 'largest body coverage after the soak, matched pose, vs before').toBeLessThanOrEqual(0.1);
+      expect(idleAfter.p95, 'idle frame p95 after the soak vs before, matched pose').toBeLessThan(matched.p95 * 1.25 + 8);
+    }
     // Design 11.1's 6 s is cold start to title, not New Game to world, so it is not the reference here. New game must stay in the same
     // class as the 180 path; software GL on shared CI runners swings it 2x, so the gate is relative to the 180 baseline of this session:
     // the 10k galaxy may not cost much more than the 180 baseline measured in the same session. Absolute numbers are in PERF.

@@ -79,6 +79,14 @@ jobs:
         with:
           name: playwright-results-shard-${{ matrix.shard }}
           path: test-results
+      # ISL-146: the rendered manufacturer gallery (30 makers x 4 classes, variants, classes) that e2e/gallery.spec.ts writes.
+      # Only the shard that ran gallery.spec.ts has the directory; the others skip the upload.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gallery-isl-146-shard-${{ matrix.shard }}
+          path: test-results/gallery-isl-146
+          if-no-files-found: ignore
   e2e-perf:
     name: e2e (perf, one machine)
     runs-on: ubuntu-latest

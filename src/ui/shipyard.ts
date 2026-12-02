@@ -1,8 +1,10 @@
 // The Shipyard tab (design 6.3): a 3D turntable of the hull in its faction livery, its stats against the ship you fly, and a
 // plain trade-in sum. The maths lives in stationModel.ts; the purchase itself in the sim (buyShip).
-import { FACTION, SHIP, SHIPS, YARD_VARIANTS, SLOT_NAME, Slot, ShipDef } from '../content/tables';
+import { FACTION, SHIP, SLOT_NAME, Slot, ShipDef } from '../content/tables';
+import { DESIGN_LANGUAGE, hullCrew, hullLengthM, shipClassOf } from '../content';
 import { Site } from '../sim/game/galaxy';
 import { parkedShipQuote } from '../sim/game/assets';
+import { hullMaker, yardStock } from '../sim/game/shipyards';
 import { P, computeStats, shipQuote, shipValue } from '../sim/game/state';
 import { hullAccess } from '../sim/progression';
 import { t } from '../core/i18n';
@@ -13,10 +15,14 @@ import { statRows, tradeInBreakdown } from './stationModel';
 
 const SLOTS: Slot[] = ['W', 'T', 'D', 'C', 'U'];
 
-/** Hulls this yard will sell the player (not the one they fly): tech level, the yard's faction, and pirate yards' faction hulls. */
-export function yardList(site: Site): ShipDef[] {
-  const pirateYard = site.services.includes('black');
-  return [...SHIPS, ...YARD_VARIANTS].filter(d => d.id !== P.ship && d.tech <= site.tech && (!d.faction || d.faction === site.faction || (pirateYard && !!FACTION[d.faction]?.pirate))).sort((a, b) => a.cost - b.cost);
+/** Hulls this yard will sell the player (not the one they fly). The rule lives in the sim (shipyards.ts, ISL-146): tech, faction, pirate yards, and the manufacturers stocked by region. */
+export const yardList = (site: Site): ShipDef[] => yardStock(site, P.ship);
+
+/** The class line under a hull: its real class, the length and crew it stands for, and the manufacturer when it is a maker build. */
+function classLine(d: ShipDef): string {
+  const cls = shipClassOf(d), m = hullMaker(d);
+  const facts = t('yard.classFacts', { cls: cls.name, len: hullLengthM(d), crew: hullCrew(d) });
+  return m ? `${facts} · ${t('yard.builtBy', { maker: m.name, language: DESIGN_LANGUAGE[m.language]?.name ?? m.language })}` : facts;
 }
 /** The livery a hull is shown in: its own faction's, else the yard's. */
 export const liveryOf = (d: ShipDef, site: Site): string => d.faction || (FACTION[site.faction] ? site.faction : 'independent');
@@ -28,7 +34,7 @@ function blockFor(d: ShipDef, net: number): string {
 
 function card(d: ShipDef, net: number, sel: boolean, blk: string, site: Site): string {
   return `<div class="card yrow${sel ? ' sel' : ''}"><div class="site"><div><b>${esc(d.name)}</b> <span class="dim">${esc(d.cls)} · size ${d.size}</span> ${d.faction ? facTag(d.faction) : ''}
-    <div class="dim">${esc(d.desc)}</div></div><div class="col r">${btn(net >= 0 ? cr(net) : `+${cr(-net)}`, 'buyship', d.id, 'sm pri', blk)}${btn(`${t('yard.buyPark')} · ${cr(parkedShipQuote(d, site.tech).price)}`, 'buypark', d.id, 'sm', blockFor(d, parkedShipQuote(d, site.tech).price))}${btn(sel ? t('yard.previewing') : t('yard.preview'), 'yprev', d.id, 'sm', sel ? ' ' : '')}</div></div></div>`;
+    <div class="dim">${esc(classLine(d))}</div><div class="dim">${esc(d.desc)}</div></div><div class="col r">${btn(net >= 0 ? cr(net) : `+${cr(-net)}`, 'buyship', d.id, 'sm pri', blk)}${btn(`${t('yard.buyPark')} · ${cr(parkedShipQuote(d, site.tech).price)}`, 'buypark', d.id, 'sm', blockFor(d, parkedShipQuote(d, site.tech).price))}${btn(sel ? t('yard.previewing') : t('yard.preview'), 'yprev', d.id, 'sm', sel ? ' ' : '')}</div></div></div>`;
 }
 
 /** The preview panel for `d`: turntable host, stat comparison and the trade-in sum. */
