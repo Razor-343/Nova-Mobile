@@ -1,14 +1,14 @@
 // Interior input: touch (left half = virtual joystick, right half = drag to look) and keyboard (WASD / arrows, Q E or Space / C to rise and sink, Esc to leave).
 import type { InteriorView } from './view';
 
-export interface Controls { dispose(): void; /** Keyboard events, forwarded by index.ts (which owns the first window listener so the flight keys never see them). */ key(e: KeyboardEvent, down: boolean): void; }
+export interface Controls { dispose(): void; /** Let go of every held key and the stick (a panel opened over the interior). */ reset(): void; /** Keyboard events, forwarded by index.ts (which owns the first window listener so the flight keys never see them). */ key(e: KeyboardEvent, down: boolean): void; }
 
 /** Release every held flight control. The interior swallows keyup, so a key held across entry or exit would otherwise stay latched in the flight input. */
 export function releaseFlightInput(input: Record<string, unknown>): void {
   for (const k of Object.keys(input)) { if (k === 'face') continue; /* a toggle, not a held control */ if (typeof input[k] === 'boolean') input[k] = false; else if (typeof input[k] === 'number') input[k] = 0; }
 }
 
-export function attachControls(el: HTMLElement, view: InteriorView, onExit: () => void): Controls {
+export function attachControls(el: HTMLElement, view: InteriorView, onExit: () => void, onUse: () => void = () => { }): Controls {
   const keys = new Set<string>(); let stick: { id: number; x: number; y: number } | null = null, look: { id: number; x: number; y: number } | null = null; let sx = 0, sy = 0;
   const knob = el.querySelector<HTMLElement>('.i-knob'), base = el.querySelector<HTMLElement>('.i-stick');
   const apply = () => {
@@ -39,9 +39,11 @@ export function attachControls(el: HTMLElement, view: InteriorView, onExit: () =
   };
   const key = (e: KeyboardEvent, isDown: boolean) => {
     if (isDown && e.key === 'Escape') { onExit(); return; }
+    if (isDown && !e.repeat && (e.key === 'f' || e.key === 'F' || e.key === 'Enter')) { onUse(); return; }
     if (isDown) { keys.add(e.key.toLowerCase()); if (e.key === ' ') e.preventDefault(); } else keys.delete(e.key.toLowerCase());
     apply();
   };
   el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-  return { key, dispose() { el.removeEventListener('pointerdown', down); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); view.input.move = view.input.strafe = view.input.rise = 0; } };
+  const reset = () => { keys.clear(); stick = look = null; sx = sy = 0; base?.classList.remove('on'); if (knob) knob.style.transform = ''; apply(); };
+  return { key, reset, dispose() { el.removeEventListener('pointerdown', down); el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); view.input.move = view.input.strafe = view.input.rise = 0; } };
 }
