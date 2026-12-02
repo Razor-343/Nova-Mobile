@@ -186,6 +186,37 @@ describe('review fixes', () => {
       for (const g of generateBoard(worldFor(asSite(s)), 3)) for (const st of g.steps) if (st.k === 'scan') expect(st.body, g.id).toBeTruthy();
     }
   });
+  it('final bring step consumes exactly the delivered cargo and pays', () => {
+    let n = 0;
+    for (const a of ARCHETYPES) {
+      newPlayer('Gen', 0);
+      const host = findHost(a.id)!; const last = host.g.steps[host.g.steps.length - 1];
+      if (last.k !== 'bring') continue; n++;
+      P.mods.push('cabins3'); const m = toMission(host.g, gameDay()); accept(m);
+      const id = last.cargo!.id, q = last.cargo!.qty;
+      for (let i = 0; i < host.g.steps.length; i++) {
+        const cur = P.missions.find(x => x.id === m.id)!; const st = currentStep(cur)!;
+        if (st.k === 'scan') genScan(st.body!); else if (st.k === 'kill') genKilled(cur);
+        else {
+          if (st.k === 'bring') { P.cargo[id] = q + 3; var credits = P.credits; }
+          const f = findSite(st.site!)!; P.sys = f.site.sysId; arriveAt(f.site);
+        }
+      }
+      expect(P.cargo[id], a.id).toBe(3); expect(P.credits, a.id).toBeGreaterThan(credits!);
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+  it('a blocked transition consumes nothing, and retries once there is room', () => {
+    newPlayer('Gen', 0);
+    const host = findHost('rescue-stranded')!;
+    P.mods.push('cabins3'); const m = toMission({ ...host.g, minRank: 1 }, gameDay()); accept(m);
+    const mm = P.missions.find(x => x.id === m.id)!;
+    P.mods.pop(); P.cargo.ore = 5; // no cabins now: the pax step cannot load
+    const f = findSite(currentStep(mm)!.site!)!; P.sys = f.site.sysId; arriveAt(f.site);
+    expect(mm.gen!.at).toBe(0); expect(P.cargo.ore).toBe(5);
+    P.mods.push('cabins3'); arriveAt(f.site);
+    expect(mm.gen!.at).toBe(1); expect(P.cargo.ore).toBe(5);
+  });
   it('capacity: acceptance reserves the tightest step, and a transition waits for room', () => {
     newPlayer('Gen', 0);
     const host = findHost('rescue-stranded')!; expect(host).toBeTruthy();

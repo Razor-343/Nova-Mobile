@@ -132,7 +132,10 @@ export function genAcceptBlock(m: Mission): string {
 /** Advances `m` one step; the last step finishes it. Returns the messages. */
 function advance(m: Mission): string[] {
   const gi = m.gen!; const st = gi.steps[gi.at];
-  if (gi.at + 1 >= gi.steps.length) return [finishGen(m)];
+  if (gi.at + 1 >= gi.steps.length) {
+    if (st.k === 'bring') removeCargo(st.cargo!.id, st.cargo!.qty);
+    return [finishGen(m)];
+  }
   const blocked = stepBlock(m, gi.steps[gi.at + 1]);
   if (blocked) return [`${m.title}: ${blocked}. Make room and dock again to continue.`];
   if (st.k === 'bring') removeCargo(st.cargo!.id, st.cargo!.qty);
