@@ -60,6 +60,23 @@ const largestCoverage = (page: Page) => page.evaluate(() => {
   return { frac: Math.round(hits[m] / (GX * GY) * 1000) / 1000, body: hits[m] ? bs[m].id as string : null };
 });
 
+/**
+ * What the renderer is drawing at a sample: the ships in the arena, the last frame's draw calls and triangles, live particles, and the
+ * GPU object counts. Logged beside both matched samples so a frame-time difference can be read against the scene's content: the arena
+ * re-rolls its ambient traffic from a clock-seeded RNG on every load, so the before and after scenes are the same system, not the same ships.
+ */
+const sceneAt = (page: Page) => page.evaluate(() => {
+  const w = (window as any).__game.world, c = w.gpuCounts();
+  return { ships: w.arena.ships.length as number, calls: w.stats.calls as number, triangles: w.stats.triangles as number, particles: (w.arena.fx?.length ?? 0) as number, geometries: c.geometries as number, textures: c.textures as number, programs: c.programs as number };
+});
+/**
+ * The pre-soak matched sample is taken about 8 s after the system loads: an 800 ms pause, the 3 s opening-view sample, two camera settles.
+ * The post-soak sample must follow the same schedule, because the first seconds after a load are not idle: the arena's first ambient
+ * spawn fires 4 s after load (a ship mesh built and uploaded in-frame, plus its arrival flash), the camera height is still easing, and
+ * the renderer is still warming shaders and buffers for the fresh scene. A sample taken 2 s after the load catches all of that inside its
+ * window and the earlier one none of it, which the soak gate then reads as degradation.
+ */
+const SETTLE_AFTER_LOAD_MS = 800;
 let base180 = 6000; let matched180 = { p95: 0, n: 0 }; let cover180 = 0;
 /** 200 jumps (~50 h) warm the caches up; the second 200 must run flat. */
 const JUMPS = 400;
@@ -79,11 +96,11 @@ for (const size of SIZES) {
     await page.waitForFunction(() => (window as any).__game?.world, undefined, { timeout: 60_000 });
     await page.waitForSelector('#i-sp', { state: 'attached' });
     const newGameMs = Date.now() - t0;
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(SETTLE_AFTER_LOAD_MS);
     const heapPlay = await heapMB(cdp);
     const idle = await frames(page, 3000); await cameraSettled(page); const openCover = await largestCoverage(page);
     const home = await poseAtHomeWorld(page); await cameraSettled(page);
-    const cover = await largestCoverage(page); const matched = await frames(page, 3000);
+    const cover = await largestCoverage(page); const matched = await frames(page, 3000); const matchedScene = await sceneAt(page);
     if (size === 180) { matched180 = matched; cover180 = cover.frac; }
 
     // Map open: a click on the radial's map button to the first drawn frame (synchronous in the handler).
@@ -153,12 +170,15 @@ for (const size of SIZES) {
     // system the first sample saw. Return to the home system first so the before/after comparison measures leaks, not the scene.
     // The sample is taken at the matched home-world pose with the camera settled, like the pre-soak `matched` sample it is gated against
     // (ISL-77 ruling): the opening view and a fresh load's camera lean differ in covered pixels, which software GL pays for per frame.
+    // It also follows the pre-soak schedule after the load (SETTLE_AFTER_LOAD_MS, a 3 s opening-view sample, two settles), so the first
+    // ambient spawn and the fresh scene's warm-up fall before the window at both ends, as they did before the soak.
     await page.evaluate(home => { const g = (window as any).__game; const P = g.P(); const prev = P.sys; P.sys = home; P.pos = null; g.systemDetail(home); g.world.load(home, prev); g.world.render(0.016); }, homeSys);
-    await page.waitForTimeout(800);
+    await page.waitForTimeout(SETTLE_AFTER_LOAD_MS);
+    const idleAfterOpen = await frames(page, 3000); await cameraSettled(page);
     await poseAtHomeWorld(page); await cameraSettled(page);
-    const coverAfter = await largestCoverage(page); const idleAfter = await frames(page, 3000);
+    const coverAfter = await largestCoverage(page); const idleAfter = await frames(page, 3000); const afterScene = await sceneAt(page);
     const gpu = await page.evaluate(() => { const c = (window as any).__game.world.gpuCounts(); return { geometries: c.geometries, textures: c.textures }; });
-    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n }, afterSoak: { coverage: coverAfter, idleFrameMsMean: idleAfter.mean, idleFrameMsP95: idleAfter.p95, idleFrames: idleAfter.n }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu, plot };
+    const row = { size, newGameMs, mapOpenMs: Math.round(mapMs * 10) / 10, ...zoom, idleFrameMsMean: idle.mean, idleFrameMsP95: idle.p95, idleFrames: idle.n, openCoverage: openCover, matched: { home, coverage: cover, idleFrameMsMean: matched.mean, idleFrameMsP95: matched.p95, idleFrames: matched.n, scene: matchedScene }, afterSoak: { coverage: coverAfter, idleFrameMsMean: idleAfter.mean, idleFrameMsP95: idleAfter.p95, idleFrames: idleAfter.n, scene: afterScene, openView: { idleFrameMsMean: idleAfterOpen.mean, idleFrameMsP95: idleAfterOpen.p95, idleFrames: idleAfterOpen.n } }, idleFrameAfterSoakP95: idleAfter.p95, heapMB: { beforeNewGame: heap0, playing: heapPlay, soakStart: heapBefore, soakEnd: heapAfter }, samples, soak, gpu, plot };
     console.log('PERF ' + JSON.stringify(row));
     expect(errors).toEqual([]);
     // Budgets (design 11.1 sets GPU memory <= 150 MB and 60 fps; it gives no JS heap or map-open figure, so these are this task's own
@@ -184,9 +204,11 @@ for (const size of SIZES) {
     expect(cover.frac, 'largest body screen coverage at the matched pose').toBeGreaterThan(0.2);
     if (size !== 180 && matched180.n > 0) expect(Math.abs(cover.frac - cover180), 'largest body coverage, matched pose, vs the 180 run').toBeLessThanOrEqual(0.1);
     if (size !== 180 && matched.n >= 20 && matched180.n >= 20) expect(matched.p95, 'idle frame p95 vs the 180 baseline').toBeLessThan(matched180.p95 * 1.25 + 8);
-    // Soak degradation: the same matched pose before and after. Only the baseline needs 20 frames in its window: a runner that could
-    // render 20 before the soak and cannot after is exactly what this gate is for, so the after-sample never excuses itself by being slow
-    // (the old `idleAfter.n >= 20` guard passed every run whose post-soak frames were the slowest).
+    // Soak degradation: the same matched pose, the same schedule after the load, before and after. Only the baseline needs 20 frames in its
+    // window: a runner that could render 20 before the soak and cannot after is exactly what this gate is for, so the after-sample never
+    // excuses itself by being slow (the old `idleAfter.n >= 20` guard passed every run whose post-soak frames were the slowest).
+    // Frame intervals on this runner are whole vsyncs (16.7 ms steps), so at a 33 ms baseline the margin is below one step: the two
+    // samples must really be alike, which is what the schedule above and the `scene` fields in PERF are for.
     if (matched.n >= 20) {
       expect(Math.abs(coverAfter.frac - cover.frac), 'largest body coverage after the soak, matched pose, vs before').toBeLessThanOrEqual(0.1);
       expect(idleAfter.p95, 'idle frame p95 after the soak vs before, matched pose').toBeLessThan(matched.p95 * 1.25 + 8);
