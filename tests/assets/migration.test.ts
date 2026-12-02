@@ -7,13 +7,14 @@ import { assetsDefaults } from '../../src/sim/game/holdings';
 import { docked, hireRole } from './helpers';
 import { buyShipParked, parkedShipQuote, unfitToStorage, storeAt } from '../../src/sim/game/assets';
 import { dayAt } from '../../src/sim/clock';
+import { PROPERTY } from '../../src/content/data/volumes';
 import { SHIP } from '../../src/content/tables';
 
 const v1 = () => JSON.parse(readFileSync('tests/fixtures/save-v1.json', 'utf8'));
 const roundtrip = () => JSON.parse(JSON.stringify(P));
 
 describe('save v8 (now v9): assets section', () => {
-  it('is save version 9 with one migration per step', () => { expect(SAVE_VERSION).toBe(11); expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); });
+  it('is save version 13 with one migration per step', () => { expect(SAVE_VERSION).toBe(13); expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); });
   it('a v1 save (from before the M3 tutorial) loads and gets empty assets', () => {
     const p = migrateSave(v1())!; expect(p.v).toBe(SAVE_VERSION); expect(p.assets).toEqual(assetsDefaults(dayAt(p.gclock.epoch, p.gclock.seen))); expect(p.credits).toBe(8450);
   });
@@ -46,12 +47,14 @@ describe('save v8 (now v9): assets section', () => {
   it('sanitises a hostile assets section instead of trusting it', () => {
     const site = docked(); storeAt(site.id);
     const bad = roundtrip(); bad.assets = {
-      nextId: 'x', storage: { [site.id]: { mods: ['nope', 'pulse1'], cargo: { food: -3, bogus: 5, ferrous: 2.9 }, owed: -4 }, 'zz': { mods: ['pulse1'] } },
+      nextId: 'x', storage: { [site.id]: { mods: ['nope', 'pulse1'], cargo: { food: -3, bogus: 5, ferrous: 2.9 }, owed: -4, lots: [{ id: 'l5', kind: 'warehouse', m3: 9e9, paid: 9e12 }, { id: 'x', kind: 'hangar' }, { id: 'l6', kind: 'castle' }], place: { 'c:ferrous': { lot: 'l9', x: 'a', y: 2 }, 'm:nope': { x: 1 }, 'c:food': { lot: 'l5', x: 1, y: 2, z: 3, rot: 4 } } }, 'zz': { mods: ['pulse1'] } },
       ships: [{ id: 's1', ship: 'nope', site: site.id, sys: 0, mods: ['pulse1'] }, { id: 's2', ship: 'skiff', site: site.id, sys: site.sysId, mods: ['pulse1', 'bad'], captain: 'ghost', role: 'hauler', job: { role: 'hauler', sys: 0, next: 5 } }],
       crew: [{ id: 'c1', name: '<b>Ann</b>', role: 'pilot', skill: 99, ship: 'missing', traits: ['gifted', 'x'] }, { id: 'c2', role: 'wizard' }],
     };
     const a = migrateSave(bad)!.assets;
-    expect(a.nextId).toBe(1); expect(a.storage[site.id].mods).toEqual(['pulse1']); expect(a.storage[site.id].cargo).toEqual({ ferrous: 2 }); expect(a.storage[site.id].owed).toBe(0); expect(a.storage.zz).toBeUndefined();
+    expect(a.storage[site.id].mods).toEqual(['pulse1']); expect(a.storage[site.id].cargo).toEqual({ ferrous: 2 }); expect(a.storage[site.id].owed).toBeUndefined();
+    expect(a.storage[site.id].lots).toEqual([{ id: 'l5', kind: 'warehouse', m3: PROPERTY.warehouse.m3, paid: PROPERTY.warehouse.m3 * PROPERTY.warehouse.perM3 * 2.5 }]); expect(a.nextId).toBe(6);
+    expect(a.storage[site.id].place).toEqual({ 'c:ferrous': { lot: null, x: 0, y: 2, z: 0, rot: 0 }, 'c:food': { lot: 'l5', x: 1, y: 2, z: 3, rot: 4 } }); expect(a.storage.zz).toBeUndefined();
     expect(a.ships).toHaveLength(1); expect(a.ships[0].mods).toEqual(['pulse1']); expect(a.ships[0].captain).toBeNull(); expect(a.ships[0].job).toBeNull(); expect(a.ships[0].role).toBeNull();
     expect(a.crew).toHaveLength(1); expect(a.crew[0].skill).toBe(10); expect(a.crew[0].ship).toBeNull(); expect(a.crew[0].traits).toEqual(['gifted']); expect(a.crew[0].name).not.toMatch(/[<>]/);
   });

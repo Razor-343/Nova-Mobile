@@ -8,8 +8,9 @@ import { rangeText, type ContactView, type LivePos } from '../sim/game/sensors';
 import { livePos } from '../sim/game/sensorObjects';
 import type { Arena } from '../sim/game/arena';
 import { P } from '../sim/game/state';
-import { edgePoint, avoidRects, offscreen, EdgeSmoother, type Rect } from '../render/hudmath';
+import { edgePoint, offscreen, spreadOnEdge, EdgeSmoother, type Rect } from '../render/hudmath';
 import { css, txt, cls, attr, el } from './dom';
+import { hudBlocks, registerWindow, requestLayout } from './layout/manager';
 
 const MARKERS = 24, ROWS = 24;
 let w: World;
@@ -52,6 +53,7 @@ export function initContactsHud(world: World): void {
   const fil = el('div', 'cf', '', list);
   for (const f of FILTERS) { const c = el('button', 'chip', FILTER_LABEL[f], fil); c.type = 'button'; c.dataset.f = f; c.setAttribute('aria-pressed', 'true'); chips.push(c); }
   listBody = el('div', 'cb', '', list);
+  registerWindow({ id: 'contacts', title: 'Contacts', root: list, titleBar: head, body: listBody, closeBtn: x, size: { w: 300, h: 340 }, anchor: 'tl', floorW: 236, rowH: 44, minRows: 2, onClose: () => setList(false) });
   for (let i = 0; i < ROWS; i++) {
     const r = el('button', 'crow', '', listBody); r.type = 'button'; r.style.display = 'none';
     r.innerHTML = `${icon('c-unknown', 'ic')}<span class="cn"><b></b><small></small></span><span class="cs"></span><span class="cg" data-go="1">Go</span>`; rows.push(r);
@@ -85,6 +87,7 @@ export function pingNow(): void {
 export function setList(on: boolean): void {
   open = on; list.hidden = !on; attr(contBtn, 'aria-expanded', String(on)); contBtn.classList.toggle('on', on);
   if (on) updateList();
+  requestLayout();
 }
 export const listOpen = (): boolean => open;
 
@@ -96,12 +99,12 @@ export function pick(id: string, go: boolean): void {
 
 // ---------------------------------------------------------------- per frame
 
+const LABEL_MAX = 112;
+const LABEL_CHARS = 22; // the label is cut here in text, not by CSS clipping, so the marker never scrolls horizontally
 const ICON_OF = (v: ContactView) => GLYPH[v.filter] ?? GLYPH.unknown;
-let blocks: Rect[] = [], blocksAt = 0;
-function measure(): void {
-  if (performance.now() - blocksAt < 1000) return; blocksAt = performance.now();
-  blocks = ['lcol', 'radar', 'btns', 'tgt', 'navbox'].map(id => document.getElementById(id)?.getBoundingClientRect()).filter((r): r is DOMRect => !!r && r.width > 0).map(r => ({ l: r.left - 4, t: r.top - 4, r: r.right + 4, b: r.bottom + 4 }));
-}
+let blocks: Rect[] = [];
+/** Everything the layout system has placed, grown by half a marker so an edge marker never touches the HUD. */
+function measure(): void { blocks = hudBlocks(17); }
 
 export function updateContactsHud(inset: { l: number; t: number; r: number; b: number }): void {
   const a = w.arena, p = w.player, s = a.sensors, W = window.innerWidth, H = window.innerHeight;
@@ -114,11 +117,19 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
   css(pingBtn.querySelector('.cd') as HTMLElement, 'height', (Math.min(1, cd) * 100).toFixed(0) + '%');
   cls(pingBtn, 'wait', s.cooldown > 0); cls(pingBtn, 'ringing', s.sweepR >= 0);
   txt($('k-cont-n'), frameViews.length ? String(Math.min(99, frameViews.length)) : '');
-  const ps = w.project(p.x, 0, p.z); if (ps) css(pulse, 'transform', `translate(${ps.x.toFixed(0)}px,${ps.y.toFixed(0)}px)`);
+  const ps = w.project(p.x, 0, p.z); if (ps) { pulse.style.setProperty('--px', ps.x.toFixed(0) + 'px'); pulse.style.setProperty('--py', ps.y.toFixed(0) + 'px'); }
   measure();
   const area: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
   const nav = a.nav, tgt = a.target;
-  let used = 0; edgeSmooth.begin();
+  let used = 0; const edgeSpots: { x: number; y: number }[] = [], edgePlaced: { x: number; y: number }[] = []; // off-screen markers already placed this frame
+  // Edge markers also keep clear of the on-screen markers (a labelled one is up to LABEL_MAX wide; only the nearest few carry a label). Conservative: every eligible on-screen contact reserves label width.
+  const edgeBlocks: Rect[] = blocks.slice();
+  frameViews.forEach(v => {
+    const q = w.project(v.x, 0, v.z); if (!q || offscreen(q, W, H, inset) || blocks.some(b => q.x >= b.l && q.x <= b.r && q.y >= b.t && q.y <= b.b)) return;
+    const hw = LABEL_MAX / 2 + 17; // `used` (which gates the label) can be below the view index when earlier contacts are skipped, so reserve label width for every eligible on-screen contact
+    edgeBlocks.push({ l: q.x - hw, r: q.x + hw, t: q.y - 15 - 17, b: q.y + 22 + 17 });
+  });
+  edgeSmooth.begin();
   for (const v of frameViews) {
     if (used >= MARKERS) break;
     const m = marks[used];
@@ -127,21 +138,30 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
     const keep = !off || v.mission || (nav && nav.x === v.x && nav.z === v.z) || (tgt && 'id' in tgt && v.shipId === (tgt as { id: number }).id) || used < 5;
     if (!keep) continue;
     let x: number, y: number, ang = 0;
-    if (!off && s2) { x = s2.x; y = s2.y; }
+    if (!off && s2) { x = s2.x; y = s2.y; if (blocks.some(b => x >= b.l && x <= b.r && y >= b.t && y <= b.b)) continue; /* behind a HUD panel: the list shows it; a marker over a panel would overlap it */ }
     else {
       const c = w.project(p.x, 0, p.z); const q = w.project(p.x + (v.x - p.x) * 1e-3, 0, p.z + (v.z - p.z) * 1e-3);
       const dx = s2 ? s2.x - W / 2 : q && c ? q.x - c.x : v.x - p.x, dy = s2 ? s2.y - H / 2 : q && c ? q.y - c.y : v.z - p.z;
-      const e = edgePoint(dx, dy, W, H, inset); const r = avoidRects(e, blocks, area); x = r.x; y = r.y; ang = e.angle;
+      const e = edgePoint(dx, dy, W, H, inset); const tg = Math.abs(Math.cos(e.angle)) > Math.abs(Math.sin(e.angle)) ? { x: 0, y: 1 } : { x: 1, y: 0 };
+      const f = spreadOnEdge(e, tg, edgeSpots, edgeBlocks, area); if (!f) continue; /* the whole edge is covered by HUD: leave this marker out rather than overlap */ x = f.x; y = f.y; ang = e.angle; edgeSpots.push(f); // fanned out along the edge, clear of the HUD
     }
-    const sm = edgeSmooth.apply(v.id, x, y, off, ease); x = sm.x; y = sm.y;
-    css(m, 'transform', `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`); css(m, 'display', 'flex');
+    const sm = edgeSmooth.apply(v.id, x, y, off, ease);
+    // Easing must never carry a marker across a HUD block: if the eased point is inside one, snap to the placed (clear) point.
+    if (sm.x !== x || sm.y !== y) { const ex = sm.x, ey = sm.y; if (!(off ? edgeBlocks : blocks).some(b => ex >= b.l && ex <= b.r && ey >= b.t && ey <= b.b) && !(off && edgePlaced.some(q => Math.abs(q.x - ex) < 31 && Math.abs(q.y - ey) < 31))) { x = ex; y = ey; } else { sm.x = x; sm.y = y; } }
+    // Labels: icon-only for system bodies (their own labels exist), for the crowd and for edge arrows; name and range for the nearest few on screen.
+    const lab = m.lastElementChild as HTMLElement;
+    const text = off ? '' : used < 6 || v.mission ? (v.resolved ? `${v.bodyIdx !== undefined && !v.mission ? '' : v.label + ' '}${rangeText(v)}` : `? ${rangeText(v)} ${v.signalPct}%`) : '';
+    txt(lab, text.length > LABEL_CHARS ? `${text.slice(0, LABEL_CHARS - 1)}…` : text);
+    // The label is part of the marker's box (centred under the icon), so keep the whole box inside the screen.
+    const half = Math.max(15, Math.min(LABEL_MAX / 2, Math.min(text.length, LABEL_CHARS) * 3 + 3));
+    x = Math.min(Math.max(x, half), W - half);
+    if (off && edgeBlocks.some(b => x >= b.l && x <= b.r && y >= b.t && y <= b.b)) continue; // the label clamp pushed it into a HUD block
+    if (off) edgePlaced.push({ x, y });
+    css(m, 'transform', `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-15px)`); css(m, 'display', 'flex');
     m.dataset.id = v.id; cls(m, 'off', off); cls(m, 'mis', v.mission); cls(m, 'hos', v.hostile); cls(m, 'unk', !v.resolved);
     cls(m, 'sel', (!!nav && nav.x === v.x && nav.z === v.z) || (!!tgt && 'id' in tgt && v.shipId === (tgt as { id: number }).id));
     const g = ICON_OF(v); const use = m.querySelector('use') as SVGUseElement; attr(use, 'href', `#i-${g}`);
     css(m.firstElementChild as unknown as HTMLElement, 'transform', off ? `rotate(${(ang + Math.PI / 2).toFixed(2)}rad)` : '');
-    // Labels: icon-only for system bodies (their own labels exist) and for the crowd; name and range for the nearest few.
-    const lab = m.lastElementChild as HTMLElement;
-    txt(lab, used < 6 || v.mission ? (v.resolved ? `${v.bodyIdx !== undefined && !v.mission ? '' : v.label + ' '}${rangeText(v)}` : `? ${rangeText(v)} ${v.signalPct}%`) : '');
     attr(m, 'aria-label', `${v.label}, ${rangeText(v)}`);
     used++;
   }

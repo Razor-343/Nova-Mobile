@@ -12,7 +12,7 @@
 // Nothing here is stored in a save: the galaxy diff (P.diff) stays the only record of what the player changed.
 import { RNG, hashStr, makeName } from '../../core/util';
 import { ARM_NAMES, LY_PER_UNIT, armIndexAt, densityAt, galaxyLight, homePoint, shapeFor, type GalaxyLight, type GalaxyShape } from './galaxyShape';
-import { uniqueBaseName, uniqueSystemName } from './galaxyNames';
+import { idOfUniqueName, uniqueBaseName, uniqueSystemName } from './galaxyNames';
 export { LY_PER_UNIT, unitsToLy } from './galaxyShape';
 import { FACTION, GALAXY_SEED, registerMinors } from '../../content/tables';
 import type { Sys } from './galaxy';
@@ -307,6 +307,13 @@ function sysNames(): string[] {
 
 /** Unique name of a system. Legacy sizes read the table above; real-shaped sizes compute it from the id alone (galaxyNames.ts). */
 export const systemName = (id: number): string => isRealShape(size) ? uniqueSystemName(`${GALAXY_SEED}|${size}|name`, id) : sysNames()[id];
+
+/** Id of the system called exactly `name` (any case), or null. At the real-shaped sizes the name is inverted from the id space; below them the name table is searched. Never generates a sector. */
+export function systemIdOfName(name: string): number | null {
+  const key = `${GALAXY_SEED}|${size}|name`, want = name.trim().toLowerCase();
+  if (isRealShape(size)) { const id = idOfUniqueName(key, name); return id !== null && id < idLimit() ? id : null; }
+  const i = sysNames().findIndex(n => n.toLowerCase() === want); return i >= 0 ? i : null;
+}
 
 // ---------------------------------------------------------------- layout (positions, stars)
 

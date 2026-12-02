@@ -16,6 +16,7 @@ async function dockWith(page: Page, service: string) {
   await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.kind === 'body' && c.label === 'DOCK'; });
   await page.locator('#k-ctx').click();
   await expect(page.locator('#overlay button[data-a="depart"]')).toBeVisible();
+  return id as string;
 }
 const tab = (page: Page, name: string) => page.locator(`#overlay [data-a="tab"][data-v="${name}"]`).click();
 
@@ -53,5 +54,26 @@ test('crew tab: hire, board and see the crew in the assets window', async ({ pag
   await page.locator('#overlay [data-a="mtab"][data-v="assets"]').click();
   await page.locator('#overlay [data-a="akind"][data-v="crew"]').click();
   await expect(page.locator('#overlay .asset .row').first()).toContainText('aboard');
+  expect(errors).toEqual([]);
+});
+
+test('storage is by volume: the free 1,000 m³ fills, then buying a hangar lot makes room', async ({ page }, info) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+  await start(page); const siteId = await dockWith(page, 'outfit');
+  await page.evaluate(() => { const P = (window as any).__game.P(); P.credits = 1e7; P.cargo = { food: 900 }; });
+  await tab(page, 'outfit'); await tab(page, 'storage'); // re-render after seeding so the buttons reflect the new cargo
+  const stored = () => page.evaluate((id) => (window as any).__game.P().assets.storage[id]?.cargo?.food ?? 0, siteId);
+  await expect(page.locator('#overlay')).toContainText('1,000');
+  await page.locator('#overlay button[data-a="sstash"]').first().click();
+  const first = await stored();
+  expect(first).toBeGreaterThan(0); expect(first).toBeLessThan(900); // 900 t of food is more than 1,000 m³
+  expect(await page.evaluate(() => (window as any).__game.P().cargo.food)).toBe(900 - first);
+  const credits = await page.evaluate(() => (window as any).__game.P().credits);
+  await page.locator('#overlay button[data-a="slotbuy"][data-v="hangar"]').click();
+  expect(await page.evaluate(() => (window as any).__game.P().credits)).toBeLessThan(credits);
+  expect(await page.evaluate((id) => (window as any).__game.P().assets.storage[id].lots.length, siteId)).toBe(1);
+  await page.locator('#overlay button[data-a="sstash"]').first().click();
+  expect(await stored()).toBe(900);
+  await page.screenshot({ path: info.outputPath('storage-lot.png') });
   expect(errors).toEqual([]);
 });

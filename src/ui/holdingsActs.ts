@@ -1,12 +1,13 @@
 // Button actions for the storage, crew and assets panels (ISL-55). Registered into panels.ts's action table by initHoldingsActs,
 // so those files only format markup and the transactions stay in sim/game/assets.ts.
+import { PROPERTY, type PropertyKind } from '../content/data/volumes';
 import { Site } from '../sim/game/galaxy';
 import { P } from '../sim/game/state';
 import { FleetRole } from '../sim/game/holdings';
 import { moduleCost, sellModule } from '../sim/game/economy';
 import {
   Result, assignCaptain, boardCrew, buyCommodityToStorage, buyModuleToStorage, buyShipParked, crewCandidates, dismissCrew, fetchCargo, fitFromStorage, hireCrew,
-  leaveShip, parkedShipQuote, releaseEscort, releaseImpound, removeCaptain, repairOwnedShip, sellOwnedShip, sellStoredModule, setFleetRole, stashCargo, stopJob, switchShip, unfitToStorage,
+  leaveShip, parkedShipQuote, releaseEscort, buyLot, sellLot, removeCaptain, repairOwnedShip, sellOwnedShip, sellStoredModule, setFleetRole, stashCargo, stopJob, switchShip, unfitToStorage,
 } from '../sim/game/assets';
 import { SHIP, MODULE } from '../content/tables';
 import { sellItem } from '../sim/game/jobs';
@@ -41,7 +42,8 @@ export function initHoldingsActs(acts: Record<string, (arg: string) => void>, c:
   acts.sfetch = v => { const [id, q] = v.split('|'); run(fetchCargo(c.site(), id, +q)); };
   acts.sbuy = v => { const [id, q] = v.split('|'); run(buyCommodityToStorage(c.site(), id, +q)); };
   acts.sellitem = v => { const [id, q] = v.split('|'); run(sellItem(id, +q)); };
-  acts.simpound = () => run(releaseImpound(c.site().id));
+  acts.slotbuy = k => { if (k in PROPERTY) run(buyLot(c.site(), k as PropertyKind)); };
+  acts.slotsell = id => run(sellLot(c.site(), id));
   acts.sswitch = id => run(switchShip(c.site(), id), c.refit);
   acts.srepair = id => run(repairOwnedShip(c.site(), id));
   acts.ssellship = id => {
