@@ -11,6 +11,7 @@ import { P } from '../sim/game/state';
 import { edgePoint, offscreen, spreadOnEdge, EdgeSmoother, type Rect } from '../render/hudmath';
 import { css, txt, cls, attr, el } from './dom';
 import { hudBlocks, registerWindow, requestLayout } from './layout/manager';
+import { RETICLE_R } from './reticle';
 
 const MARKERS = 24, ROWS = 24;
 let w: World;
@@ -103,8 +104,11 @@ const LABEL_MAX = 112;
 const LABEL_CHARS = 22; // the label is cut here in text, not by CSS clipping, so the marker never scrolls horizontally
 const ICON_OF = (v: ContactView) => GLYPH[v.filter] ?? GLYPH.unknown;
 let blocks: Rect[] = [];
-/** Everything the layout system has placed, grown by half a marker so an edge marker never touches the HUD. */
-function measure(): void { blocks = hudBlocks(17); }
+/** Everything the layout system has placed, grown by half a marker so an edge marker never touches the HUD, plus the player's reticle ring (world-anchored, so not a layout block). */
+function measure(ship: { x: number; y: number } | null): void {
+  blocks = hudBlocks(17);
+  if (ship) { const r = RETICLE_R + 15; blocks.push({ l: ship.x - r, t: ship.y - r, r: ship.x + r, b: ship.y + r }); }
+}
 
 export function updateContactsHud(inset: { l: number; t: number; r: number; b: number }): void {
   const a = w.arena, p = w.player, s = a.sensors, W = window.innerWidth, H = window.innerHeight;
@@ -118,7 +122,7 @@ export function updateContactsHud(inset: { l: number; t: number; r: number; b: n
   cls(pingBtn, 'wait', s.cooldown > 0); cls(pingBtn, 'ringing', s.sweepR >= 0);
   txt($('k-cont-n'), frameViews.length ? String(Math.min(99, frameViews.length)) : '');
   const ps = w.project(p.x, 0, p.z); if (ps) { pulse.style.setProperty('--px', ps.x.toFixed(0) + 'px'); pulse.style.setProperty('--py', ps.y.toFixed(0) + 'px'); }
-  measure();
+  measure(ps);
   const area: Rect = { l: inset.l, t: inset.t, r: W - inset.r, b: H - inset.b };
   const nav = a.nav, tgt = a.target;
   let used = 0; const edgeSpots: { x: number; y: number }[] = [], edgePlaced: { x: number; y: number }[] = []; // off-screen markers already placed this frame

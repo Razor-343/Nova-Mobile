@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { FixedItem, FloatItem, LayoutInput, WindowItem, computeLayout, isPhone, overlaps, sideWidth, usableArea } from '../../../src/ui/layout/engine';
+import { FixedItem, FloatItem, LayoutInput, WindowItem, computeLayout, computeLayoutSoft, isPhone, overlaps, sideWidth, usableArea } from '../../../src/ui/layout/engine';
 import { Rect, rectOf } from '../../../src/ui/layout/geometry';
 
 // ISL-143: phone density. One panel is open (the others are closed by the manager); the radar is hidden and the button rails are one dock button.
@@ -66,5 +66,15 @@ describe('phone density (ISL-143)', () => {
   it('the toast lane shrinks to fit beside the side sheet instead of vanishing', () => {
     const { res } = run(844, 390, [win('contacts', 'side', 390, 844)]);
     expect(res.hidden).not.toContain('toasts');
+  });
+  it('the reticle ring and target bracket never squeeze a portrait sheet below half height; the floaters give way instead', () => {
+    for (const [, w, h] of PHONES.filter(([, w, h]) => h > w)) {
+      const input: LayoutInput = { viewport: { w, h, inset: { l: 0, t: 0, r: 0, b: 0 } }, fixed: fixedFor(w, h), floats: floats(w), windows: [win('contacts', 'sheet', h, w)], phone: true };
+      // the ring sits in the lower half, where the sheet is
+      const ring: FixedItem[] = [{ id: 'reticle', rect: rectOf(w / 2 - 36, h * 0.62, 72, 72) }, { id: 'bracket', rect: rectOf(w / 2 + 40, h * 0.7, 50, 50) }];
+      const sheet = computeLayoutSoft(input, ring).placed.contacts;
+      expect(sheet.h).toBeGreaterThanOrEqual(Math.round(h * 0.5) - 1);
+      expect(sheet.w).toBeGreaterThanOrEqual(w - 20);
+    }
   });
 });

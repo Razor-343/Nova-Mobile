@@ -30,7 +30,9 @@ export interface WindowItem {
 }
 export interface LayoutInput { viewport: Viewport; margin?: number; gap?: number; fixed: FixedItem[]; floats: FloatItem[]; windows: WindowItem[];
   /** Phone: the open panel is placed before every floater (ISL-143), so the HUD makes room for it and not the other way round. */
-  phone?: boolean; }
+  phone?: boolean;
+  /** Phone: world-anchored obstacles (reticle ring, target bracket). The panel is placed before they are reserved, so it keeps its full sheet size; only the floaters give way to them. */
+  soft?: FixedItem[]; }
 export interface Placed extends Placement { id: string; }
 export interface LayoutResult { bounds: Rect; placed: Record<string, Placed>; /** Ids that could not be placed at all (no free gap): the caller hides them. */ hidden: string[]; }
 
@@ -67,7 +69,7 @@ export function computeLayout(input: LayoutInput): LayoutResult {
     put(f.id, placeIn(sizes, s => { if (f.at) return f.at; const a = anchorPoint(f.anchor, s.w, s.h, bounds); return { x: a.x + (f.dx ?? 0), y: a.y + (f.dy ?? 0) }; }, bounds, obstacles));
   };
   const placeWindows = () => { for (const w of [...input.windows].sort((a, b) => b.front - a.front)) put(w.id, placeWindow(w, bounds, obstacles)); };
-  if (input.phone) placeWindows();
+  if (input.phone) { placeWindows(); for (const o of input.soft ?? []) obstacles.push({ l: o.rect.l - gap, t: o.rect.t - gap, r: o.rect.r + gap, b: o.rect.b + gap }); }
   for (const f of input.floats) if (!f.late) placeFloat(f);
   if (!input.phone) placeWindows();
   for (const f of input.floats) if (f.late) placeFloat(f);
@@ -91,7 +93,8 @@ export function computeLayoutSoft(input: LayoutInput, obstacles: readonly FixedI
   const lost = (r: LayoutResult) => r.hidden.filter(id => id !== TOAST_LANE).length;
   const ring = obstacles.filter(o => o.id === 'reticle');
   for (const tier of ring.length && ring.length < obstacles.length ? [obstacles, ring] : [obstacles]) {
-    const res = computeLayout({ ...input, fixed: [...input.fixed, ...tier] });
+    // Phone: the sheet is placed first and never squeezed by the world-anchored ring or bracket (the combat camera steers them clear of it instead).
+    const res = computeLayout(input.phone ? { ...input, soft: tier } : { ...input, fixed: [...input.fixed, ...tier] });
     if (lost(res) <= lost(base)) return res;
   }
   return base;
