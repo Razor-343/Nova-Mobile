@@ -415,9 +415,9 @@ export class World {
     this.lead[0] += (tlx - this.lead[0]) * ll; this.lead[1] += (tlz - this.lead[1]) * ll;
     // Combat framing owns the centre while it is on: the lean toward a world (always near on the real layout) fades out like the lead.
     const f0 = this.frameF, lw = this.lean[0] * (1 - f0);
-    // Sheet open and no combat framing: slide the view so the ship's screen point lands at the middle of the free rect.
+    // Portrait sheet open (it covers the middle of the screen) and no combat framing: slide the view so the ship's screen point lands at the middle of the free rect.
     let pox = 0, poz = 0;
-    if (this.panelOpen && this.safeRect && f0 < 0.99) {
+    if (this.panelOpen && this.safeRect && f0 < 0.99 && window.innerHeight > window.innerWidth) {
       const s = this.safeRect, q = groundCam(ix, iz, this.camHNow, this.fov, window.innerWidth, window.innerHeight).unproject((s.l + s.r) / 2, (s.t + s.b) / 2);
       if (q) { pox = ix - q.x; poz = iz - q.z; }
     }
