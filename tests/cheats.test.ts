@@ -15,6 +15,8 @@ import { story } from '../src/sim/game/storyContent';
 import { godMode, infiniteFuel, mapRevealed } from '../src/sim/game/devFlags';
 import * as C from '../src/sim/game/cheats';
 import { APP_VERSION } from '../src/core/version';
+import { contactsIn, isInvestigated } from '../src/sim/game/exploration';
+import { quote, depart } from '../src/sim/game/interstellar';
 import { Arena } from '../src/sim/game/arena';
 
 const T0 = 1_800_000_000_000;
@@ -195,11 +197,27 @@ describe('story', () => {
     expect(C.startChainNow(c.id).ok).toBe(true); expect(P.story.chains[c.id]).toBeTruthy(); expect(P.story.seen).not.toContain(c.id);
     expect(C.startChainNow('nope').ok).toBe(false);
   });
-  it('starts an anomaly: marks the nearest one detected and moves there', () => {
-    const want = C.catalogue().anomalies.find(a => C.findAnomaly(a.id))!; expect(want).toBeTruthy();
-    const f = C.findAnomaly(want.id)!; const r = C.startAnomaly(want.id); expect(r.ok).toBe(true);
-    expect(P.sys).toBe(f.sys); expect(P.looted['xp:seen:' + f.contact]).toBe(1);
+  it('starts every catalogue anomaly in the current system, replaying one already investigated', () => {
+    const list = C.catalogue().anomalies; expect(list.length).toBeGreaterThan(0);
+    for (const a of list) {
+      const r = C.startAnomaly(a.id); expect(r.ok, a.id).toBe(true);
+      const c = contactsIn(P.sys).find(x => x.def.id === a.id)!; expect(c, a.id).toBeTruthy();
+      expect(P.looted['xp:seen:' + c.id]).toBe(1); expect(isInvestigated(c.id)).toBe(false);
+      P.looted['xp:done:' + c.id] = gameDay(); expect(isInvestigated(c.id)).toBe(true);
+      expect(C.startAnomaly(a.id).ok).toBe(true); expect(isInvestigated(c.id)).toBe(false);   // replayed
+    }
     expect(C.startAnomaly('nope').ok).toBe(false);
+  });
+  it('infinite fuel lets an interstellar trip cost more than a full tank, and does not drain it', () => {
+    C.setInfiniteFuel(false); P.fuel = computeStats(SHIP[P.ship], P.mods).fuelMax;
+    const tank = P.fuel; let far: number | null = null, cost = 0;
+    for (const s of galaxy()) { if (s.id === P.sys) continue; const q = quote('supercruise', { k: 'sys', id: s.id }, 'interstellar'); if (q.fuel > tank) { far = s.id; cost = q.fuel; break; } }
+    expect(far, 'a trip dearer than one tank').not.toBeNull();
+    const to = { k: 'sys', id: far! } as const;
+    expect(quote('supercruise', to, 'interstellar').why).toMatch(/Needs .* fuel/);
+    C.setInfiniteFuel(true); P.fuel = 0;
+    const q = quote('supercruise', to, 'interstellar'); expect(q.why).not.toMatch(/Needs .* fuel/); expect(cost).toBeGreaterThan(tank);
+    P.credits = 1e9; expect(depart(q).ok).toBe(true); expect(P.fuel).toBe(0);
   });
   it('lists every kind of thing the menu can offer', () => {
     const c = C.catalogue(); for (const k of Object.keys(c) as (keyof typeof c)[]) expect(c[k].length, k).toBeGreaterThan(0);

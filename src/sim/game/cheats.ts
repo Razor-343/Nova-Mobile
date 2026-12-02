@@ -19,7 +19,7 @@ import { storeAt } from './assets';
 import { allChains, story } from './storyContent';
 import { forceStart, forceObjective } from './campaign';
 import { forceChain } from './chains';
-import { contactsIn } from './exploration';
+import { injectContact } from './exploration';
 import { finish } from './missions';
 import { gameDay } from '../clock';
 import { DEV_FUEL, DEV_GOD, DEV_REVEAL } from './devFlags';
@@ -281,15 +281,11 @@ export function completeObjective(): CheatResult {
   if (m.deadline < gameDay()) m.deadline = gameDay() + 1;
   return ok(finish(m));
 }
-/** Where `defId`, an anomaly kind, is found: the nearest system (within a few jumps, so never a galaxy scan) that holds one. */
-export function findAnomaly(defId: string): { sys: number; contact: string } | null {
-  for (const id of around(8, 400)) { const c = contactsIn(id).find(x => x.def.id === defId); if (c) return { sys: id, contact: c.id }; }
-  return null;
-}
-/** Starts an anomaly: finds the nearest one of that kind, marks it detected and moves the pilot to its system. */
+/** Starts an anomaly: places a fresh one of that kind in the pilot's current system (no search, so it works anywhere, including dark
+ *  systems and at every galaxy size, and replays one already investigated), marks it detected so it shows on the scanner. */
 export function startAnomaly(defId: string): CheatResult {
   const g = gate(); if (g) return g;
-  const f = findAnomaly(defId); if (!f) return no('None within eight jumps. Teleport elsewhere and try again.');
-  P.looted['xp:seen:' + f.contact] = 1;
-  const r = teleport({ sys: f.sys }); return r.ok ? ok(`${r.msg} Anomaly ${f.contact} is on the scanner.`) : r;
+  const id = injectContact(P.sys, defId); if (!id) return no('Unknown anomaly.');
+  P.looted['xp:seen:' + id] = 1;
+  return ok(`Anomaly ${id} placed in ${galaxy()[P.sys]?.name ?? 'this system'} and on the scanner.`);
 }
