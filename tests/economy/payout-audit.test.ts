@@ -4,7 +4,9 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { newPlayer, P, shipValue, stats, jumpCostOf } from '../../src/sim/game/state';
 import { allSites, galaxy, systemDetail, hubStart } from '../../src/sim/game/galaxy';
 import { surveyValue, sellData, payLandingFee } from '../../src/sim/game/economy';
-import { insurancePremium, deathPayout } from '../../src/sim/game/insurance';
+import { insurancePremium, deathPayout, settleInsurance } from '../../src/sim/game/insurance';
+import { supercruisePlan, sublightPlan, quote, lyBetween, placeOf } from '../../src/sim/game/interstellar';
+import { SUPERCRUISE } from '../../src/content/data/interstellar';
 import { allChains } from '../../src/sim/game/storyContent';
 import { JOB_RECIPES } from '../../src/content/jobs';
 import { GALAXY_SIZES, LEGACY_SIZE, SECTOR_SYSTEMS, cellAt, homeSystemId, isRealShape, isScaled, sectorGrid, setGalaxySize } from '../../src/sim/game/galaxyScale';
@@ -51,7 +53,32 @@ describe('audit of every radius/distance-driven formula', () => {
       // fuel: a jump costs a flat fraction of a tank and a tank fill is flat per unit, whatever the distance between systems
       const st = stats(); const fill = Math.round(st.fuelMax * 85); const jump = jumpCostOf(st);
       expect(jump).toBeGreaterThan(0); expect(jump).toBeLessThan(st.fuelMax); expect(fill).toBeLessThanOrEqual(limit);
-      expect(insurancePremium()).toBeGreaterThan(0); expect(insurancePremium()).toBeLessThan(limit); expect(deathPayout()).toBeLessThanOrEqual(limit);
+      expect(insurancePremium()).toBeGreaterThan(0); expect(insurancePremium()).toBeLessThan(limit);
+      // insurance: an insured policy pays a positive amount, within the limit, and settling credits exactly that amount once
+      expect(deathPayout()).toBe(0); P.insured = true; const pay = deathPayout();
+      expect(pay).toBeGreaterThan(0); expect(pay).toBeLessThanOrEqual(shipValue()); // never above the (modded) ship it insures; nothing here reads galaxy size
+      P.credits = 100; expect(settleInsurance()).toBe(pay); expect(P.credits).toBe(100 + pay); expect(P.insured).toBe(false); expect(settleInsurance()).toBe(0);
+      // travel fuel scales with distance by design (no payout ceiling): sample real system-to-system distances at this galaxy size
+      const ids = sampleSystems(size, home, 120), here0 = placeOf({ k: 'sys', id: home })!;
+      const drive = { lhAccel: 1, lhBeta: 0.99, lhFlow: 0.6, lhBrake: 0.5 };
+      let nSc = 0, nSl = 0, minLy = Infinity, maxLy = 0, maxScFuel = 0, maxSlFuel = 0;
+      for (const id of ids) {
+        const there = placeOf({ k: 'sys', id }); if (!there || id === home) continue;
+        const ly = lyBetween(here0, there); if (!(ly > 0.01)) continue;
+        minLy = Math.min(minLy, ly); maxLy = Math.max(maxLy, ly);
+        const sc = supercruisePlan(ly)!; expect(Number.isFinite(sc.fuel) && sc.fuel > 0, `supercruise ${ly}`).toBe(true);
+        expect(sc.fuel).toBeCloseTo(SUPERCRUISE.fuelPerLy * ly, 6); expect(sc.legs).toBeGreaterThanOrEqual(Math.ceil(ly / SUPERCRUISE.maxLegLy - 1e-9));
+        expect(Number.isFinite(sc.travelMs) && sc.travelMs > 0).toBe(true); nSc++; maxScFuel = Math.max(maxScFuel, sc.fuel);
+        const sl = sublightPlan(ly, drive)!; expect(Number.isFinite(sl.fuel) && sl.fuel > 0, `sublight ${ly}`).toBe(true);
+        expect(Number.isFinite(sl.travelMs) && sl.travelMs > 0).toBe(true); nSl++; maxSlFuel = Math.max(maxSlFuel, sl.fuel);
+      }
+      expect(nSc).toBeGreaterThan(20); expect(nSl).toBe(nSc);
+      // affordability: a quote the tank cannot cover is refused with a reason, one it can cover is accepted on fuel grounds
+      const far = ids.map(id => ({ id, ly: lyBetween(here0, placeOf({ k: 'sys', id })!) })).filter(x => x.id !== home && x.ly > 0.01).sort((a, b) => b.ly - a.ly)[0];
+      P.deep = null; P.trip = null; P.fuel = 0; const dry = quote('supercruise', { k: 'sys', id: far.id }, 'interstellar');
+      expect(dry.fuel).toBeGreaterThan(0); expect(dry.ok).toBe(false); expect(dry.why).toMatch(/fuel/i);
+      P.fuel = dry.fuel + 1; const wet = quote('supercruise', { k: 'sys', id: far.id }, 'interstellar'); expect(wet.why).not.toMatch(/needs .* fuel/i);
+      console.log(`[ISL-139 audit] ${size} systems: ${nSc} trips ${minLy.toFixed(2)}-${maxLy.toFixed(1)} ly, supercruise fuel max ${maxScFuel.toFixed(1)}, sub-light fuel max ${maxSlFuel.toFixed(1)}, insured payout ${pay} cr`);
       console.log(`[ISL-139 audit] ${size} systems: ${sold} sellData sales (max ${maxSale} cr), ${sites} landing fees (max ${maxFee} cr), tank fill ${fill} cr, premium ${insurancePremium()} cr`);
       expect(sold).toBeGreaterThanOrEqual(2000);
     });
