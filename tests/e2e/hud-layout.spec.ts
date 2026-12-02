@@ -176,12 +176,14 @@ for (const vp of PHONES) for (const panel of PANELS) {
       let free = 0, n = 0;
       for (let x = 5; x < innerWidth; x += 10) for (let y = 5; y < innerHeight; y += 10) { n++; if (!cover.some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) free++; }
       const rr = document.querySelector(root)!.getBoundingClientRect();
-      return { open, small, game: free / n, panelH: rr.height, panelW: rr.width };
+      return { open, small, game: free / n, panelH: rr.height, panelW: rr.width, panelR: rr.right };
     }, { touch: TOUCH, root: panel.root });
     expect(m.open, 'one panel at a time').toEqual([panel.root === '#radial' ? '#menu.open #radial' : panel.root]);
     expect(m.small, 'touch targets under 44 px').toEqual([]);
     expect(m.game, 'share of the screen that still shows the game').toBeGreaterThanOrEqual(0.35);
-    if (panel.root !== '#radial' && vp.height > vp.width) expect(m.panelH).toBeGreaterThanOrEqual(vp.height * 0.5 - 1);
+    // Every panel, the radial menu included, is a sheet: portrait spans the width from half height up; landscape is a right-hand side sheet under half the width.
+    if (vp.height > vp.width) { expect(m.panelH).toBeGreaterThanOrEqual(vp.height * 0.5 - 1); expect(m.panelW).toBeGreaterThanOrEqual(vp.width - 20); }
+    else { expect(m.panelW).toBeLessThanOrEqual(vp.width * 0.45 + 1); expect(m.panelR).toBeGreaterThanOrEqual(vp.width - 12); }
     expect(errors).toEqual([]);
   });
 }

@@ -12,7 +12,7 @@ interface Late { id: string; domId: string; region: Region; anchor: Anchor; opts
 const late: Late[] = [];
 interface FixedReg extends Base { kind: 'fixed'; }
 interface ObstacleReg { id: string; el: HTMLElement | SVGElement; }
-interface FloatReg extends Base { kind: 'float'; anchor: Anchor; /** Widths to try, widest first; default is the element's own CSS width. */ widths?: number[]; /** Fixed box (lane): used as is, not measured. */ box?: (vw: number, vh: number) => { w: number; h: number; minW?: number; minH?: number }; dx?: number; dy?: number; /** Element whose height is elastic: the float may shrink until only ELASTIC_KEEP px of it remain (it then scrolls). */ elastic?: HTMLElement; /** Prefer the spot just under the fixed element with this id. */ below?: string; }
+interface FloatReg extends Base { kind: 'float'; anchor: Anchor; /** Widths to try, widest first; default is the element's own CSS width. */ widths?: number[]; /** Fixed box (lane): used as is, not measured. */ box?: (vw: number, vh: number) => { w: number; h: number; minW?: number; minH?: number }; dx?: number; dy?: number; /** Element whose height is elastic: the float may shrink until only ELASTIC_KEEP px of it remain (it then scrolls). */ elastic?: HTMLElement; /** Prefer the spot just under the fixed element with this id. */ below?: string; /** Phones: CSS lays the element out as a sheet (see style.css); the layout only reserves its measured rect. */ phoneSheet?: boolean; }
 export interface WindowOptions {
   id: string; title: string; root: HTMLElement; titleBar: HTMLElement; body: HTMLElement; closeBtn: HTMLElement;
   /** Starting size and anchor before the player has moved or resized it. */
@@ -61,7 +61,7 @@ const OBSTACLE_CELL = 32;
  *  so windows, floaters and the toast lane are placed around it. Kept out of `hudBlocks`, so the combat camera does not frame around its own reticle. */
 export function registerObstacle(el: HTMLElement | SVGElement, id: string): void { obstacles.push({ id, el }); }
 /** An element the layout places: it gets the nearest free spot to `anchor`. `widths` lists widths to try (widest first) for text boxes. */
-export function registerFloat(el: HTMLElement, id: string, region: Region, anchor: Anchor, opts: { widths?: number[]; box?: FloatReg['box']; dx?: number; dy?: number; below?: string; elastic?: HTMLElement } = {}): void {
+export function registerFloat(el: HTMLElement, id: string, region: Region, anchor: Anchor, opts: { widths?: number[]; box?: FloatReg['box']; dx?: number; dy?: number; below?: string; elastic?: HTMLElement; phoneSheet?: boolean } = {}): void {
   el.dataset.hud = id; el.dataset.hudRegion = region; el.classList.add('hud-placed'); floats.push({ kind: 'float', id, el, region, anchor, ...opts });
 }
 /** Like registerFloat for an element that does not exist yet (the tutorial coach line is created after the HUD): joins the layout once it is in the DOM. */
@@ -186,8 +186,13 @@ export function runLayout(): void {
   if (phone) enforceOnePanel();
   flag(hud, 'phone', phone); hud.dataset.orient = portrait ? 'portrait' : 'landscape';
   flag(hud, 'sheet', phone && (wins.some(w => visible(w.o.root)) || extraOpen()));
+  // Phone sheets that are not windows (the radial menu) are placed by CSS: drop the float placement, then reserve the measured rect like a fixed cluster.
+  const sheetFloats = floats.filter(f => f.phoneSheet);
+  for (const f of sheetFloats) {
+    if (phone) { f.el.style.transform = f.el.style.width = f.el.style.height = ''; f.el.style.visibility = ''; f.el.dataset.placed = '1'; delete f.el.dataset.shrunk; }
+  }
   // 1. fixed clusters (measured where CSS put them)
-  const fixedItems = fixed.filter(f => visible(f.el)).map(f => { const r = f.el.getBoundingClientRect(); return { id: f.id, rect: { l: r.left, t: r.top, r: r.right, b: r.bottom } }; });
+  const fixedItems = [...fixed, ...(phone ? sheetFloats : [])].filter(f => visible(f.el)).map(f => { const r = f.el.getBoundingClientRect(); return { id: f.id, rect: { l: r.left, t: r.top, r: r.right, b: r.bottom } }; });
   const obstacleItems = obstacles.filter(o => o.el.getClientRects().length > 0).map(o => {
     const r = o.el.getBoundingClientRect(), c = OBSTACLE_CELL;
     return { id: o.id, rect: { l: Math.floor(r.left / c) * c, t: Math.floor(r.top / c) * c, r: Math.ceil(r.right / c) * c, b: Math.ceil(r.bottom / c) * c } };
@@ -196,6 +201,7 @@ export function runLayout(): void {
   const floatItems = [];
   const shown: FloatReg[] = [];
   for (const f of floats) {
+    if (phone && f.phoneSheet) continue;
     if (!visible(f.el) && !f.box) { if (f.el.dataset.placed) { delete f.el.dataset.placed; } continue; }
     let sizes: SizeOption[];
     if (f.box) { const b = f.box(vw, vh); sizes = [{ w: b.w, h: b.h, minW: b.minW, minH: b.minH }]; }

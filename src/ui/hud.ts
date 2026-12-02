@@ -136,7 +136,7 @@ function initHudLayout() {
   registerFixed($('lcol'), 'status', 'top-left');
   registerFixed($('radar'), 'radar', 'top-right'); registerFixed($('btns'), 'buttons', 'bottom-right');
   registerObstacle(document.getElementById('rt-ring') as unknown as SVGElement, 'reticle'); registerObstacle($('bracket'), 'bracket'); // world-anchored: reserved, never moved
-  registerFloat($('radial'), 'radial', 'top-left', 'tl', { below: 'status' }); // the context (radial) menu opens under the menu row
+  registerFloat($('radial'), 'radial', 'top-left', 'tl', { below: 'status', phoneSheet: true }); // the context (radial) menu opens under the menu row; on phones it is a sheet like the windows
   registerFloat($('fleet'), 'wing-chips', 'top-right', 'tr');
   registerFloat($('readouts'), 'readouts', 'top-center', 'tc'); // target readout over the destination box: one stacked block, so the two can never overlap or swap sides
   registerFloat($('cmb'), 'combat', 'bottom-left', 'bl', { elastic: document.getElementById('cmb-body')! });
