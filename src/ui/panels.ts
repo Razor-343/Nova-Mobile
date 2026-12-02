@@ -61,6 +61,7 @@ import { codexTab, newCodexCount, openCodex } from './codexPanel';
 import { frontierTab, frontierAct } from './frontierPanel';
 import { rangeText } from '../sim/game/sensors';
 import { surveyFirsts } from '../sim/game/exploration';
+import { bodySizeRows } from '../sim/game/bodySize';
 import { hailScreen, spare } from './rivalHail';
 import { boardingScreen, boardPick, beginBoardingCard } from './boardingPanel';
 import type { BoardingEncounter } from '../sim/game/boarding';
@@ -200,7 +201,7 @@ function orbitScreen(): string {
   const kind = b.kind === 'field' ? 'Asteroid cluster' : b.kind === 'derelict' ? 'Derelict vessel' : b.kind === 'moon' ? `Moon · ${PLANET_TYPES[b.sub].name}` : PLANET_TYPES[b.sub].name;
   const giant = b.sub === 'gas' || b.sub === 'icegiant';
   let h = `<p>${b.desc}</p><div class="grid2"><div class="card"><h3>Body</h3>
-    <div class="row"><span>Radius</span><b>${fmt(b.radius * 22)} km</b></div>
+    ${bodySizeRows(b).map(r => `<div class="row"><span>${r.label}</span><b>${r.value}</b></div>`).join('')}
     ${b.kind !== 'derelict' ? `<div class="row"><span>Gravity</span><b>${giant ? 'Crushing' : b.grav.toFixed(2) + ' g'}${b.grav > 1.6 && !giant ? ' (high)' : ''}</b></div>` : ''}
     ${b.hot ? '<div class="row"><span>Hazard</span><b class="warn">Extreme heat</b></div>' : ''}
     <div class="row"><span>Claimed by</span>${facTag(b.faction)}</div></div>`;
