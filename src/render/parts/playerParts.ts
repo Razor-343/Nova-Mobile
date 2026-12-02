@@ -9,18 +9,20 @@ import type { BaseModuleId } from '../../content/data/bases';
 
 export type PartKind =
   | 'beacon' | 'hub' | 'reactor' | 'dockArms' | 'habRing' | 'tanks' | 'factory' | 'yardFrame' | 'turret' | 'dish' | 'marketSpire'
-  | 'rigBoom' | 'smelter' | 'containers' | 'habPods';
+  | 'rigBoom' | 'smelter' | 'containers' | 'habPods' | 'gateRing';
 
 /** The part each module adds. A Record over every id, so a new module id does not compile until it has a part. */
 export const MODULE_PART: Record<BaseModuleId, PartKind> = {
   core: 'hub', reactor: 'reactor', dock: 'dockArms', habitat: 'habRing', storage: 'tanks', factory: 'factory', shipyard: 'yardFrame',
   turret: 'turret', sensor: 'dish', market: 'marketSpire', rig: 'rigBoom', refinery: 'smelter', depot: 'containers', hab: 'habPods',
+  gate_s: 'gateRing', gate_m: 'gateRing', gate_l: 'gateRing', // ISL-67: one gate per station, sized by its module id
 };
 
-/** Where a part goes: the hub's axis (centre, top, below), the equator, a stacked ring, or one of the radial slots on a truss. */
-export type Placement = 'centre' | 'top' | 'below' | 'equator' | 'ring' | 'radial';
+/** Where a part goes: the hub's axis (centre, top, below), the equator, a stacked ring, one of the radial slots on a truss, or
+ *  stood off to one side on a boom (a gateway ring). */
+export type Placement = 'centre' | 'top' | 'below' | 'equator' | 'ring' | 'radial' | 'aside';
 export const PART_PLACEMENT: Record<PartKind, Placement> = {
-  beacon: 'centre', hub: 'centre', marketSpire: 'top', yardFrame: 'below', dockArms: 'equator', habRing: 'ring',
+  beacon: 'centre', hub: 'centre', marketSpire: 'top', yardFrame: 'below', dockArms: 'equator', habRing: 'ring', gateRing: 'aside',
   reactor: 'radial', tanks: 'radial', factory: 'radial', turret: 'radial', dish: 'radial', rigBoom: 'radial', smelter: 'radial', containers: 'radial', habPods: 'radial',
 };
 /** Radial slots around the hub: twelve, enough for every module a station can hold (BASE_LIMITS.stationModules). */

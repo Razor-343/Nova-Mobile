@@ -53,6 +53,7 @@ export function playerStationGeometry(parts: readonly PlayerPart[], seed: number
     at.identity(); rot.identity(); scl.makeScale(k, k, k);
     if (p.kind === 'yardFrame') at.makeTranslation(0, -R * 0.62, 0);
     if (p.kind === 'dockArms') rot.makeRotationY(-phase);
+    if (p.kind === 'gateRing') rot.makeRotationY(-(phase + 0.3 + TAU / 6)); // between two radial slots, clear of the dock arms
     if (PART_PLACEMENT[p.kind] === 'radial' && p.slot < RADIAL_SLOTS) {
       const s = radialSlot(p.slot, phase);
       rot.makeRotationY(-s.a); at.makeTranslation(Math.cos(s.a) * R * s.d, R * s.y, Math.sin(s.a) * R * s.d);
@@ -92,6 +93,7 @@ function drawPart(c: StationCtx, p: PlayerPart): void {
     case 'smelter': S.smelterBlock(c, p.level); return;
     case 'containers': S.containerStack(c, p.level); return;
     case 'habPods': S.habPods(c); return;
+    case 'gateRing': S.gateRing(c, p.module === 'gate_l' ? 'l' : p.module === 'gate_m' ? 'm' : 's'); return;
   }
 }
 

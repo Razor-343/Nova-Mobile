@@ -244,6 +244,18 @@ export function habPods(c: StationCtx) {
   }
 }
 
+/** A gateway (ISL-67): a ring stood off the station on a boom, facing along the orbit, sized s/m/l, its throat lit. */
+export function gateRing(c: StationCtx, size: 's' | 'm' | 'l') {
+  const { pb, R } = c; tag(c, `gate_${size}`);
+  const gr = R * (size === 'l' ? 0.46 : size === 'm' ? 0.38 : 0.3), x = R * 1.45, segs = size === 'l' ? 32 : 24;
+  const boom = x - gr - R * 0.2; pb.part(Zone.Dark, rod(boom, R * 0.025, 6), R * 0.2 + boom / 2, 0, 0);
+  pb.part(Zone.Paint, ring(gr, R * 0.05, segs, 6).rotateX(Math.PI / 2), x, 0, 0);
+  pb.part(Zone.Secondary, ring(gr * 1.08, R * 0.02, segs, 4).rotateX(Math.PI / 2), x, 0, 0);
+  pb.light(LightKind.Glass, ring(gr * 0.9, R * 0.008, segs, 3).rotateX(Math.PI / 2), x, 0, 0);
+  const nodes = size === 'l' ? 8 : size === 'm' ? 6 : 4;
+  for (let i = 0; i < nodes; i++) { const a = i * TAU / nodes; pb.light(LightKind.Faction, box(R * 0.04, R * 0.04, R * 0.04), x + Math.cos(a) * gr, Math.sin(a) * gr, 0); }
+}
+
 /** An empty orbital slot: a marker buoy with strobes and a faint ring round the slot. */
 export function markerBuoy(c: StationCtx) {
   const { pb, R } = c; tag(c, 'beacon');
