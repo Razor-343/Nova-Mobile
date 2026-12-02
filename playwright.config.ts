@@ -5,9 +5,9 @@ const DEV = process.env.E2E_DEV_PORT ?? 5191; // the dev-server port; set E2E_DE
 const PERF = /galaxy-scale\.spec\.ts$/; // frame-time / galaxy-size gates that compare runs against each other
 export default defineConfig({
   testDir: '.', testMatch: ['e2e/**/*.spec.ts', 'tests/e2e/**/*.spec.ts'], timeout: 120_000, retries: 0, workers: 1,
-  // Hang guards (ISL-151): the whole run is capped (a hung browser fails the run, it cannot stall it), `expect` and each action/navigation
+  // Hang guards (ISL-151): the whole run is capped (a hung browser fails the run, it cannot stall it), each action/navigation
   // have their own caps, and a timed-out test's worker (and the browser it owns) is killed after `reporter` flushes; teardown may not linger.
-  globalTimeout: process.env.CI ? 40 * 60_000 : 90 * 60_000, expect: { timeout: 15_000 }, forbidOnly: !!process.env.CI,
+  globalTimeout: process.env.CI ? 40 * 60_000 : 90 * 60_000, forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? [['list'], ['github']] : 'list',
   use: { actionTimeout: 30_000, navigationTimeout: 60_000, launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] } },
   // The 2552x1351 states get their own project (so their own worker and browser process): the software GPU process hung tearing down a context of that size after earlier tests.
