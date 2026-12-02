@@ -37,7 +37,7 @@ and carries the repository's licence. Add a row whenever an asset is introduced;
 | Starfield, dust | Procedural points | Original, `src/render/meshes.ts` | Project | Every system |
 | Particle and beam effects (plume, trail, tracer, beam, smoke, fireball, shockwave, shield hex bubble, scorch, debris, docking light, jump tunnel, gas streaks) | Procedural shaders on instanced quads | Original, `src/render/vfx/*` | Project | Combat, travel |
 | Asteroid cracks | Procedural shader mask on the instanced asteroid material | Original, `src/render/roids.ts` | Project | Mining |
-| HUD icon sprite (menu, map, system, ship, shield, hull, energy, fuel, delta-v, target, missile, fire, auto, cruise, zoom, shake, numbers, arrow, credits, dock, jump) | Hand-written SVG paths, 24x24 line icons | Original, inline in `index.html` | Project | HUD |
+| HUD icon sprite (menu, map, system, ship, shield, hull, energy, fuel, delta-v, target, missile, fire, auto, cruise, zoom, shake, numbers, arrow, credits, dock, jump, controls dock) | Hand-written SVG paths, 24x24 line icons | Original, inline in `index.html` | Project | HUD |
 | App icon | SVG | Original, `public/icon.svg` | Project | PWA |
 
 ### Fonts
