@@ -27,7 +27,7 @@ const builtinSites: MissionSiteProvider = (sysId, det) => {
   const bodyOf = (siteId: string | undefined) => { const b = siteId ? det.bodies.find(x => x.sites.some(s => s.id === siteId)) : undefined; return b; };
   for (const m of P.missions) {
     if (m.done || m.destSys !== sysId) continue;
-    if (m.type === 'survey' && m.bodyId) { const b = det.bodies.find(x => x.id === m.bodyId); if (b) out.push({ id: `m:${m.id}`, name: `Survey: ${b.name}`, bodyIdx: b.idx }); }
+    if ((m.type === 'survey' || m.type === 'gen') && m.bodyId) { const b = det.bodies.find(x => x.id === m.bodyId); if (b) out.push({ id: `m:${m.id}`, name: m.type === 'gen' ? `${m.title}` : `Survey: ${b.name}`, bodyIdx: b.idx }); }
     else if (m.destSite) { const b = bodyOf(m.destSite); if (b) out.push({ id: `m:${m.id}`, name: `${m.title}`, bodyIdx: b.idx }); }
   }
   for (const [mid, pr] of Object.entries(P.story?.obj ?? {})) {

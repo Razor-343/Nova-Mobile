@@ -17,6 +17,7 @@ import { bus } from '../core/events';
 import { t } from '../core/i18n';
 import { QUALITIES, getQuality, setQuality } from '../core/quality';
 import { surveyValue, bankSurvey, buyCommodity, sellCommodity, repairHull, refuelShip, sellData, refine, installModule, payLandingFee, customsCheck } from '../sim/game/economy';
+import { genScan, wantsScan } from '../sim/game/missionGen';
 import { offers, accept, abandon, acceptBlock, arriveAt, finish, jumpsTo, missionPay } from '../sim/game/missions';
 import { EVENTS, choiceBlock } from '../content/events';
 import { nextChain, startChain, chooseChain, chainView, OutcomeReport, ChainView } from '../sim/game/chains';
@@ -209,6 +210,7 @@ function orbitScreen(): string {
   h += msgs.map(m => `<p class="msg">${m}</p>`).join('');
   h += '<div class="card"><h3>Orbital operations</h3><div class="btns">';
   if (b.kind !== 'derelict') h += btn(P.scanned[b.id] ? 'Surveyed' : 'Run survey scan', 'scan', '', '', P.scanned[b.id] ? ' ' : st.scan ? '' : 'Needs Survey Scanner');
+  if (b.kind !== 'derelict' && P.scanned[b.id] && wantsScan(b.id)) h += btn('Log scan for contract', 'genscan', '', 'pri', st.scan ? '' : 'Needs Survey Scanner');
   if (giant) h += btn('Skim the atmosphere', 'skim', '', '', st.scoop ? (P.fuel >= st.fuelMax && cargoFree() <= 0 ? 'Tanks and hold full' : '') : 'Needs Fuel Scoop');
   if (b.kind === 'field') h += btn('Anchor and core-drill', 'drill', '', '', st.drill ? (cargoFree() <= 0 ? 'Hold full' : '') : 'Needs Core Drill');
   if (b.kind === 'derelict') h += btn((P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? 'Picked clean' : 'Board the derelict', 'explore', b.id, 'pri', (P.looted[b.id] || 0) >= 2 && !expeditionOpen('derelict') ? ' ' : '');
@@ -235,7 +237,10 @@ acts.scan = () => {
   bus.emit('scannerPing', { x: app.world.player.x, z: app.world.player.z });
   msgs = [`Survey complete. Data worth about ${cr(val)} to a cartographer.`, ...firsts.lines];
   for (const m of P.missions) if (m.type === 'survey' && m.bodyId === b.id && !m.done) { m.done = true; msgs.push(finish(m)); }
+  msgs.push(...genScan(b.id));
 };
+/** A generated contract that wants a scan of a body already surveyed: log it without banking the data twice (ISL-144). */
+acts.genscan = () => { msgs = genScan(body.id); };
 acts.skim = () => {
   bus.emit('skimStarted', {});
   const st = stats(); const out = skimPass(st, body.id, new RNG(Date.now())); syncWorld();
@@ -413,9 +418,16 @@ acts.buyship = id => {
 };
 
 // missions
+/** Steps of a generated contract: done ones struck through, the current one marked (ISL-144). */
+function genSteps(m: ReturnType<typeof offers>[0]): string {
+  const g = m.gen; if (!g) return '';
+  const steps = g.steps.map((s, i) => `<li class="${i < g.at ? 'dim' : i === g.at ? 'cur' : ''}">${i < g.at ? '✓ ' : i === g.at ? '▶ ' : ''}${s.txt}</li>`).join('');
+  const arc = g.arc ? `<div class="dim">Thread: part ${g.arc.n} of ${g.arc.of}</div>` : '';
+  return `<div class="dim">${g.role} ${g.patron}${g.c.length ? ' · ' + g.c.join(', ') : ''}</div>${arc}<ol class="steps">${steps}</ol>`;
+}
 function missionCard(m: ReturnType<typeof offers>[0], foot: string): string {
   const j = jumpsTo(m.destSys);
-  return `<div class="card site"><div><b>${m.title}</b> ${facTag(m.faction)}<div class="dim">${m.desc}</div><div class="dim">${m.destName} · ${j} jump${j === 1 ? '' : 's'} · ${deadlineText(m.deadline)}</div></div><div class="col r"><b class="pay">${cr(missionPay(m))}</b>${foot}</div></div>`;
+  return `<div class="card site"><div><b>${m.title}</b> ${facTag(m.faction)}<div class="dim">${m.desc}</div>${genSteps(m)}<div class="dim">${m.destName} · ${j} jump${j === 1 ? '' : 's'} · ${deadlineText(m.deadline)}</div></div><div class="col r"><b class="pay">${cr(missionPay(m))}</b>${foot}</div></div>`;
 }
 const boardOffers = (s: Site) => [...tutorialOffers(s), ...offers(s)];
 function branchCards(s: Site): string {

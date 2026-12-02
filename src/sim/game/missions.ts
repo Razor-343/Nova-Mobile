@@ -11,12 +11,7 @@ import { applyWarEffort, atWar, claimants, systemOwner } from './war';
 import { syncWorld } from './worldTick';
 import { campaignArrive } from './campaign';
 import { gameDay } from '../clock';
-
-function nearbySystems(from: number, maxJumps: number): { id: number; jumps: number }[] {
-  const g = galaxy(); const seen = new Map<number, number>([[from, 0]]); const q = [from];
-  while (q.length) { const c = q.shift()!; const d = seen.get(c)!; if (d >= maxJumps) continue; for (const l of g[c].links) if (!seen.has(l)) { seen.set(l, d + 1); q.push(l); } }
-  return [...seen].filter(([id]) => id !== from).map(([id, jumps]) => ({ id, jumps }));
-}
+import { genBoard, genFollowUps, genDock, needsScanner, nearbySystems, finishGen } from './missionGen';
 
 export function offers(site: Site): Mission[] {
   const epoch = Math.floor(gameDay() / 4);
@@ -62,6 +57,7 @@ export function offers(site: Site): Mission[] {
   }
   if (lawful) out.push(...factionContracts(site, epoch, ports, near));
   out.push(...warOffers(site, epoch, near));
+  out.push(...genFollowUps(site), ...genBoard(site)); // ISL-144: generated contracts and arc follow-ups; seeded apart, so the ordinary board above is unchanged
   return out.filter(m => !P.taken[m.id]);
 }
 
@@ -91,9 +87,9 @@ function factionContracts(site: Site, epoch: number, ports: { id: number; jumps:
 }
 
 /** The perk multiplier each mission type's pay uses. */
-const PAY_FX: Record<Mission['type'], keyof PerkFx> = { delivery: 'deliveryPay', smuggle: 'deliveryPay', passenger: 'paxPay', bounty: 'bounty', mining: 'miningPay', survey: 'surveyPay' };
+const PAY_FX: Record<Exclude<Mission['type'], 'gen'>, keyof PerkFx> = { delivery: 'deliveryPay', smuggle: 'deliveryPay', passenger: 'paxPay', bounty: 'bounty', mining: 'miningPay', survey: 'surveyPay' };
 /** What mission `m` pays on completion after the player's perks (UI: show this rather than `m.reward`). */
-export function missionPay(m: Mission): number { return Math.round(m.reward * (perkFx(P)[PAY_FX[m.type]] as number)); }
+export function missionPay(m: Mission): number { return Math.round(m.reward * (perkFx(P)[m.gen ? m.gen.fx : PAY_FX[m.type as Exclude<Mission['type'], 'gen'>]] as number)); }
 
 /**
  * Faction-war contracts (8.4) from a lawful site whose faction fights in a contested system within three jumps. Drawn
@@ -146,6 +142,7 @@ export function acceptBlock(m: Mission): string {
   if (m.cargo && m.type !== 'mining' && m.cargo.qty > cargoFree()) return 'Not enough cargo space';
   if (m.pax && m.pax > stats().cabins - paxUsed()) return 'Not enough cabins';
   if (m.type === 'survey' && !stats().scan) return 'Needs a survey scanner';
+  if (needsScanner(m) && !stats().scan) return 'Needs a survey scanner';
   return '';
 }
 export function accept(m: Mission) { P.missions.push({ ...m }); P.taken[m.id] = 1; bus.emit('missionUpdated', { id: m.id, state: 'accepted' }); }
@@ -160,6 +157,7 @@ export function finish(m: Mission): string {
     logLine(`Missed the deadline for "${m.title}"`);
     return `Mission failed (deadline passed): ${m.title}`;
   }
+  if (m.type === 'gen') return finishGen(m);
   const pay = missionPay(m);
   addCredits(pay); adjustRep(m.faction, (m.type === 'bounty' ? 4 : 2) * perkFx(P).repGain);
   if (m.war) applyWarEffort(m.war.sys, m.war.faction, m.war.amount);
@@ -185,6 +183,7 @@ export function arriveAt(site: Site): string[] {
     if (m.type === 'mining') { if ((P.cargo[m.cargo!.id] || 0) >= m.cargo!.qty) { removeCargo(m.cargo!.id, m.cargo!.qty); msgs.push(finish(m)); } }
     else if (m.type === 'delivery' || m.type === 'passenger' || m.type === 'smuggle') msgs.push(finish(m));
   }
+  msgs.push(...genDock(site));
   msgs.push(...campaignArrive(site));
   return msgs;
 }

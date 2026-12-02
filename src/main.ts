@@ -16,6 +16,7 @@ import { takeEncounter } from './sim/game/arenaBoarding';
 import { pollRivalHail } from './ui/rivalHail';
 import { initHud, updateHud } from './ui/hud';
 import { finish } from './sim/game/missions';
+import { genKilled } from './sim/game/missionGen';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
 import { tickRoute } from './ui/routeAuto';
@@ -45,7 +46,7 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
   world.on.toast = app.toast;
   world.on.dead = () => setTimeout(deathScreen, 1400);
   world.on.jumped = () => { save(); app.toast(t('start.arrived', { system: galaxy()[P.sys].name })); };
-  world.on.missionDone = m => app.toast(finish(m));
+  world.on.missionDone = m => { const msg = m.type === 'gen' ? genKilled(m) : finish(m); if (msg) app.toast(msg); };
   registerWorldHandlers();
   world.load(P.sys);
   initHud(world);
