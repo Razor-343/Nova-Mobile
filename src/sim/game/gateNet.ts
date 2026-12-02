@@ -14,19 +14,71 @@ import { JUMPGATE as J } from '../../content/data/jumpgates';
 
 const d2 = (xs: ArrayLike<number>, ys: ArrayLike<number>, i: number, j: number) => (xs[i] - xs[j]) ** 2 + (ys[i] - ys[j]) ** 2;
 
-/** For every point, its `k` nearest others by (distance, index), nearest first. */
+/** Offer `j` at squared distance `d` to a nearest-first list of at most `k`, ordered by (distance, index). */
+function offer(near: number[], dd: number[], k: number, j: number, d: number) {
+  if (near.length === k && (d > dd[k - 1] || (d === dd[k - 1] && j > near[k - 1]))) return;
+  let p = near.length < k ? near.length : k - 1; near[p] = j; dd[p] = d;
+  while (p > 0 && (dd[p] < dd[p - 1] || (dd[p] === dd[p - 1] && near[p] < near[p - 1]))) { [near[p], near[p - 1]] = [near[p - 1], near[p]]; [dd[p], dd[p - 1]] = [dd[p - 1], dd[p]]; p--; }
+}
+
+/**
+ * For every point, its `k` nearest others by (distance, index), nearest first. A sector holds hundreds of stars and a border pair
+ * twice that, so the points are bucketed on a grid of about one per cell and each search widens ring by ring, skipping cells that
+ * cannot hold a nearer point, until none can be left outside; the (distance, index) order makes the result the same as testing
+ * every pair, which small sets and large `k` still do.
+ */
 export function nearestLists(xs: ArrayLike<number>, ys: ArrayLike<number>, k: number): number[][] {
   const n = xs.length, out: number[][] = [];
-  for (let i = 0; i < n; i++) {
-    const near: number[] = [], dd: number[] = [];
-    for (let j = 0; j < n; j++) {
-      if (j === i) continue;
-      const d = d2(xs, ys, i, j);
-      if (near.length === k && d >= dd[k - 1]) continue;
-      let p = near.length < k ? near.length : k - 1; near[p] = j; dd[p] = d;
-      while (p > 0 && (dd[p] < dd[p - 1] || (dd[p] === dd[p - 1] && near[p] < near[p - 1]))) { [near[p], near[p - 1]] = [near[p - 1], near[p]]; [dd[p], dd[p - 1]] = [dd[p - 1], dd[p]]; p--; }
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; i++) { x0 = Math.min(x0, xs[i]); x1 = Math.max(x1, xs[i]); y0 = Math.min(y0, ys[i]); y1 = Math.max(y1, ys[i]); }
+  const cell = Math.sqrt(((x1 - x0) * (y1 - y0)) / n);
+  if (n < 64 || k * 4 > n || !(cell > 0)) {
+    for (let i = 0; i < n; i++) {
+      const near: number[] = [], dd: number[] = [];
+      for (let j = 0; j < n; j++) if (j !== i) offer(near, dd, k, j, d2(xs, ys, i, j));
+      out.push(near);
     }
-    out.push(near);
+    return out;
+  }
+  const gw = Math.floor((x1 - x0) / cell) + 1, gh = Math.floor((y1 - y0) / cell) + 1;
+  const cx = (i: number) => Math.floor((xs[i] - x0) / cell), cy = (i: number) => Math.floor((ys[i] - y0) / cell);
+  // counting sort of the points by cell
+  const start = new Int32Array(gw * gh + 1), items = new Int32Array(n);
+  for (let i = 0; i < n; i++) start[cy(i) * gw + cx(i) + 1]++;
+  for (let c = 0; c < gw * gh; c++) start[c + 1] += start[c];
+  const fill = start.slice(0, gw * gh); for (let i = 0; i < n; i++) items[fill[cy(i) * gw + cx(i)]++] = i;
+  // The list being built: indices and squared distances, nearest first, `cnt` long. A hair of slack absorbs the rounding in the cell assignment.
+  const nb = new Int32Array(k), db = new Float64Array(k), hair = cell * 1e-9;
+  let cnt = 0, i = 0, px = 0, py = 0;
+  const scan = (x: number, y: number) => {
+    const lx = x0 + x * cell, ly = y0 + y * cell;
+    const dx = Math.max(0, lx - px, px - lx - cell) - hair, dy = Math.max(0, ly - py, py - ly - cell) - hair;
+    if (cnt === k && (dx > 0 ? dx * dx : 0) + (dy > 0 ? dy * dy : 0) > db[k - 1]) return;   // no point in this cell can be nearer
+    for (let s = start[y * gw + x], e = start[y * gw + x + 1]; s < e; s++) {
+      const j = items[s]; if (j === i) continue;
+      const d = (xs[j] - px) ** 2 + (ys[j] - py) ** 2;
+      if (cnt === k && (d > db[k - 1] || (d === db[k - 1] && j > nb[k - 1]))) continue;
+      let p = cnt < k ? cnt++ : k - 1;
+      while (p > 0 && (db[p - 1] > d || (db[p - 1] === d && nb[p - 1] > j))) { db[p] = db[p - 1]; nb[p] = nb[p - 1]; p--; }
+      db[p] = d; nb[p] = j;
+    }
+  };
+  for (i = 0; i < n; i++) {
+    cnt = 0; px = xs[i]; py = ys[i]; const gx = cx(i), gy = cy(i);
+    for (let r = 0; ; r++) {
+      const xa = gx - r, xb = gx + r, ya = gy - r, yb = gy + r;
+      for (let y = Math.max(0, ya); y <= Math.min(gh - 1, yb); y++) {
+        if (y === ya || y === yb) { for (let x = Math.max(0, xa); x <= Math.min(gw - 1, xb); x++) scan(x, y); }
+        else { if (xa >= 0) scan(xa, y); if (xb < gw) scan(xb, y); }
+      }
+      if (xa <= 0 && ya <= 0 && xb >= gw - 1 && yb >= gh - 1) break; // every cell visited
+      // the nearest any point outside the rings so far can be: the distance to the edge of the visited block (a side at the grid's
+      // edge has nothing beyond it)
+      const edge = Math.min(xa > 0 ? px - (x0 + xa * cell) : Infinity, xb < gw - 1 ? x0 + (xb + 1) * cell - px : Infinity,
+        ya > 0 ? py - (y0 + ya * cell) : Infinity, yb < gh - 1 ? y0 + (yb + 1) * cell - py : Infinity) - hair;
+      if (cnt === k && edge > 0 && edge * edge > db[k - 1]) break;
+    }
+    out.push(Array.from(nb.subarray(0, cnt)));
   }
   return out;
 }

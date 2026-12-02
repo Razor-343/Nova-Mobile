@@ -16,7 +16,7 @@ import { idOfUniqueName, uniqueBaseName, uniqueSystemName } from './galaxyNames'
 export { LY_PER_UNIT, unitsToLy } from './galaxyShape';
 import { FACTION, GALAXY_SEED, forgetMinors, registerMinors } from '../../content/tables';
 import type { Sys } from './galaxy';
-import { primaryStar, realSystem } from './systemGen';
+import { primaryGateStar, realSystem } from './systemGen';
 import { FORMATION } from '../../content/data/formation';
 import { JUMPGATE } from '../../content/data/jumpgates';
 import { type Population, type Where, coreHole, gateCount, globularClusters, isFormed, onFormedChange, populationAt } from './formation';
@@ -547,7 +547,7 @@ function starsOf(si: number): SectorStars {
   const hit = starCache.get(si); if (hit) return hit;
   const l = layoutOf(si), cap = new Int8Array(SECTOR_SYSTEMS), mass = new Float64Array(SECTOR_SYSTEMS);
   for (let i = 0; i < SECTOR_SYSTEMS; i++) {
-    const st = primaryStar(l.seed[i], '', populationOf(l.x[i], l.y[i], l.seed[i]));
+    const st = primaryGateStar(l.seed[i], populationOf(l.x[i], l.y[i], l.seed[i]));
     cap[i] = Math.max(1, gateCount(st, l.seed[i])); mass[i] = st.mass;   // a lane system holds at least one gate
   }
   const out: SectorStars = { cap, mass, hub: hubOf(cap, mass) };

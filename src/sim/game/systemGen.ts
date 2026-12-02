@@ -18,7 +18,7 @@ import {
   lifetimeGyr, luminosity, orbitPos, pTypeLimit, periodS, planetRadius, resonanceInner, resonanceOuter, sTypeLimit, semiMajorAU,
   specClass, starColor, stellarRadius, surfaceGravity, teff,
 } from './astro';
-import { type Population, gateCount, giantFactor } from './formation';
+import { type GateStar, type Population, gateCount, giantFactor } from './formation';
 
 export type StarKind = 'main' | 'giant' | 'whitedwarf' | 'neutron' | 'blackhole';
 export interface Star {
@@ -91,30 +91,42 @@ function rayleigh(r: RNG, sigma: number, max: number): number { return Math.min(
  * games started before ISL-145 keep every star they had).
  */
 function drawStar(r: RNG, id: string, name: string, mass?: number, age?: number, holes = false): Star {
+  return dress(drawCore(r, mass, age, holes), id, name);
+}
+
+/** What a star draw decides, and every number it takes from the RNG (the giant's and remnants' T and L; NaN on the main sequence). */
+interface StarDraw { kind: StarKind; mass: number; ageGyr: number; life: number; T: number; L: number }
+/** The draws of `drawStar` alone: the gate layer needs only kind, mass and age for a whole sector of stars (gateNet.ts). */
+function drawCore(r: RNG, mass?: number, age?: number, holes = false): StarDraw {
   const m = mass ?? imfMass(r.next());
   const ageGyr = age ?? r.next() * ASTRO.discAgeGyr;
   const life = lifetimeGyr(m);
-  const mk = (kind: StarKind, spec: string, label: string, mm: number, lum: number, rad: number, T: number): Star =>
-    ({ id, name, kind, spec, label, mass: mm, lum, radiusSun: rad, radiusKm: rad * PHYS.SUN_RADIUS_KM, teff: T, color: starColor(T), ageGyr, lifetimeGyr: life });
-  if (ageGyr < life) {
-    const L = luminosity(m), R = stellarRadius(m), cls = specClass(m);
-    return mk('main', cls, CLASS_LABEL[cls], m, L, R, teff(L, R));
-  }
+  if (ageGyr < life) return { kind: 'main', mass: m, ageGyr, life, T: NaN, L: NaN };
   if (ageGyr < life * (1 + ASTRO.giantPhaseFrac)) {
     const g = ASTRO.redGiant, T = between(r, g.teff), L = logUniform(r, g.lum);
-    const R = Math.sqrt(L) * Math.pow(ASTRO.sunTeff / T, 2);          // Stefan-Boltzmann: L = R^2 T^4
-    return mk('giant', 'K III', 'Red giant', Math.min(g.mass[1], Math.max(g.mass[0], m)), L, R, T);
+    return { kind: 'giant', mass: Math.min(g.mass[1], Math.max(g.mass[0], m)), ageGyr, life, T, L };
   }
-  if (m < ASTRO.neutronStarMinMass) {
-    const w = ASTRO.whiteDwarf, T = logUniform(r, w.teffRange);
-    return mk('whitedwarf', 'D', 'White dwarf', w.mass, w.radius * w.radius * Math.pow(T / ASTRO.sunTeff, 4), w.radius, T);
+  if (m < ASTRO.neutronStarMinMass) return { kind: 'whitedwarf', mass: ASTRO.whiteDwarf.mass, ageGyr, life, T: logUniform(r, ASTRO.whiteDwarf.teffRange), L: NaN };
+  if (holes && m >= ASTRO.blackHoleMinMass) return { kind: 'blackhole', mass: between(r, ASTRO.blackHole.mass), ageGyr, life, T: NaN, L: NaN };
+  return { kind: 'neutron', mass: ASTRO.neutronStar.mass, ageGyr, life, T: logUniform(r, ASTRO.neutronStar.teffRange), L: NaN };
+}
+/** The full star of a draw: class, luminosity, radius, temperature and colour. */
+function dress(d: StarDraw, id: string, name: string): Star {
+  const { ageGyr, life } = d;
+  const mk = (spec: string, label: string, lum: number, rad: number, T: number): Star =>
+    ({ id, name, kind: d.kind, spec, label, mass: d.mass, lum, radiusSun: rad, radiusKm: rad * PHYS.SUN_RADIUS_KM, teff: T, color: starColor(T), ageGyr, lifetimeGyr: life });
+  if (d.kind === 'main') {
+    const L = luminosity(d.mass), R = stellarRadius(d.mass), cls = specClass(d.mass);
+    return mk(cls, CLASS_LABEL[cls], L, R, teff(L, R));
   }
-  if (holes && m >= ASTRO.blackHoleMinMass) {
-    const h = ASTRO.blackHole, mm = between(r, h.mass), R = mm * h.kmPerSunMass / PHYS.SUN_RADIUS_KM;   // Schwarzschild radius
-    return mk('blackhole', 'BH', 'Black hole', mm, h.lum, R, h.teff);
+  if (d.kind === 'giant') {
+    const R = Math.sqrt(d.L) * Math.pow(ASTRO.sunTeff / d.T, 2);          // Stefan-Boltzmann: L = R^2 T^4
+    return mk('K III', 'Red giant', d.L, R, d.T);
   }
-  const n = ASTRO.neutronStar, T = logUniform(r, n.teffRange), R = n.radiusKm / PHYS.SUN_RADIUS_KM;
-  return mk('neutron', 'N', 'Neutron star', n.mass, R * R * Math.pow(T / ASTRO.sunTeff, 4), R, T);
+  if (d.kind === 'whitedwarf') { const w = ASTRO.whiteDwarf; return mk('D', 'White dwarf', w.radius * w.radius * Math.pow(d.T / ASTRO.sunTeff, 4), w.radius, d.T); }
+  if (d.kind === 'blackhole') { const h = ASTRO.blackHole; return mk('BH', 'Black hole', h.lum, d.mass * h.kmPerSunMass / PHYS.SUN_RADIUS_KM, h.teff); }   // Schwarzschild radius
+  const R = ASTRO.neutronStar.radiusKm / PHYS.SUN_RADIUS_KM;
+  return mk('N', 'Neutron star', R * R * Math.pow(d.T / ASTRO.sunTeff, 4), R, d.T);
 }
 
 /**
@@ -122,15 +134,18 @@ function drawStar(r: RNG, id: string, name: string, mass?: number, age?: number,
  * repeated until the star agrees with `pop.gated`: a lane system's star holds at least one Antecedent gate, a dark system's none.
  * Every star is still an IMF draw, so lane and dark systems together keep the IMF's mix (gateNet.ts, docs/research/jump-gates.md).
  */
-function drawPrimary(sr: RNG, seed: number, id: string, name: string, pop?: Population): Star {
-  if (!pop) return drawStar(sr, id, name);
-  let s = drawStar(sr, id, name, undefined, between(sr, pop.age), true);
-  for (let k = 1; k < JUMPGATE.primaryDraws && pop.gated !== undefined && (gateCount(s, seed) > 0) !== pop.gated; k++) s = drawStar(sr, id, name, undefined, between(sr, pop.age), true);
+function drawPrimary(sr: RNG, seed: number, id: string, name: string, pop?: Population): Star { return dress(drawPrimaryCore(sr, seed, pop), id, name); }
+function drawPrimaryCore(sr: RNG, seed: number, pop?: Population): StarDraw {
+  if (!pop) return drawCore(sr);
+  let s = drawCore(sr, undefined, between(sr, pop.age), true);
+  for (let k = 1; k < JUMPGATE.primaryDraws && pop.gated !== undefined && (gateCount(s, seed) > 0) !== pop.gated; k++) s = drawCore(sr, undefined, between(sr, pop.age), true);
   return s;
 }
 
 /** The primary star of a system seed. Exported so the galaxy layer can show the same star the system generator builds. */
 export function primaryStar(seed: number, name = '', pop?: Population): Star { return drawPrimary(starRng(seed), seed, `${seed}:s0`, name, pop); }
+/** The kind, mass and age of `primaryStar(seed, '', pop)` without building the rest of it (gate counts for whole sectors). */
+export function primaryGateStar(seed: number, pop?: Population): GateStar { return drawPrimaryCore(starRng(seed), seed, pop); }
 const starRng = (seed: number) => new RNG(hashStr(`isl63-star:${seed}`));
 
 // ---------------------------------------------------------------- the generator

@@ -74,8 +74,8 @@ describe('cost at 1,000,000 systems (AC6, ISL-84 budgets)', () => {
     setGalaxySize(1_000_000); setLayout('real'); const { gw, gh } = sectorGrid(); const times: number[] = [];
     for (const [fx, fy] of [[0.3, 0.5], [0.7, 0.4], [0.5, 0.75], [0.45, 0.25], [0.6, 0.6]]) {
       let si = -1; for (let k = 0; si < 0 && k < gw; k++) si = cellAt(Math.floor(gw * fx) + k, Math.floor(gh * fy));
-      // CPU time of this worker (vitest forks one process per file), not wall time: the suite runs files in parallel on shared runners, and
-      // wall time there measured the neighbours (274-299 ms on CI against 120-150 ms alone, the same code before and after the ISL-145 merge).
+      // CPU time of this worker (vitest forks one process per file), not wall time, so files running beside it on a shared runner do not
+      // count. CI runs this under V8 coverage (npm run test:coverage), which costs tight loops 2-3x: check the budget with --coverage.
       const id = si * SECTOR_SYSTEMS + 37, c0 = process.cpuUsage();
       void linksOf(id); const det = systemDetail(id); const gs = gatesOf(det);
       const c = process.cpuUsage(c0); times.push((c.user + c.system) / 1000); expect(gs.length).toBe(det.sys.links.length);
