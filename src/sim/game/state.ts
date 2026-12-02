@@ -91,6 +91,8 @@ export interface Player extends LivingState {
   survey?: SurveyState;
   /** ISL-67 (optional, no version bump): player-built gateways, kept in their own world section (sim/game/gateways.ts). */
   gates?: GatesState;
+  /** Save v12 (ISL-142): true once the developer cheat menu has changed this game; the HUD shows a DEV tag. Absent = never. */
+  dev?: boolean;
 }
 
 export interface Stats {
@@ -160,7 +162,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 11;
+export const SAVE_VERSION = 13;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {

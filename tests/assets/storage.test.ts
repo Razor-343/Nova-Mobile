@@ -6,10 +6,10 @@ import { MODULE, SHIP } from '../../src/content/tables';
 import { sellModule } from '../../src/sim/game/economy';
 import { syncWorld } from '../../src/sim/game/worldTick';
 import {
-  buyCommodityToStorage, buyModuleToStorage, buyShipParked, fetchCargo, fitFromStorage, impoundFee, parkedShipQuote, releaseImpound, rentPerDay, repairOwnedShip, sellOwnedShip,
-  sellStoredModule, stashCargo, storageCapOf, storageUsed, storeAt, switchShip, unfitToStorage, ownedShip,
+  buyCommodityToStorage, buyModuleToStorage, buyShipParked, fetchCargo, fitFromStorage, buyLot, parkedShipQuote, repairOwnedShip, sellOwnedShip,
+  sellStoredModule, stashCargo, storageCapOf, storageFree, storageUsed, storeAt, switchShip, unfitToStorage, ownedShip,
 } from '../../src/sim/game/assets';
-import { STORAGE } from '../../src/content/data/crew';
+import { shipM3 } from '../../src/sim/game/volume';
 import { FLAGSHIP } from '../../src/sim/game/holdings';
 import { advanceGameDays } from '../../src/sim/clock';
 
@@ -54,42 +54,13 @@ describe('B1 purchases to storage, cargo and the hold', () => {
   });
 });
 
-describe('B1 capacity, rent and impound (never silent deletion)', () => {
-  it('is free up to the station capacity and rent-free inside it', () => {
-    const site = docked(); const cap = storageCapOf(site.id); expect(cap).toBeGreaterThan(0);
-    storeAt(site.id).cargo.ferrous = cap; expect(rentPerDay(site.id)).toBe(0);
-    const c = P.credits; advance(3); expect(P.credits).toBe(c);
-  });
-  it('charges daily rent above capacity from credits', () => {
-    const site = docked(); const cap = storageCapOf(site.id); storeAt(site.id).cargo.ferrous = cap + 10;
-    expect(rentPerDay(site.id)).toBe(10 * STORAGE.rentPerUnit);
-    const c = P.credits; advance(2); expect(P.credits).toBe(c - 2 * 10 * STORAGE.rentPerUnit);
-  });
-  it('unpaid rent impounds everything after the grace period, and paying releases it intact', () => {
-    const site = docked(); const cap = storageCapOf(site.id); const st = storeAt(site.id);
-    st.cargo.ferrous = cap + 20; st.mods.push('shield1'); P.credits = 0;
-    advance(STORAGE.impoundAfter);
-    expect(st.impound).not.toBeNull(); expect(st.mods).toEqual([]); expect(st.cargo).toEqual({});
-    expect(st.impound!.mods).toEqual(['shield1']); expect(st.impound!.cargo.ferrous).toBe(cap + 20);
-    expect(releaseImpound(site.id).ok).toBe(false); // still broke
-    P.credits = impoundFee(site.id) + 5; expect(releaseImpound(site.id).ok).toBe(true);
-    expect(st.mods).toEqual(['shield1']); expect(st.cargo.ferrous).toBe(cap + 20); expect(st.impound).toBeNull(); expect(st.owed).toBe(0);
-  });
-  it('a quartermaster aboard trims the rent', async () => {
-    const { hireRole } = await import('./helpers'); const { boardCrew } = await import('../../src/sim/game/assets');
-    const site = docked(); storeAt(site.id).cargo.ferrous = storageCapOf(site.id) + 40; const base = rentPerDay(site.id);
-    const id = hireRole(site, 'quartermaster'); expect(boardCrew(site, id, FLAGSHIP).ok).toBe(true);
-    expect(rentPerDay(site.id)).toBeLessThan(base);
-  });
-});
-
 describe('B1 multiple owned ships', () => {
   const buy = (site: ReturnType<typeof docked>, id = 'skiff') => { const d = SHIP[id]; return buyShipParked(site, id, parkedShipQuote(d, site.tech)); };
   it('buying to park keeps the flown ship, with no trade-in, and counts hangar space', () => {
     const site = docked(); const ship = P.ship, mods = P.mods.slice(), c = P.credits;
     const r = buy(site); expect(r.ok).toBe(true);
     expect(P.ship).toBe(ship); expect(P.mods).toEqual(mods); expect(P.assets.ships).toHaveLength(1);
-    expect(c - P.credits).toBe(parkedShipQuote(SHIP.skiff, site.tech).price); expect(storageUsed(site.id)).toBe(SHIP.skiff.size * STORAGE.shipUnits);
+    expect(c - P.credits).toBe(parkedShipQuote(SHIP.skiff, site.tech).price); expect(storageUsed(site.id)).toBe(shipM3('skiff'));
   });
   it('switching parks the old ship with its fitting, cargo and damage, and the parked ship keeps its own', () => {
     const site = docked(); buy(site, 'skiff'); const parked = P.assets.ships[0]; parked.hull = 7; parked.cargo = { ferrous: 2 };
@@ -117,7 +88,7 @@ describe('B1 multiple owned ships', () => {
   });
   it('enforces the owned-ship limit', () => {
     const site = docked(); P.credits = 1e9; let last = { ok: true, msg: '' };
-    for (let i = 0; i < 40 && last.ok; i++) last = buy(site);
+    for (let i = 0; i < 40 && last.ok; i++) { while (storageFree(site.id) < shipM3('skiff')) expect(buyLot(site, 'hangar').ok).toBe(true); last = buy(site); }
     expect(last.ok).toBe(false); expect(P.assets.ships.length).toBe(32);
   });
   it('a fresh player has none of this', () => { newPlayer('N', 0); expect(P.assets.ships).toEqual([]); });

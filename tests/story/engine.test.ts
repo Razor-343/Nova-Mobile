@@ -283,7 +283,7 @@ describe('chains', () => {
 
 describe('save v7: the story field', () => {
   it('one migration per version step, and a v6 save gains an empty story with the start codex', () => {
-    expect(SAVE_VERSION).toBe(11); expect(MIGRATIONS.length).toBe(10);
+    expect(SAVE_VERSION).toBe(13); expect(MIGRATIONS.length).toBe(12);
     const v6 = JSON.parse(JSON.stringify(P)); v6.v = 6; delete v6.story;
     expect(migrateRaw(v6)!.story).toEqual(storyDefaults());
     const p = migrateSave(v6)!; expect(p.v).toBe(SAVE_VERSION); expect(p.story).toEqual({ ...storyDefaults(), codex: ['cx_start'] });

@@ -11,9 +11,9 @@ import { SHIP, MODULE } from '../../src/content/tables';
 import { galaxy, systemDetail } from '../../src/sim/game/galaxy';
 import { surveyBody, surveyValue, bankSurvey } from '../../src/sim/game/economy';
 import { surveyFirsts } from '../../src/sim/game/exploration';
-import { boardCrew, buyShipParked, parkedShipQuote, rentPerDay, storageCapOf, storageDay, storeAt, escortCap, setFleetRole, assignCaptain, crewById, releaseImpound, ownedShipValue } from '../../src/sim/game/assets';
+import { boardCrew, buyShipParked, parkedShipQuote, storageCapOf, storageUsed, storageDay, storeAt, escortCap, setFleetRole, assignCaptain, crewById, ownedShipValue } from '../../src/sim/game/assets';
 import { FLAGSHIP } from '../../src/sim/game/holdings';
-import { STORAGE } from '../../src/content/data/crew';
+import { shipM3 } from '../../src/sim/game/volume';
 import { candidates, hire, maxFleetNow, fleetCap } from '../../src/sim/game/fleet';
 import { MAX_FLEET } from '../../src/sim/game/living';
 import { PERK_XP } from '../../src/content/data/progression';
@@ -23,15 +23,15 @@ import { buildAssets } from '../../src/ui/assetsModel';
 const reload = () => migrateSave(JSON.parse(JSON.stringify(P)))!;
 
 describe('1. storage loads without losing paid goods', () => {
-  it('401+ modules in one store, in an impound, and 450 storage locations all survive a save round trip', () => {
+  it('401+ modules in one store and 450 storage locations all survive a save round trip', () => {
     const site = docked(); const st = storeAt(site.id);
     for (let i = 0; i < 523; i++) st.mods.push(i % 2 ? 'pulse1' : 'shield1');
-    st.impound = { mods: Array(417).fill('thruster1'), cargo: { food: 9 }, ships: [] }; st.cargo = { ferrous: 7 };
+    st.cargo = { ferrous: 7 };
     const sys = galaxy().length; let extra = 0;
     for (let s = 0; s < sys && extra < 450; s++) for (const k of ['0', '1', '2']) { if (extra < 450) { const id = `${s}:${k}`; if (id !== site.id) { storeAt(id).cargo.food = 1; extra++; } } }
     const keys = Object.keys(P.assets.storage).length; expect(keys).toBeGreaterThan(400);
     const p = reload();
-    expect(p.assets.storage[site.id].mods).toHaveLength(523); expect(p.assets.storage[site.id].impound!.mods).toHaveLength(417);
+    expect(p.assets.storage[site.id].mods).toHaveLength(523);
     expect(Object.keys(p.assets.storage)).toHaveLength(keys); expect(p.assets).toEqual(P.assets);
   });
 });
@@ -127,20 +127,14 @@ describe('3. escorts rise from 4 to 8 with Command rank', () => {
   });
 });
 
-describe('4. rent is charged for every location that holds something', () => {
-  it('30 skiffs parked at a fresh station owe rent of 360 on the first day', () => {
+describe('4. a store over capacity keeps everything and charges nothing', () => {
+  it('30 skiffs parked at a fresh station exceed the free storage, owe nothing, and block more until property is bought', () => {
     const site = docked(); const d = SHIP.skiff; const q = parkedShipQuote(d, site.tech);
     for (let i = 0; i < 30; i++) { P.assets.ships.push({ id: 's' + (100 + i), ship: d.id, mods: q.mods.slice(), hull: 1, fuel: 0, cargo: {}, sys: site.sysId, site: site.id, insured: false, captain: null, role: null, job: null, impounded: false }); }
     expect(P.assets.storage[site.id]).toBeUndefined();
-    const over = 30 * d.size * STORAGE.shipUnits - storageCapOf(site.id); expect(rentPerDay(site.id)).toBe(over * STORAGE.rentPerUnit);
-    const c0 = P.credits; storageDay(2); expect(c0 - P.credits).toBe(rentPerDay(site.id)); expect(c0 - P.credits).toBeGreaterThan(0);
-  });
-  it('unpaid rent on ships alone eventually impounds the ships, and the impound can be released', () => {
-    const site = docked(); const d = SHIP.skiff; const q = parkedShipQuote(d, site.tech);
-    for (let i = 0; i < 30; i++) P.assets.ships.push({ id: 's' + (100 + i), ship: d.id, mods: q.mods.slice(), hull: 1, fuel: 0, cargo: {}, sys: site.sysId, site: site.id, insured: false, captain: null, role: null, job: null, impounded: false });
-    P.credits = 0; for (let day = 2; day < 2 + STORAGE.impoundAfter; day++) storageDay(day);
-    expect(P.assets.ships.every(s => s.impounded)).toBe(true); expect(P.assets.storage[site.id].impound!.ships).toHaveLength(30);
-    P.credits = 1e7; expect(releaseImpound(site.id).ok).toBe(true); expect(P.assets.ships.some(s => s.impounded)).toBe(false);
+    expect(storageUsed(site.id)).toBe(30 * shipM3(d.id)); expect(storageUsed(site.id)).toBeGreaterThan(storageCapOf(site.id));
+    const c0 = P.credits; storageDay(2); expect(P.credits).toBe(c0); expect(P.assets.ships).toHaveLength(30);
+    expect(buyShipParked(site, 'skiff', q).ok).toBe(false);
   });
   it('a single hangared ship inside the free capacity creates no store record and no rent', () => {
     const site = docked(); buyShipParked(site, 'skiff', parkedShipQuote(SHIP.skiff, site.tech)); const c0 = P.credits; storageDay(2);

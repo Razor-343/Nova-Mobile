@@ -9,14 +9,16 @@ import { syncWorld } from '../../src/sim/game/worldTick';
 import { migrateSave } from '../../src/save/migrate';
 import { MAX_FLEET } from '../../src/sim/game/living';
 import {
-  assignCaptain, buyShipParked, crewById, escortCap, jobCap, jobCount, ownedShip, parkedShipQuote, releaseEscort, removeCaptain, roleBlock, setFleetRole, stopJob, storeAt, boardCrew,
+  assignCaptain, buyLot, buyShipParked, storageFree, crewById, escortCap, jobCap, jobCount, ownedShip, parkedShipQuote, releaseEscort, removeCaptain, roleBlock, setFleetRole, stopJob, storeAt, boardCrew,
 } from '../../src/sim/game/assets';
+import { shipM3 } from '../../src/sim/game/volume';
 import { FLAGSHIP } from '../../src/sim/game/holdings';
 import { advanceGameDays } from '../../src/sim/clock';
 
 const advance = (days: number) => { for (let i = 0; i < days; i++) { advanceGameDays(1); syncWorld(); } };
 /** A parked skiff with a hired pilot as captain, ready for a role. */
 function captained(site: Site, hull = 'skiff'): string {
+  while (storageFree(site.id) < shipM3(hull)) expect(buyLot(site, 'hangar').ok).toBe(true); // storage is by volume (ISL-148): property buys the room
   expect(buyShipParked(site, hull, parkedShipQuote(SHIP[hull], site.tech)).ok).toBe(true);
   const id = P.assets.ships[P.assets.ships.length - 1].id; const pid = hireRole(site, 'pilot');
   const r = assignCaptain(site, id, pid); expect(r.ok, r.msg).toBe(true); return id;

@@ -4,7 +4,7 @@ import './helpers';
 import { docked, fullStations, hireRole } from './helpers';
 import { P } from '../../src/sim/game/state';
 import { SHIP } from '../../src/content/tables';
-import { FLEET_ROLE_DEFS, CREW_ROLE_DEFS, CREW_TRAITS, CREW_WAGE_PER_SKILL, STORAGE, FLEET_LIMITS } from '../../src/content/data/crew';
+import { FLEET_ROLE_DEFS, CREW_ROLE_DEFS, CREW_TRAITS, CREW_WAGE_PER_SKILL, FLEET_LIMITS } from '../../src/content/data/crew';
 import { assignCaptain, boardCrew, buyShipParked, parkedShipQuote, setFleetRole, storeAt, unfitToStorage, ownedShipValue } from '../../src/sim/game/assets';
 import { FLAGSHIP } from '../../src/sim/game/holdings';
 import { shipValue } from '../../src/sim/game/state';
@@ -70,7 +70,7 @@ describe('crew and storage content data', () => {
     for (const r of CREW_ROLE_DEFS) { expect(r.name.length).toBeGreaterThan(2); expect(r.effect.length).toBeGreaterThan(5); expect(r.wage).toBeGreaterThan(0); }
     for (const t of CREW_TRAITS) { expect(t.skillMul).toBeGreaterThan(0); expect(t.wageMul).toBeGreaterThan(0); expect(t.name.length).toBeGreaterThan(2); }
     expect(FLEET_ROLE_DEFS.map(r => r.id)).toEqual(['escort', 'hauler', 'miner', 'patrol', 'scout']);
-    expect(CREW_WAGE_PER_SKILL).toBeGreaterThan(0); expect(STORAGE.rentPerUnit).toBeGreaterThan(0); expect(STORAGE.impoundAfter).toBeGreaterThan(0);
+    expect(CREW_WAGE_PER_SKILL).toBeGreaterThan(0);
     expect(FLEET_LIMITS.jobMax).toBe(24); expect(FLEET_LIMITS.jobBase).toBeLessThan(FLEET_LIMITS.jobMax);
   });
 });
@@ -88,7 +88,7 @@ describe('storage and crew tab markup', () => {
   it('every action the panels emit is registered', async () => {
     const { initHoldingsActs } = await import('../../src/ui/holdingsActs'); const acts: Record<string, (a: string) => void> = {};
     initHoldingsActs(acts, { site: () => fullStations()[0], say: () => { }, refit: () => { }, wingsChanged: () => { }, save: () => { } });
-    for (const a of ['unfit', 'sellfit', 'fitstore', 'buypark', 'sfit', 'ssellmod', 'sstash', 'sfetch', 'sbuy', 'simpound', 'sswitch', 'srepair', 'ssellship', 'chire', 'cdismiss', 'cboard', 'cashore', 'ccaptain', 'cuncaptain', 'cstop', 'crole', 'crelease', 'asearch', 'akind', 'afaction', 'asys', 'aclear']) expect(acts[a], a).toBeTypeOf('function');
+    for (const a of ['unfit', 'sellfit', 'fitstore', 'buypark', 'sfit', 'ssellmod', 'sstash', 'sfetch', 'sbuy', 'slotbuy', 'slotsell', 'sswitch', 'srepair', 'ssellship', 'chire', 'cdismiss', 'cboard', 'cashore', 'ccaptain', 'cuncaptain', 'cstop', 'crole', 'crelease', 'asearch', 'akind', 'afaction', 'asys', 'aclear']) expect(acts[a], a).toBeTypeOf('function');
   });
   it('the unfit action stores the module without selling it', async () => {
     const { initHoldingsActs } = await import('../../src/ui/holdingsActs'); const acts: Record<string, (a: string) => void> = {}; const site = docked();
