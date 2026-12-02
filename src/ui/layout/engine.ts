@@ -32,7 +32,7 @@ export interface LayoutInput { viewport: Viewport; margin?: number; gap?: number
   /** Phone: the open panel is placed before every floater (ISL-143), so the HUD makes room for it and not the other way round. */
   phone?: boolean;
   /** Phone: world-anchored obstacles (reticle ring, target bracket). The panel is placed before they are reserved, so it keeps its full sheet size; only the floaters give way to them. */
-  soft?: FixedItem[]; }
+  soft?: readonly FixedItem[]; }
 export interface Placed extends Placement { id: string; }
 export interface LayoutResult { bounds: Rect; placed: Record<string, Placed>; /** Ids that could not be placed at all (no free gap): the caller hides them. */ hidden: string[]; }
 
