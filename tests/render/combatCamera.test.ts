@@ -141,3 +141,15 @@ describe('ship stays at the screen centre (ISL-140)', () => {
     }
   });
 });
+
+describe('frameCombat keeps the player inside a thin safe rect (ISL-161)', () => {
+  it('the player lands inside the real rect even where fitRect widens it', () => {
+    const W = 360, H = 780, safe = { l: 46, t: 150, r: 314, b: 230 }; // 80 px tall: thinner than FIT_EXTENT_MIN
+    for (const tgt of [{ x: 800, z: -300 }, { x: -600, z: 900 }, { x: 50, z: 2000 }]) {
+      const r = frameCombat({ player: { x: 0, z: 0 }, target: tgt, W, H, safe, fov: FOV, shipLen: LEN });
+      const a = groundCam(r.cx, r.cz, r.h, FOV, W, H).project(0, 0)!;
+      expect(a.x).toBeGreaterThanOrEqual(safe.l - 1); expect(a.x).toBeLessThanOrEqual(safe.r + 1);
+      expect(a.y).toBeGreaterThanOrEqual(safe.t - 1); expect(a.y).toBeLessThanOrEqual(safe.b + 1);
+    }
+  });
+});

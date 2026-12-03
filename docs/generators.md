@@ -34,7 +34,7 @@ A contract is built from:
 
 `reward = clamp(base × (1 + 0.45 × √jumps) × size × (1 + 0.06 × (tech − 1)) × Π complication pay + min(4% of target hull price, 6000), 300, 40000)`.
 
-`jumps` is the estimated lane jumps over the whole route. The curve reads only jumps, cargo or passenger count, the site's tech level and the target hull's price. It never reads body radius, orbital distance or light-years, so the ISL-139 bug (`radius × 1.2` paying billions) cannot recur. `REWARD.cap` is a hard ceiling per contract; E-A1 owns global economy caps and can lower it. Perks (`deliveryPay`, `bounty`, ...) multiply the result at payout. Sampled over 10,000 stations the median is a few thousand credits.
+`jumps` is the estimated lane jumps over the whole route. The curve reads only jumps, cargo or passenger count, the site's tech level and the target hull's price. It never reads body radius, orbital distance or light-years, so the ISL-139 bug (`radius × 1.2` paying billions) cannot recur. `REWARD.cap` is `REWARD_CEILING` (40,000 cr), the single per-contract ceiling. Perks (`deliveryPay`, `bounty`, ...) and the twist multiply the result at payout, and the clamp `min(computed, REWARD_CEILING)` is applied after them (and after arc step/finale multipliers), so the credits actually awarded never exceed it. E-A1 owns global economy caps and can lower it. Sampled over 10,000 stations the median is a few thousand credits.
 
 ### Objective checker
 
