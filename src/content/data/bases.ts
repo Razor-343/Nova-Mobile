@@ -126,8 +126,6 @@ export const RAID = {
   patrolDamage: 0.12,
 };
 
-export const STATION_NAMES = ['Anvil', 'Lantern', 'Harbour', 'Kestrel', 'Cairn', 'Tidewater', 'Foundry', 'Beacon', 'Ledger', 'Orchard', 'Spindle', 'Bastion'];
-
 /** Content checks. `commodities`: known commodity ids; returns a list of problems (empty = valid). */
 export function validateBases(commodities: readonly string[], services: readonly string[]): string[] {
   const e: string[] = [];

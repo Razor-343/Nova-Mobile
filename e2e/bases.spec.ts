@@ -38,6 +38,7 @@ test('claim, build, haul, staff, produce and sell: the station loop through the 
   await expect(card(page, 'bclaim', 'orbit')).toBeVisible();
   await page.screenshot({ path: info.outputPath('claim.png') });
   await card(page, 'bclaim', 'orbit').click();
+  await card(page, 'bclaimgo', 'orbit').click();
   expect(await P(page, 'P.bases.list.length')).toBe(1);
   // The claim card turned into "Your station" with Set course: the station is in orbit (ISL-120), not on the host's landing list.
   await expect(card(page, 'bclaim')).toHaveCount(0);
@@ -147,6 +148,7 @@ for (const size of [180, 600, 2000, 10000]) {
     await open(found!.ground);
     await land(found!.wild).click();
     await card(page, 'bclaim', 'ground').click();
+    await card(page, 'bclaimgo', 'ground').click();
     await page.locator('#overlay button[data-a="depart"]').click();
     const brk = page.locator('#overlay button[data-a="close"]', { hasText: 'Break orbit' }); if (await brk.count()) await brk.click();
     await page.evaluate(({ a, b }) => { const w = (window as any).__game.world; for (const id of [a, b]) { const x = w.det.bodies.find((y: any) => y.id === id); x.hot = true; x.grav = 2.4; } }, { a: found!.orbit, b: found!.ground });
@@ -154,6 +156,7 @@ for (const size of [180, 600, 2000, 10000]) {
     await open(found!.orbit);
     await expect(page.locator('#overlay button[data-a="land"][disabled]').first()).toContainText('Needs');
     await card(page, 'bclaim', 'orbit').click();
+    await card(page, 'bclaimgo', 'orbit').click();
     const st = await P(page, 'P.bases.list.find(h => h.mode === "orbit").body + "/" + P.bases.list.find(h => h.mode === "orbit").id') as string;
     await expect(land(st)).toHaveCount(0); // the station is in orbit now (ISL-120), not on the host's landing list
     await expect(goTo(st)).toBeEnabled(); await expect(goTo(st)).toContainText('Set course');
@@ -173,3 +176,49 @@ for (const size of [180, 600, 2000, 10000]) {
     expect(errors).toEqual([]);
   });
 }
+
+test('naming (ISL-209): claim asks for a name, cancel is free, the custom name shows on the Holding tab and the map, rename follows', async ({ page }) => {
+  const errors: string[] = []; page.on('pageerror', e => errors.push(String(e)));
+  await start(page); await parkAtClaimable(page);
+  await page.evaluate(() => { (window as any).__game.P().credits = 2_000_000; });
+  await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.kind === 'body' && !!c.label; });
+  for (let i = 0; i < 6; i++) { const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click(); try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; } }
+  // Claim opens a prompt pre-filled with a suggestion; cancel aborts with no charge.
+  const credits0 = await P(page, 'P.credits');
+  await card(page, 'bclaim', 'orbit').click();
+  const input = page.locator('#overlay #hname');
+  await expect(input).toBeVisible(); expect(await input.inputValue()).toMatch(/ Station$/);
+  expect(await input.inputValue()).not.toBe('Orchard Station');
+  await card(page, 'bclaimcancel').click();
+  expect(await P(page, 'P.bases.list.length')).toBe(0); expect(await P(page, 'P.credits')).toBe(credits0);
+  // An empty name is refused and the prompt stays open.
+  await card(page, 'bclaim', 'orbit').click(); await input.fill('   '); await card(page, 'bclaimgo', 'orbit').click();
+  await expect(page.locator('#overlay')).toContainText('Give it a name'); expect(await P(page, 'P.bases.list.length')).toBe(0);
+  // A typed name is taken as is.
+  await input.fill('Journey\'s End'); await card(page, 'bclaimgo', 'orbit').click();
+  expect(await P(page, 'P.bases.list[0].name')).toBe('Journey\'s End');
+  await expect(page.locator('#overlay .card.yours')).toContainText('Journey\'s End');
+  await card(page, 'close').click();
+  // In space the station body carries the name; dock and see it on the Holding tab.
+  await page.evaluate(() => {
+    const w = (window as any).__game.world, b = w.det.bodies.find((x: any) => x.holding), p = w.player;
+    p.x = b.x + b.radius + 80; p.z = b.z; p.vx = p.vz = 0; w.autopilot = false; w.cruise = false;
+  });
+  await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.label === 'DOCK' && !!c.body?.holding; });
+  expect(await page.evaluate(() => (window as any).__game.world.det.bodies.find((x: any) => x.holding).name)).toBe('Journey\'s End');
+  await page.locator('#k-ctx').click();
+  await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
+  await expect(page.locator('#overlay #hrename')).toHaveValue('Journey\'s End');
+  // Rename: the Holding tab, the station body (system map and contacts read it) and the asset list follow.
+  await page.locator('#overlay #hrename').fill('Second Wind');
+  await card(page, 'brename').click();
+  await expect(page.locator('#overlay #hrename')).toHaveValue('Second Wind');
+  expect(await P(page, 'P.bases.list[0].name')).toBe('Second Wind');
+  await page.evaluate(() => (window as any).__game.systemDetail((window as any).__game.P().sys));
+  expect(await page.evaluate(() => (window as any).__game.world.det.bodies.find((x: any) => x.holding).name)).toBe('Second Wind');
+  await expect(page.locator('#overlay header h1')).toHaveText('Second Wind');
+  await card(page, 'depart').click();
+  await page.locator('#radar').click(); // the system map
+  await expect(page.locator('#overlay')).toContainText('Second Wind');
+  expect(errors).toEqual([]);
+});

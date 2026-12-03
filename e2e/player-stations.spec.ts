@@ -80,6 +80,7 @@ test('claim an orbit, see the beacon in space, fly there and dock, order the cor
   await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.kind === 'body' && !!c.label; });
   await pressContext(page);
   await card(page, 'bclaim', 'orbit').click();
+  await card(page, 'bclaimgo', 'orbit').click();
   await expect(page.locator('#overlay')).toContainText('dock there to order the core');
   // The orbit screen no longer lists the station as a landing site.
   const siteId = await page.evaluate(() => { const P = (window as any).__game.P(); return `${P.bases.list[0].body}/${P.bases.list[0].id}`; });

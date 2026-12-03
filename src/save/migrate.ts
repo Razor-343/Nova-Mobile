@@ -6,7 +6,7 @@ import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, Wo
 import { ClockState, newClock, dayAt, wallNow } from '../sim/clock';
 import { Player, Mission, GenInfo, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, PropertyLot, Placement } from '../sim/game/holdings';
-import { BasesState, Holding, BaseModuleState, basesDefaults } from '../sim/game/baseTypes';
+import { BasesState, Holding, BaseModuleState, basesDefaults, tidyHoldingName } from '../sim/game/baseTypes';
 import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
 import { GATE, isGateModule } from '../content/data/gateways';
 import { GatesState, Gate, GateAccess, gatesDefaults, newGate, openAccess } from '../sim/game/gateTypes';
@@ -445,7 +445,7 @@ function cleanBases(v: unknown, nSys: number, day: number): BasesState {
     if (Array.isArray(h.modules)) for (const m of h.modules) { const c = cleanBaseModule(m); if (c && (kind === 'station' || BASE_MODULE[c.id].where !== 'station') && mods.length < cap) mods.push(c); }
     ids.add(h.id); bodies.add(h.body);
     out.list.push({
-      id: h.id, name: cleanName(h.name).slice(0, 24) || 'Holding', sys: h.sys, body: h.body, mode: h.mode === 'orbit' ? 'orbit' : 'ground', kind, since: Math.floor(num(h.since, 1, 1, 1e7)),
+      id: h.id, name: tidyHoldingName(h.name) || 'Holding', sys: h.sys, body: h.body, mode: h.mode === 'orbit' ? 'orbit' : 'ground', kind, since: Math.floor(num(h.since, 1, 1, 1e7)),
       modules: mods, sell: h.sell !== false, besiegedUntil: Math.floor(num(h.besiegedUntil, 0, 0, 1e7)), raidsHeld: Math.floor(num(h.raidsHeld, 0, 0, 1e6)),
       raidsLost: Math.floor(num(h.raidsLost, 0, 0, 1e6)), last: String(h.last ?? '').replace(/[<>&"'`]/g, '').slice(0, 200),
     });
