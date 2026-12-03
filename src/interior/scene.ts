@@ -12,7 +12,7 @@ import { DECK_H, type Blocker } from './avatar';
 import { buildNpcs } from './npcs';
 
 export const WALL_H = 2.8;
-export interface InteriorGroup extends THREE.Group { userData: { /** Props the avatar slides round: a reactor, a crate stack, a counter. */ blockers: Blocker[]; tick?: (t: number) => void } }
+export interface InteriorGroup extends THREE.Group { userData: { /** Props the avatar slides round: a reactor, a crate stack, a counter. */ blockers: Blocker[]; /** Shows deck `d` and those below it. */ showDeck: (d: number) => void; tick?: (t: number) => void } }
 
 type Geo = THREE.BufferGeometry;
 function paint(g: Geo, colour: number): Geo {
@@ -61,6 +61,11 @@ export function buildInteriorScene(l: InteriorLayout): InteriorGroup {
   const kept = l.look ? { patched: 0.78, worn: 0.92, clean: 1.12 }[l.look.condition] : 1, rich = l.look ? l.look.wealth : 0;
   const wallCol = shade(l.accent === undefined ? 0x1c2638 : lerp(0x1c2638, l.accent, 0.28), kept), deck = shade(l.accent === undefined ? 0x3a4658 : lerp(0x3a4658, l.accent, 0.3), kept);
   const trimAccent = rich > 0.6 ? lerp(l.accent ?? 0x8090a8, 0xe8c060, (rich - 0.6) * 1.2) : l.accent ?? 0x8090a8;
+  const deckGroups: THREE.Group[] = [];
+  const add = (to: THREE.Group, geos: Geo[], emissive = 0, basic = false) => {
+    if (!geos.length) return; const merged = mergeGeometries(geos, false)!; for (const x of geos) x.dispose();
+    to.add(new THREE.Mesh(merged, basic ? new THREE.MeshBasicMaterial({ vertexColors: true }) : new THREE.MeshLambertMaterial({ vertexColors: true, emissive, emissiveIntensity: 0.15 })));
+  };
   for (let d = 0; d < (l.decks ?? 1); d++) {
   const mark = [floor.length, walls.length, pr.length, marks.length], o0 = obstacles.length, rooms = l.rooms.filter(r => r.deck === d), base = d * l.w * l.h;
   const at = (x: number, y: number) => x >= 0 && y >= 0 && x < l.w && y < l.h && l.walk[base + y * l.w + x] === 1;
@@ -166,12 +171,11 @@ export function buildInteriorScene(l: InteriorLayout): InteriorGroup {
   }
   const off = d * DECK_H; // this deck's geometry sits one deck height above the last
   if (off) { [floor, walls, pr, marks].forEach((a, i) => { for (const x of a.slice(mark[i])) x.translate(0, off, 0); }); for (const o of obstacles.slice(o0)) o.deck = d; }
+  const dg = new THREE.Group(); deckGroups.push(dg); g.add(dg);
+  [[floor, 0x223344, false], [walls, 0, false], [pr, 0, false], [marks, 0, true]].forEach(([a, em, basic], i) => add(dg, (a as Geo[]).slice(mark[i]), em as number, basic as boolean));
   }
-  const add = (geos: Geo[], emissive = 0, basic = false) => {
-    if (!geos.length) return; const merged = mergeGeometries(geos, false)!; for (const x of geos) x.dispose();
-    g.add(new THREE.Mesh(merged, basic ? new THREE.MeshBasicMaterial({ vertexColors: true }) : new THREE.MeshLambertMaterial({ vertexColors: true, emissive, emissiveIntensity: 0.15 })));
-  };
-  add(floor, 0x223344); add(walls); add(pr); add(marks, 0, true);
+  /** Hides the decks above `d`, so the camera above the avatar sees into the deck it stands on (the avatar's view calls this when it changes deck). */
+  g.userData.showDeck = (d: number) => deckGroups.forEach((q, i) => { q.visible = i <= d; }); g.userData.showDeck(0);
   if (l.npcs.length) { const crowd = buildNpcs(l); g.add(crowd); g.userData.tick = crowd.userData.tick; }
   g.userData.blockers = obstacles;
   g.add(new THREE.AmbientLight(0xb4c4dc, l.look ? { patched: 0.85, worn: 0.95, clean: 1.1 }[l.look.condition] : 1.0)); const sun = new THREE.DirectionalLight(0xffffff, 1.0); sun.position.set(0.4, 1, 0.3); g.add(sun);

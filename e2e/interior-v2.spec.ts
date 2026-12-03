@@ -94,7 +94,7 @@ type Scene = { name: string; ship?: { id: string; fit: 'std' | 'full' }; station
 const SCENES: Scene[] = [
   { name: '1-smallest-ship', ship: { id: 'skiff', fit: 'std' }, room: 'cockpit' },
   { name: '2-medium-ship', ship: { id: 'harrow', fit: 'full' }, room: 'cargo' },
-  { name: '3-capital-ship', ship: { id: 'reaverstorm', fit: 'full' }, room: 'hangar' },
+  { name: '3-capital-ship', ship: { id: 'reaverstorm', fit: 'full' }, room: 'lab' },
   { name: '4-npc-station', station: { kind: 'npc', id: 'hub', type: 'tradehub', faction: 'concord', services: ['market', 'outfit', 'missions', 'repair', 'fuel', 'bar', 'carto'] }, room: 'concourse' },
   { name: '5-player-station-6-modules', station: { kind: 'player', id: 'p6', modules: ['core', 'dock', 'habitat', 'storage', 'market', 'factory'].map(id => ({ id, state: 'built' })), services: ['fuel', 'repair', 'bar', 'market', 'shipyard'] }, room: 'habring' },
 ];
