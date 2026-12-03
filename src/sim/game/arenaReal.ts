@@ -15,6 +15,7 @@ import { RealDetail, RealGameBody, updateRealOrbits, zoneOf } from './realDetail
 import { CruiseEnv, CruiseEvent, CruiseState, Well, disengage, engage, cruiseStep, newCruise } from './inSystemCruise';
 import { KM_PER_GU, guToAu, guToKm, kmToGu } from './scale';
 import { Belt, Zone, inBelt } from './systemGen';
+import { placeHeights } from './layers';
 
 /** Player distance from the arena origin (gu) that triggers a floating-origin shift: 1,000 km. */
 export const REBASE_GU = 50000;
@@ -61,6 +62,7 @@ export class RealSpace {
     updateRealOrbits(this.det, t);
     const f = bs[this.frame], fx = f.x, fz = f.z;
     for (const b of bs) { b.x = b.x - fx + this.ax; b.z = b.z - fz + this.az; }
+    placeHeights(bs, f.h ?? 0);
     if (!this.placed) { this.placed = true; for (let i = 0; i < bs.length; i++) { this.px[i] = bs[i].x; this.pz[i] = bs[i].z; } }
   }
 

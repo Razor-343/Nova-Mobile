@@ -90,7 +90,7 @@ export class TrackingComputer {
   /** Feed back an observed angular miss (aimed minus true bearing of the target at closest approach). */
   observe(missAngle: number): void { this.bias -= this.spec.walkGain * missAngle; }
   /** Walk without per-shot feedback: an idealised tracer correction from the known bias. */
-  walk(): void { this.bias *= 1 - this.spec.walkGain; }
+  walk(k = 1): void { this.bias *= 1 - this.spec.walkGain * k; }
   aim(ideal: number, rng: Rng): number { return wrap(ideal + this.bias + rng.gauss() * this.spec.jitter * this.noise); }
   drop(): void { this.target = -1; this.bias = 0; }
 }

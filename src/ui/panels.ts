@@ -72,7 +72,10 @@ import type { Hail } from './storyModel';
 import { planRoute, reachable, bestMargin } from './routeModel';
 import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, tutorialBlock, acceptTutorial, showTip, setTips } from './tutorial/runtime';
 import { KM_PER_GU, hudDistance } from '../sim/game/scale';
-import { boundaryRows, drawSystemChart } from './systemChart';
+import { boundaryRows } from './systemChart';
+import { drawSystemMap3d, initSystemMapActs, systemMapCard } from './systemMap3d';
+import { beltEntries, navPointGu } from '../sim/game/navPoints';
+import { galaxyNow } from '../sim/game/clock';
 import { mapLandmarks } from '../sim/game/galaxyScale';
 import { gameDay, deadlineText } from '../sim/clock';
 import { mapRevealed } from '../sim/game/devFlags';
@@ -726,7 +729,9 @@ registerCheatActs(acts, {
 
 // ------------------------------------------------------------------ system map
 
-export function systemScreen() { openMap(systemRender, () => drawSystemChart(app.world.arena)); }
+export function systemScreen() { openMap(systemRender, () => { if (app.world.arena.real) drawSystemMap3d(app.world.arena, () => refresh()); }); }
+// The 3D system map (ISL-147): runAct re-renders after each of its actions, so its own refresh is a no-op here.
+initSystemMapActs(acts, { arena: () => app.world.arena, refresh: () => {}, close, say: m => app.toast(m) });
 /** Faction war (8.4): the owner's hold on a system, 0..100, with the original owner when it has changed hands. */
 function controlRow(id: number): string {
   const owner = systemOwner(id), c = controlOf(id, owner), orig = galaxy()[id].faction;
@@ -755,9 +760,15 @@ function systemRender(): string {
   let h = `<div class="card"><div class="row"><span>Star</span><b>${starOf(sys).cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Patrol coverage</span>${coverageTag(sys.id)}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div>${real ? boundaryRows(real.det) : ''}</div>`;
   const known = (b: Body) => w.arena.bodyKnown(b);
   if (real) {
-    h += `<div class="card"><canvas id="schart" class="schart" aria-label="System chart"></canvas></div>`;
-    // Bodies orbit the star (parent 0) or a world; the companion star and planets are top-level rows.
-    for (const b of det.bodies) { if (b.idx === 0 || (b.parent > 0 && det.bodies[b.parent].kind !== 'star') || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && c.idx !== b.idx && known(c)) h += rowFor(c, true); }
+    h += systemMapCard(w.arena);
+    // Bodies orbit the star (parent 0) or a world; the companion star and planets are top-level rows, moons and stations under
+    // their world, sub-moons under their moon (ISL-147).
+    const rows = (b: Body, depth: number) => { h += rowFor(b, depth > 0); if (depth < 2) for (const c of det.bodies) if (c.parent === b.idx && c.idx !== b.idx && known(c)) rows(c, depth + 1); };
+    for (const b of det.bodies) { if (b.idx === 0 || (b.parent > 0 && det.bodies[b.parent].kind !== 'star') || !known(b)) continue; rows(b, 0); }
+    // Belts and rings (ISL-147): each row flies to the belt's named entry point; any other point on it can be picked on the map.
+    const entries = beltEntries(real.det);
+    if (entries.length) h += '<h3>Belts and rings</h3>' + entries.map((e, i) => { const [ex, ez] = navPointGu(real.det, e, galaxyNow()), d = Math.hypot(ex - p.x, ez - p.z);
+      return `<div class="card site ${w.arena.activeNavPoint?.id === e.id ? 'sel' : ''}"><div><b>${esc(e.name)}</b><div class="dim">Entry point · ${hudDistance(d * KM_PER_GU)}</div></div>${btn('Set course', 'bcourse', i, 'sm pri')}</div>`; }).join('');
   } else for (const b of det.bodies) { if (b.parent >= 0) continue; if (b.kind === 'star' || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && known(c)) h += rowFor(c, true); }
   h += gateRows(w) + contactRows(w);
   return frame(`${sys.name} system`, 'Setting a course engages the autopilot, which uses cruise drive on long legs.', h, btn('Close', 'close', '', 'big'));
@@ -777,6 +788,7 @@ function contactRows(w: typeof app.world): string {
   return '<h3>Contacts</h3>' + vs.map(v => `<div class="card site ${w.arena.navContactId() === v.id ? 'sel' : ''}"><div><b>${esc(v.label)}</b> ${v.mission ? '<span class="tag">Mission</span>' : ''}<div class="dim">${v.resolved ? v.kind : 'Faint return'} · ${rangeText(v, ' u')}${v.resolved ? '' : ` · signal ${v.signalPct}%`}</div></div>${btn('Set course', 'ccourse', v.id, 'sm pri')}</div>`).join('');
 }
 acts.ccourse = id => { const w = app.world; const m = w.arena.selectContact(String(id), true); close(); app.toast(m); };
+acts.bcourse = i => { const w = app.world, rs = w.arena.real; if (!rs) return; const e = beltEntries(rs.det)[+i]; if (!e) return; const m = w.arena.navToPoint(e, true); close(); app.toast(m); };
 acts.course = i => { const w = app.world; w.nav = w.det.bodies[+i]; w.autopilot = true; close(); app.toast(`Autopilot: ${w.nav.name}`); };
 
 // ------------------------------------------------------------------ interstellar (ISL-64)

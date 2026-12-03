@@ -304,6 +304,8 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .hud-win[data-shrunk] .win-body { overflow-y:auto; }
 #hud *, #toast { scrollbar-width:thin; }
 .schart { display:block; width:100%; height:min(78vw, 380px); border-radius:8px; }
+.smap { touch-action:none; cursor:crosshair; }
+.smap-ctl { gap:6px; flex-wrap:wrap; margin-top:6px; }
 /* Interstellar planner and trips (ISL-64) */
 .irow { display:flex; justify-content:space-between; gap:10px; padding:2px 0; font-size:13px; flex-wrap:wrap; } .irow span { color:var(--dim); } .irow b { text-align:right; }
 .card.hold { border-color:#ffc84a; } .card.warnbox { border-color:#6b4a22; } .card.warnbox .warn { font-size:12px; padding:2px 0; }

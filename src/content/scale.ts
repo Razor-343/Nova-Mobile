@@ -2,7 +2,7 @@
 // The physics engine reads these; docs/research/scaling.md explains and justifies them. Provisional until
 // the combat sim (addendum A2) is tuned; change them here only, never inline in the sim.
 
-/** Game units per real metre. 1 game unit = 20 m. Ship hulls are drawn far larger than real scale to be readable. */
+/** Game units per real metre. 1 game unit = 20 m. Ships fly at their real E9 lengths (a 20 m fighter is 1 gu); the renderer only magnifies a hull too small to see. */
 export const DIST_SCALE = 0.05;
 
 /** Game units per second per real m/s. 2.5 km/s (EMRG) becomes ~1900 u/s, matching the prototype railgun. */

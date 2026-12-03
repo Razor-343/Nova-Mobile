@@ -10,6 +10,7 @@
 // debris. AI ships decide through src/sim/ai/tactics.ts and act through the same fire control as the player.
 import { FACTION, MODULE, SHIP, SHIPS, ShipDef, WeaponDef, autoFit, COMMODITIES, COMMODITY } from '../../content/tables';
 import type { AmmoRecord } from '../../content/schema';
+import { hullLengthM } from '../../content/data/shipClasses';
 import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
 import { overlayHoldings } from './bases';
 import { bus, type FlightState, type NearKind } from '../../core/events';
@@ -45,7 +46,7 @@ import { leadSolution, Solution, timeToImpact } from '../combat/firecontrol';
 import { accelG } from '../combat/gforce';
 import { Contact, DEFAULT_MISSILE, Missile } from '../combat/missile';
 import { HE_MJ_PER_KG, Munition, munitionFromAmmo, realSpeed } from '../combat/penetration';
-import { MASS_SCALE } from '../../content/scale';
+import { MASS_SCALE, metresToUnits } from '../../content/scale';
 import { FIRE_PRESETS, FirePreset, PRESET_INFO, predictPath, CombatView, MountView, OrdnanceView, RingView, ShipStatusView, TRAJECTORY_SECONDS } from '../combat/view';
 import {
   CombatMount, HULL_MJ, MAX_SHOT_RATE, MAX_SHOT_RATE_LOW, MountDef, ShipCombat, ShipCombatOptions, Shot, WEAPON_FAMILIES as FAMILIES,
@@ -69,6 +70,8 @@ import { isReal } from './layout';
 import { starOf } from './starView';
 import type { RealDetail, RealGameBody } from './realDetail';
 import { AUTO_CRUISE_GU, DESPAWN_GU, LOCAL_GU, REBASE_GU, RealSpace, surfaceGu } from './arenaReal';
+import { collideStructures } from './layers';
+import { NavPoint, navPointGu } from './navPoints';
 import { ASTRO } from '../../content/data/astro';
 import { galaxyNow } from './clock';
 import { KM_PER_GU } from './scale';
@@ -87,8 +90,10 @@ export const SCOOP_REGEN = 0.0005;
 /** Collision body ids for asteroids start here, well above any ship id. */
 export const ROID_ID_BASE = 1 << 20;
 
+/** A hull's physical length in gu: the real length of its E9 class (hullLengthM), at the one real distance scale. The sim
+ *  collides and hits at this size; the renderer draws it at this size and only magnifies it when it would fall under a few pixels. */
 export function shipLength(def: ShipDef): number {
-  return [16, 40, 92][def.size - 1] * clamp(Math.pow(def.mass / [40, 190, 600][def.size - 1], 0.3), 0.75, 1.5);
+  return metresToUnits(hullLengthM(def));
 }
 
 export interface ArenaBudgets {
@@ -168,10 +173,13 @@ export const MISSILE_ID_BASE = 1 << 24;
 const GHOST_OWNER = -7;
 /** Fixed mounts can gimbal this far off the nose to follow a lead solution. */
 export const GIMBAL = 0.25;
+/** Fraction of the tracker's walk gain each gun round fired at a target applies (point defence walks at 1). */
+export const GUN_WALK = 0.5;
 /** Touch aim assist (ISL-49): the player's fixed mounts follow the lead solution from this far off the nose. */
 export const TOUCH_GIMBAL = 0.6;
-/** Hull radius (gu) with radar cross-section 1. */
-export const RCS_RADIUS = 8;
+/** Hull radius (gu) with radar cross-section 1: a 32 m hull. Warships were drawn about 10x real length before ships took
+ *  their E9 sizes, so this keeps their radar returns where they were tuned (was 8 at drawn sizes). */
+export const RCS_RADIUS = 0.8;
 /** Steps between sensor sweeps. */
 const SENSOR_INTERVAL = 10;
 /** Steps between passive sensing passes of the long-range picture (ISL-62): 4 Hz. */
@@ -728,6 +736,7 @@ export class Arena {
   /** Bodies to galaxy time, then NPCs ride with the body they are nearest (a station's traffic keeps up with its orbit). */
   private placeReal(): void {
     const rs = this.real!; rs.place(galaxyNow());
+    if (this.nav && this.nav === this.navPt) this.placeNavPoint();
     const reassign = this.sim.tick % 60 === 0;
     for (const s of this.ships) {
       if (s.isPlayer || s.wing || s.dead) continue;
@@ -746,6 +755,8 @@ export class Arena {
       // Formation wingmen cruise with you.
       for (const s of this.ships) if (s.wing && s !== p && !s.dead) { const w = s.body; w.x += dx; w.px += dx; w.y += dz; w.py += dz; s.wing.hx += dx; s.wing.hz += dz; }
     }
+    // ISL-147: stations and wrecks in the flight plane are solid; everything else is passed over or under (layers.ts).
+    collideStructures(this.det.bodies, this.ships);
     rs.updateFrame(p.x, p.z, this.gateFrame(p.x, p.z));
     if (p.x * p.x + p.z * p.z > REBASE_GU * REBASE_GU) this.shiftAll(-p.x, -p.z);
     for (const s of this.ships) {
@@ -774,6 +785,7 @@ export class Arena {
     this.sensors.shift(dx, dz); // first: a track may hold a wreck object itself, and copies it before the wrecks move
     for (const w of this.wrecks) { w.x += dx; w.z += dz; }
     if (this.wp) { this.wp.x += dx; this.wp.z += dz; }
+    if (this.navPt) { this.navPt.x += dx; this.navPt.z += dz; }
   }
 
   /** Mineable rocks of a belt's dense patch spawn around you while you are inside it, and go when you leave. */
@@ -1308,7 +1320,10 @@ export class Arena {
         m.tracker.noise = this.aimNoise(s, tgt, dist);
       } else if (m.def.turret) continue;
       if (m.role === 'beam') this.fireBeam(s, m, dir, dt);
-      else this.fireGun(s, m, aimAt ? m.tracker.aim(dir, this.crng) : dir);
+      // Each round fired at a target walks the stream onto it at half point defence's gain: with real hull sizes a fixed
+      // acquisition bias would otherwise miss a 20 m fighter forever. At full gain a fighter lands every round on a starter
+      // hull 2.5x its length and the single-pirate starter duel (duel.sim.test.ts) tips to the pirate; 0.4-0.6 keeps it at 16/24.
+      else if (this.fireGun(s, m, aimAt ? m.tracker.aim(dir, this.crng) : dir) && aimAt) m.tracker.walk(GUN_WALK);
     }
     for (const wp of s.weapons) {
       if (wp.w.kind !== 'beam' || wp.beamOn === !!wp.beamEmit) continue;
@@ -2098,6 +2113,26 @@ export class Arena {
     }
   }
   private navContact: string | null = null; private wp: SysBody | null = null;
+  /** ISL-147: the map coordinate or belt entry the nav pseudo-body `navPt` stands for; it rides its rails each step. */
+  private navPoint: NavPoint | null = null; private navPt: SysBody | null = null;
+  /**
+   * Sets course for a point on rails (navPoints.ts): a coordinate tapped on the 3D system map, or a belt's entry point. Real
+   * layout only. `go` engages the autopilot. Returns the message to show.
+   */
+  navToPoint(pt: NavPoint, go = false): string {
+    const rs = this.real; if (!rs) return 'No coordinates on this chart.';
+    const b: SysBody = this.navPt ?? (this.navPt = { id: pt.id, idx: -1, sysId: this.det.sys.id, kind: 'derelict', sub: 'point', name: pt.name, parent: -1, orbitR: 0, a0: 0, w: 0, radius: 0, x: 0, z: 0, sites: [], faction: 'none', seed: 0, color: 0x9fe8ff, res: {}, grav: 0, hot: false, ring: false, desc: '' });
+    b.id = pt.id; b.name = pt.name; b.sysId = this.det.sys.id;
+    this.navPoint = pt; this.placeNavPoint(); this.nav = b; this.navContact = null; this.target = null;
+    if (go) { const p = this.player; this.autopilot = true; this.cruise = Math.hypot(b.x - p.x, b.z - p.z) > 4500 && !this.hostileNear(2200); }
+    return `${go ? 'Autopilot' : 'Destination'}: ${pt.name}`;
+  }
+  /** The active nav point, while the nav target is one. */
+  get activeNavPoint(): NavPoint | null { return this.navPt && this.nav === this.navPt ? this.navPoint : null; }
+  private placeNavPoint(): void {
+    const rs = this.real, pt = this.navPoint, b = this.navPt; if (!rs || !pt || !b) return;
+    const [x, z] = navPointGu(rs.det, pt, galaxyNow()); b.x = x; b.z = z;
+  }
   /** Id of the contact the current course was set on (null for a plain body destination). */
   navContactId(): string | null { return this.nav && this.nav === this.wp ? this.navContact : this.nav ? this.contactOfBody(this.nav) : null; }
   private contactOfBody(b: SysBody): string | null { return b.kind === 'star' || b.kind === 'planet' || b.kind === 'moon' ? null : `b:${b.id}`; }

@@ -8,7 +8,7 @@ import { P } from '../sim/game/state';
 import { FLAGSHIP } from '../sim/game/holdings';
 import { crewRoleName, storageCapOf, storageUsed } from '../sim/game/assets';
 import {
-  HOLDING_NAME_MAX, claimBlock, claimCost, suggestHoldingName, convertBlock, defenceOf, holdingAtBody, holdingLimitsText, holdingOfSite, holdingSiteId, materialsNeeded, moduleLimit, orderBlock, oreOf, powerOf, raidChance,
+  HOLDING_NAME_MAX, claimBlock, claimCost, suggestHoldingName, convertBlock, defenceOf, holdingsAtBody, holdingLimitsText, holdingOfSite, holdingSiteId, materialsNeeded, moduleLimit, orderBlock, oreOf, powerOf, raidChance,
   runStates, staffOf, upkeepOf, upgradeBlock, upgradeCostOf,
 } from '../sim/game/bases';
 import { findBody } from '../sim/game/galaxy';
@@ -35,15 +35,21 @@ export function keepClaimName(name: string): void { if (pending) pending.name = 
 const nameInput = (id: string, value: string): string => `<input id="${id}" type="text" maxlength="${HOLDING_NAME_MAX}" value="${esc(value)}" aria-label="Station name" style="flex:1" autocomplete="off">`;
 
 export function claimCard(b: Body, mode: 'ground' | 'orbit', landBlk = ''): string {
-  const mine = holdingAtBody(b.id);
-  if (mine) {
-    const what = mine.kind === 'station' ? 'station' : 'outpost';
+  // ISL-147: a body can hold two stations and two outposts, so each of yours here gets a card (both modes: the orbit screen still
+  // lists your outposts on the surface), then the claim card for this mode until its cap.
+  const all = holdingsAtBody(b.id), mine = all.filter(h => h.mode === mode);
+  const cards = all.map(h => {
+    const what = h.kind === 'station' ? 'station' : 'outpost';
     // An orbit holding is a station in space (ISL-120): the button sets course for it, and the host's surface hazards do not apply.
-    const go = mine.mode === 'orbit' ? btn('Set course', 'land', holdingSiteId(mine), 'pri') : btn(`Go to your ${what}`, 'land', holdingSiteId(mine), 'pri', landBlk);
-    const hint = mine.mode === 'orbit' ? 'Fly out and dock, then open the Holding tab to see what to build next.' : 'Open the Holding tab to see what to build next.';
-    return `<div class="card site yours"><div><b>Your ${what}: ${esc(mine.name)}</b><div class="dim">${hint}</div></div>${go}</div>`;
-  }
+    const go = h.mode === 'orbit' ? btn('Set course', 'land', holdingSiteId(h), 'pri') : btn(`Go to your ${what}`, 'land', holdingSiteId(h), 'pri', landBlk);
+    const hint = h.mode === 'orbit' ? 'Fly out and dock, then open the Holding tab to see what to build next.' : 'Open the Holding tab to see what to build next.';
+    return `<div class="card site yours"><div><b>Your ${what}: ${esc(h.name)}</b><div class="dim">${hint}</div></div>${go}</div>`;
+  }).join('');
   const blk = claimBlock(b, mode);
+  if (mine.length && blk) return cards;
+  return cards + claimOffer(b, mode, blk);
+}
+function claimOffer(b: Body, mode: 'ground' | 'orbit', blk: string): string {
   const what = mode === 'ground'
     ? 'Stake this ground and build an outpost: a mining rig, refinery, depot and hab. It produces goods over time, and can grow into a station.'
     : 'Claim this orbit and build a station: a core, then modules bolted to it. Needs materials hauled in and crew ashore.';

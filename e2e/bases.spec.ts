@@ -40,8 +40,9 @@ test('claim, build, haul, staff, produce and sell: the station loop through the 
   await card(page, 'bclaim', 'orbit').click();
   await card(page, 'bclaimgo', 'orbit').click();
   expect(await P(page, 'P.bases.list.length')).toBe(1);
-  // The claim card turned into "Your station" with Set course: the station is in orbit (ISL-120), not on the host's landing list.
-  await expect(card(page, 'bclaim')).toHaveCount(0);
+  // A "Your station" card with Set course appeared: the station is in orbit (ISL-120), not on the host's landing list. A body holds
+  // up to two stations (ISL-147), so the claim card stays for the second.
+  await expect(card(page, 'bclaim', 'orbit')).toHaveCount(1);
   await expect(page.locator('#overlay .card.yours')).toContainText('Your station:');
   await expect(page.locator('#overlay .site .tag', { hasText: 'Yours' })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('claimed.png') });

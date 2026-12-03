@@ -6,8 +6,8 @@
 import { RNG, hashStr } from '../../core/util';
 import { PHYS } from '../../content/data/astro';
 import { Body, Sys, SysDetail, PLANET_TYPES, fieldMix, oreMix } from './galaxy';
-import { orbitPos, periodS } from './astro';
-import { Belt, Boundaries, LPoint, Orbit, RBody, RealSystem, Zone, isGiant, lagrangePosAU, realSystem, zoneAt } from './systemGen';
+import { periodS } from './astro';
+import { Belt, Boundaries, LPoint, Orbit, RBody, RealSystem, Zone, hostPosAU, isGiant, lagrangePosAU, primaryPosAU, realSystem, relPosAU, zoneAt } from './systemGen';
 import { auToGu, guToAu, kmToGu } from './scale';
 import { populationOf } from './galaxyScale';
 
@@ -16,6 +16,10 @@ export interface RealGameBody extends Body {
   realId: string; realKind: RBody['kind'] | 'star' | 'patch' | 'station' | 'derelict'; orbit: Orbit | null; radiusKm: number;
   /** Mass in Earth masses (the cruise drive's gravity wells); 0 for patches, comets, stations and wrecks. */
   massE: number;
+  /** ISL-147: true height above the system's reference plane (gu, barycentre at 0), from the tilted orbits. Structures carry their host's. */
+  h?: number;
+  /** ISL-147: true for a moon of a moon. */
+  subMoon?: boolean;
 }
 export interface GameBelt { belt: Belt; parentIdx: number; inner: number; outer: number; gaps: [number, number][] }
 export interface RealDetail extends SysDetail {
@@ -45,7 +49,9 @@ export function realDetail(sys: Sys): RealDetail {
   add({ ...base, id: primary.id, realId: primary.id, realKind: 'star', kind: 'star', sub: primary.label, name: sys.name,
     radius: kmToGu(primary.radiusKm), radiusKm: primary.radiusKm, massE: primary.mass / PHYS.EARTH_MASS_SUN, color: primary.color, desc: `${primary.label} (${primary.spec})`, orbit: null });
 
-  for (const b of rs.bodies) {
+  // Sub-moons come after the belt patches, so every body index from before ISL-147 is kept.
+  const isSub = (b: RBody) => b.kind === 'moon' && !!b.parent && rs.bodies.find(o => o.id === b.parent)?.kind === 'moon';
+  const addNatural = (b: RBody) => {
     const parentIdx = b.parent ? idxOf.get(b.parent) ?? 0 : 0;
     const orbitR = b.parent ? kmToGu(b.orbit.aAU * PHYS.AU_KM) : auToGu(b.orbit.aAU);
     const common = { ...base, id: b.id, realId: b.id, realKind: b.kind, name: b.name, parent: parentIdx, orbitR, a0: b.orbit.M0 + b.orbit.w,
@@ -61,9 +67,10 @@ export function realDetail(sys: Sys): RealDetail {
       const giant = isGiant(b);
       add({ ...common, kind: b.kind === 'moon' ? 'moon' : 'planet', sub: b.sub, color: t.color, hot: b.sub === 'lava' || b.sub === 'toxic',
         ring: !!b.ring, res: giant ? { helium: r.range(0.4, 1) } : oreMix(r, b.sub),
-        desc: b.kind === 'dwarf' ? `A dwarf planet. ${t.desc}` : t.desc });
+        desc: b.kind === 'dwarf' ? `A dwarf planet. ${t.desc}` : t.desc, ...(isSub(b) ? { subMoon: true } : {}) });
     }
-  }
+  };
+  for (const b of rs.bodies) if (!isSub(b)) addNatural(b);
   // Dense mining patches inside belts become the game's asteroid fields, orbiting at their own Kepler rate.
   const host = rs.binary?.type === 'P' ? rs.totalMass : primary.mass;
   for (const belt of rs.belts) for (const p of belt.patches) {
@@ -78,6 +85,8 @@ export function realDetail(sys: Sys): RealDetail {
       res: fieldMix(r, p.comp), desc: 'A dense patch of the belt: rock and ice close enough to mine.', orbit: null });
   }
 
+  for (const b of rs.bodies) if (isSub(b)) addNatural(b);
+
   const belts: GameBelt[] = rs.belts.map(b => {
     const parentIdx = b.parent ? idxOf.get(b.parent) ?? 0 : 0;
     const conv = b.kind === 'ring' ? kmToGu : auToGu;
@@ -90,17 +99,28 @@ export function realDetail(sys: Sys): RealDetail {
   return det;
 }
 
-/** Places every body at galaxy time t (seconds): Kepler ellipses for real bodies, circular rates for mining patches. */
+/**
+ * Places every body at galaxy time t (seconds), barycentre at the origin (ISL-147): tilted Kepler ellipses for natural bodies (the
+ * primary and companion around their barycentre, planets around their host, moons and sub-moons around their parent), circular
+ * rates for mining patches and stations. Sets x, z (the flight plane) and h (the true height above it).
+ */
 export function updateRealOrbits(det: RealDetail, t: number): void {
+  const rs = det.real, [px, pz, ph] = primaryPosAU(rs, t), [hx, hz, hh] = hostPosAU(rs, t);
   for (const b of det.bodies) {
-    if (b.idx === 0) { b.x = 0; b.z = 0; continue; }
-    const p = det.bodies[b.parent];
-    if (b.orbit) {
-      const [x, y] = orbitPos(b.orbit.aAU, b.orbit.e, b.orbit.w, b.orbit.M0, b.orbit.periodS, t);
-      b.x = p.x + auToGu(x); b.z = p.z + auToGu(y);
+    if (b.idx === 0) { b.x = auToGu(px); b.z = auToGu(pz); b.h = auToGu(ph); continue; }
+    // Orbits of the primary (parent 0) are around the planets' host point: the primary, or the barycentre of a P-type pair.
+    const top = b.parent === 0;
+    const ox = top ? auToGu(hx) : det.bodies[b.parent].x, oz = top ? auToGu(hz) : det.bodies[b.parent].z, oh = top ? auToGu(hh) : det.bodies[b.parent].h ?? 0;
+    if (b.realKind === 'companion' && b.orbit) {
+      // The companion's orbit is relative to the primary.
+      const [x, z, h] = relPosAU(b.orbit, t);
+      b.x = det.bodies[0].x + auToGu(x); b.z = det.bodies[0].z + auToGu(z); b.h = (det.bodies[0].h ?? 0) + auToGu(h);
+    } else if (b.orbit) {
+      const [x, z, h] = relPosAU(b.orbit, t);
+      b.x = ox + auToGu(x); b.z = oz + auToGu(z); b.h = oh + auToGu(h);
     } else {
       const a = b.a0 + b.w * t;
-      b.x = p.x + Math.cos(a) * b.orbitR; b.z = p.z + Math.sin(a) * b.orbitR;
+      b.x = ox + Math.cos(a) * b.orbitR; b.z = oz + Math.sin(a) * b.orbitR; b.h = oh;
     }
   }
 }

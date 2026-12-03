@@ -57,8 +57,10 @@ describe('real layout in game units', () => {
     const d = dets.find(x => x.real.lagrange.length)!, l = d.real.lagrange.find(x => x.n === 4)!;
     const p = d.bodies.find(b => b.realId === l.body)!;
     updateRealOrbits(d, 0);
+    // Measured from the point the planet orbits (ISL-147: binaries circle their barycentre, so the primary is not at the origin).
+    const host = d.real.binary?.type === 'P' ? { x: 0, z: 0 } : d.bodies[0];
     const [x, y] = lagrangeGu(d, l, 0);
-    expect(Math.hypot(x, y) / Math.hypot(p.x, p.z)).toBeCloseTo(1, 6);
+    expect(Math.hypot(x - host.x, y - host.z) / Math.hypot(p.x - host.x, p.z - host.z)).toBeCloseTo(1, 6);
     expect(Math.hypot(x, y) / PHYS.AU_KM).toBeGreaterThan(0);
   });
 });

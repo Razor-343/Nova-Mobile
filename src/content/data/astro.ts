@@ -130,6 +130,12 @@ export const ASTRO = {
   ringRadii: [1.11, 2.27] as readonly number[],
   /** Chance of a ring system on a giant (all four Solar System giants have rings). */
   giantRingChance: 0.8,
+  /** Sub-moons (ISL-147): a moon can keep a moon of its own only when it is large and orbits far from its planet (Kollmeier &
+   *  Raymond 2019). Smallest host-moon radius, km; chance such a moon has one; sub-moon radius, km; first orbit in host-moon radii. */
+  subMoonMinRadiusKm: 1000,
+  subMoonChance: 0.2,
+  subMoonRadiusKm: [3, 20] as readonly number[],
+  subMoonFirstRadii: [4, 12] as readonly number[],
 
   // ---- belts: astro-belts.md
   /** Main belt edges as mean-motion resonances with the innermost giant (inner 4:1, outer 2:1) as period ratios. */
@@ -222,13 +228,40 @@ export const ASTRO = {
   derelictLagrangeShare: 0.5,
   /** Star-orbiting stations with no planet to share an orbit with sit in the habitable zone at this fraction across it. */
   stationHzFrac: [0.3, 0.7] as readonly number[],
+  /** Station sizes (ISL-147, Addendum E3): overall diameter in km per size class, and each NPC station type's class. */
+  stationSizeKm: { outpost: [0.05, 0.2], standard: [1, 2], large: [5, 10] } as const,
+  stationClass: {
+    tradehub: 'standard', shipyard: 'large', military: 'standard', research: 'standard', habitat: 'large', fueldepot: 'outpost',
+    refinery: 'standard', miningstation: 'standard', pirate: 'standard',
+  } as Readonly<Record<string, 'outpost' | 'standard' | 'large'>>,
+  /** Size of a derelict hull, km across (a large freighter or warship: 0.2-0.4 km). */
+  derelictSizeKm: [0.2, 0.4] as readonly number[],
+
+  // ---- the flight plane, layers, orbital slots and placement: astro-layers.md
+  /** Clear space between two structures' orbits, km, on top of both radii (an ISS-style approach ellipsoid is 4 km long). */
+  slotClearKm: 25,
+  /** A structure keeps out of a moon's (or a planet's) Hill sphere times this factor, so its orbit stays a clean circle. */
+  slotHillFactor: 1,
+  /** Height between two structure layers, km: more than the largest station is across, so layers never touch. */
+  layerKm: 30,
+  /** Natural bodies sit fully above or below the flight plane: at least this many radii (the atmosphere shell) plus layerClearKm. */
+  bodyClearRadii: 1.08,
+  layerClearKm: 0.5,
+  /** NPC exclusion zones for player structures: km around an NPC station or gate, and km above a body with an NPC settlement. */
+  npcExclusionKm: 100,
+  settlementExclusionKm: 1000,
+  /** A player structure orbiting a star keeps at least this many stellar radii out (the arena's heat zone is 1.5). */
+  placeStarRadii: 10,
+  /** A dropped coordinate counts as a body's when it lies inside this share of the body's Hill sphere (the stable prograde zone). */
+  placeHillFrac: 0.49,
 };
 
 export type AstroKey = keyof typeof ASTRO;
 
 const S = 'docs/research/astro-stars.md', B = 'docs/research/astro-binaries.md', O = 'docs/research/astro-orbits.md',
   MO = 'docs/research/astro-moons.md', BE = 'docs/research/astro-belts.md', BO = 'docs/research/astro-boundaries.md',
-  SC = 'docs/research/astro-scale.md', CR = 'docs/research/astro-cruise.md', SI = 'docs/research/astro-sites.md';
+  SC = 'docs/research/astro-scale.md', CR = 'docs/research/astro-cruise.md', SI = 'docs/research/astro-sites.md',
+  LA = 'docs/research/astro-layers.md';
 
 /** Research note for every generator parameter. */
 export const ASTRO_DOCS: Record<AstroKey, string> = {
@@ -241,6 +274,7 @@ export const ASTRO_DOCS: Record<AstroKey, string> = {
   inclSigmaDeg: O, rockyTeq: O, atmosphereMinMassE: O, gasGiantExtra: O, firstGiantFrost: O, iceGiantFrost: O, circumbinaryFrostFrac: O, beltClearance: O, inclMaxDeg: O,
   hillStableFrac: MO, rocheCoeff: MO, satelliteMassFrac: MO, moonCount: MO, rockyMoonChance: MO, rockyMoonMassFrac: MO, moonPeriodRatio: MO, moonFirstRadii: MO,
   ringRadii: MO, giantRingChance: MO, moonEccSigma: MO, moonInclSigmaDeg: MO, giantMoonShare: MO,
+  subMoonMinRadiusKm: MO, subMoonChance: MO, subMoonRadiusKm: MO, subMoonFirstRadii: MO,
   mainBeltEdges: BE, kirkwoodGaps: BE, kirkwoodHalfWidth: BE, trojanHalfAngleDeg: BE, trojanRadialFrac: BE, trojanCoreFrac: BE, beltEcc: BE, kuiperEdges: BE, debrisDiscFrac: BE,
   scatteredPeri: BE, scatteredOuterAU: BE, mainBeltChance: BE, kuiperChance: BE, miningPatches: BE, miningPatchHalfAngleDeg: BE, patchMainCompShare: BE, dwarfPlanets: BE, dwarfMass: BE,
   comets: BE, cometPeriFrost: BE, cometEcc: BE, dwarfEccSigma: BE, cometRadiusKm: BE,
@@ -249,7 +283,9 @@ export const ASTRO_DOCS: Record<AstroKey, string> = {
   cruiseRate: CR, cruiseMaxC: CR, cruiseWellExp: CR, cruiseMassLockKm: CR, cruiseArriveKm: CR, cruiseArriveRadii: CR,
   cruiseSpool: CR, cruiseChargeS: CR, cruiseInterdictKm: CR, cruiseAvoidFactor: CR, cruiseAvoidOutward: CR, cruiseAvoidHysteresis: CR, cruiseMinKms: CR,
   cruiseDockKm: CR,
-  stationAltKm: SI, derelictLagrangeShare: SI, stationHzFrac: SI,
+  stationAltKm: SI, derelictLagrangeShare: SI, stationHzFrac: SI, stationSizeKm: SI, stationClass: SI, derelictSizeKm: SI,
+  slotClearKm: LA, slotHillFactor: LA, layerKm: LA, bodyClearRadii: LA, layerClearKm: LA, npcExclusionKm: LA, settlementExclusionKm: LA,
+  placeStarRadii: LA, placeHillFrac: LA,
 };
 
 /** Physical constants (CODATA 2018 / IAU 2012 and 2015 resolutions). Definitions, not tunable; see astro-scale.md. */

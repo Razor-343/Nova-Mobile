@@ -16,7 +16,8 @@ export const particleCap = (b: Pick<VfxBudget, 'maxParticles'>) => b.maxParticle
 export interface VfxContext {
   arena: Arena; camera: THREE.Camera; camH: number;
   interp(s: SimShip): [number, number, number];
-  engines(s: SimShip): { list: number[][]; len: number } | null;
+  /** Engine nozzles in hull-local units, the hull length, and `k`, the draw magnification of a hull too small to see (1 at true size). */
+  engines(s: SimShip): { list: number[][]; len: number; k?: number } | null;
 }
 
 export type ImpactClass = 'shipHit' | 'missileHit' | 'roidHit' | 'roidBreak' | 'kill' | 'pd' | 'beamHit' | 'generic';
@@ -203,14 +204,14 @@ export class Vfx {
       const [x, z, rot] = ctx.interp(s), c = Math.cos(rot), sn = Math.sin(rot);
       const eng = ctx.engines(s);
       if (eng) {
-        const L = eng.len, thr = s.thrust, cr = s.cruiseF;
+        const g = eng.k ?? 1, L = eng.len * g, thr = s.thrust, cr = s.cruiseF;
         const len = L * (0.1 + thr * 0.5 + cr * 2.8) * (0.93 + 0.14 * Math.sin(this.time * 41 + s.id));
         const wid = L * 0.11 * (0.55 + thr * 0.55);
         const col = s.isPlayer ? rgb(0x7fd8ff) : rgb(0xff9a60);
         const k = 0.8 + thr * 0.9;
         const kick = this.kick.get(s) ?? 0;
         for (let i = 0; i < eng.list.length; i++) {
-          const e = eng.list[i], ex = x + e[0] * c - e[2] * sn - c * kick * L * 0.04, ez = z + e[0] * sn + e[2] * c - sn * kick * L * 0.04;
+          const e = eng.list[i], ex = x + (e[0] * c - e[2] * sn) * g - c * kick * L * 0.04, ez = z + (e[0] * sn + e[2] * c) * g - sn * kick * L * 0.04;
           B.plume.add(ex, 0.4, ez, -c, -sn, 0, 0, len, wid, col[0] * k, col[1] * k, col[2] * k, 1, 0, s.id * 0.37 + i, cr, 0);
         }
         // trail: a glow dropped every so often behind a thrusting ship; longer-lived when fast
@@ -220,7 +221,7 @@ export class Vfx {
           const last = this.lastTrail.get(s), sp = Math.hypot(s.vx, s.vz);
           if (!last || Math.hypot(last[0] - x, last[1] - z) > Math.max(L * 0.45, sp * 0.045)) {
             this.lastTrail.set(s, [x, z]);
-            const e = eng.list[0], tx = x + e[0] * c - e[2] * sn, tz = z + e[0] * sn + e[2] * c;
+            const e = eng.list[0], tx = x + (e[0] * c - e[2] * sn) * g, tz = z + (e[0] * sn + e[2] * c) * g;
             this.pool.spawn({ kind: 'glow', x: tx, z: tz, y: 0.6, life: Math.min(1.5, 0.4 + sp / 320 + cr), s0: L * 0.16, s1: L * 0.04, color: cr > 0.2 ? 0x6aa8ff : 0x7fc8ff, k: 0.9 + cr });
           }
         }

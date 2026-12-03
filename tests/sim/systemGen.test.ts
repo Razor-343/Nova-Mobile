@@ -33,10 +33,18 @@ describe('determinism and ids (D5)', () => {
       for (const id of ids) { expect(id.startsWith(`${s.sysId}:`)).toBe(true); expect(/^\d+:\d+$/.test(id)).toBe(false); }
     }
   });
-  it('pins the 180-system real layout (a change here is deliberate: say so in the PR and re-pin)', () => {
+  it('pins the 180-system real layout (a change here is deliberate: say so in the PR and re-pin). ISL-147 re-pinned: lines of nodes and sub-moons', () => {
     // Numbers are rounded to 9 significant digits: Math.pow / exp / cbrt may differ in the last bit between V8 builds.
     const round = (_: string, v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Number(v.toPrecision(9)) : v;
-    expect(createHash('sha256').update(JSON.stringify(all, round)).digest('hex')).toBe('d7c1d062364ade5a943e520293f5ee29994228d6e08e3bbdde6c1bbcbb344357');
+    expect(createHash('sha256').update(JSON.stringify(all, round)).digest('hex')).toBe('849cc595372aab7c13b6acff316da07a3b48e124ee27fd0747100a2f3b39a179');
+  });
+  it('ISL-147 only adds to the layout: without the lines of nodes and the sub-moons it is the pre-ISL-147 layout, bit for bit', () => {
+    const round = (_: string, v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Number(v.toPrecision(9)) : v;
+    const before = all.map(s => {
+      const subs = new Set(s.bodies.filter(b => b.kind === 'moon' && s.bodies.find(o => o.id === b.parent)?.kind === 'moon').map(b => b.id));
+      return { ...s, bodies: s.bodies.filter(b => !subs.has(b.id)).map(b => { const { node: _n, ...orbit } = b.orbit; return { ...b, orbit }; }) };
+    });
+    expect(createHash('sha256').update(JSON.stringify(before, round)).digest('hex')).toBe('d7c1d062364ade5a943e520293f5ee29994228d6e08e3bbdde6c1bbcbb344357');
   });
   it('pins the legacy layout old saves use (AC7). ISL-61 changes legacy mission sites, so this is re-pinned on the rebase', () => {
     const legacy = galaxy().map(s => { const d = systemDetail(s.id); return [s.id, s.name, s.seed, d.extent, d.bodies.map(b => [b.id, b.kind, b.sub, b.orbitR, b.a0, b.radius, b.sites.map(x => x.id)])]; });
@@ -122,7 +130,9 @@ describe('moons, rings, dwarfs, comets, Lagrange points (AC2)', () => {
     for (const s of wide.slice(0, 800)) for (const m of s.bodies.filter(b => b.kind === 'moon')) {
       moons++;
       const p = s.bodies.find(b => b.id === m.parent)!;
-      const host = s.binary?.type === 'P' ? s.totalMass : s.stars[0].mass;
+      // A sub-moon (ISL-147) orbits a moon, whose Hill sphere is around its planet.
+      const gp = p.kind === 'moon' ? s.bodies.find(b => b.id === p.parent)! : null;
+      const host = gp ? gp.massE * PHYS.EARTH_MASS_SUN : s.binary?.type === 'P' ? s.totalMass : s.stars[0].mass;
       const rH = hillRadius(p.orbit.aAU * PHYS.AU_KM, p.orbit.e, p.massE * PHYS.EARTH_MASS_SUN, host);
       expect(m.orbit.aAU * PHYS.AU_KM).toBeLessThan(rH * ASTRO.hillStableFrac);
       expect(m.orbit.aAU * PHYS.AU_KM).toBeGreaterThan(p.radiusKm * ASTRO.ringRadii[1]);

@@ -1,6 +1,7 @@
 // Gateway lookups and siting rules (ISL-67, Addendum D4). A leaf under bases.ts: it knows holdings and bodies, never the other way round.
 // Pure and deterministic: the siting answer is a function of the system's seed and the player's holdings.
 import { GATE, GATE_SIZE, LEGACY_STAR_MASS, isGateModule } from '../../content/data/gateways';
+import { PHYS } from '../../content/data/astro';
 import { FACTION } from '../../content/tables';
 import { findBody, galaxy, systemDetail } from './galaxy';
 import type { RealDetail, RealGameBody } from './realDetail';
@@ -25,6 +26,14 @@ export interface SiteCheck { ok: boolean; why: string; distAU: number; minAU: nu
  */
 export function siteCheck(h: Holding): SiteCheck {
   if (h.kind !== 'station' || h.mode !== 'orbit') return { ok: false, why: 'A gate is built on an orbital station.', distAU: 0, minAU: 0, via: null };
+  // ISL-147: a station placed in open space orbits the star itself; its own orbit is the distance the rule reads.
+  const det = systemDetail(h.sys);
+  if (h.at && 'real' in det && (findBody(h.body) as RealGameBody | null)?.idx === 0) {
+    const real = (det as RealDetail).real, au = h.at.rKm / PHYS.AU_KM, minAU = GATE.minAuPerMass * real.totalMass;
+    if (au < minAU) return { ok: false, why: `Too close to the star: gates stand at least ${minAU.toFixed(1)} AU out here (this station is at ${au.toFixed(1)} AU).`, distAU: au, minAU, via: null };
+    if (au >= real.bounds.planetaryAU) return { ok: true, why: '', distAU: au, minAU, via: 'outside' };
+    return { ok: false, why: 'Inside the planetary zone a gate needs a planet\'s stable Lagrange point; this station orbits the star.', distAU: au, minAU, via: null };
+  }
   return bodySite(h.sys, h.body);
 }
 /** The siting rule for a body, before anything is built there (the map and the tests ask this of candidate hosts). */

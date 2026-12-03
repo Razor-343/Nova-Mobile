@@ -6,7 +6,7 @@ import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, Wo
 import { ClockState, newClock, dayAt, wallNow } from '../sim/clock';
 import { Player, Mission, GenInfo, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, PropertyLot, Placement } from '../sim/game/holdings';
-import { BasesState, Holding, BaseModuleState, basesDefaults, tidyHoldingName } from '../sim/game/baseTypes';
+import { BasesState, Holding, HoldingOrbit, BaseModuleState, basesDefaults, tidyHoldingName } from '../sim/game/baseTypes';
 import { PATROL } from '../content/data/patrol';
 import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
 import { GATE, isGateModule } from '../content/data/gateways';
@@ -135,6 +135,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 12 -> 13 */ o => ({ ...o, v: 13, assets: storageByVolume(o.assets) }), // storage by volume, no time fees (ISL-148)
   /* 13 -> 14 */ o => ({ ...o, v: 14, arcs: Array.isArray(o.arcs) ? o.arcs : [] }), // generated-mission arcs (ISL-144)
   /* 14 -> 15 */ o => ({ ...o, v: 15, formed: false }), // ISL-145: the game keeps its stars (and body ids); its lanes become the Antecedent gate network
+  /* 15 -> 16 */ o => ({ ...o, v: 16 }), // ISL-147: an orbit holding may carry `at`, its placed orbit; claims from before have none and keep their seeded orbit (in place)
 ];
 
 /**
@@ -431,24 +432,33 @@ function cleanBaseModule(m: unknown): BaseModuleState | null {
     days: built ? 0 : Math.floor(num(m.days, d.days, 0, d.days)), downUntil: built ? Math.floor(num(m.downUntil, 0, 0, 1e7)) : 0,
   };
 }
+/** ISL-147: a placed station's orbit. Anything unreadable is dropped, and the station falls back to its seeded orbit. */
+function cleanHoldingOrbit(v: unknown): HoldingOrbit | undefined {
+  if (!isObj(v) || !Number.isFinite(v.rKm) || !(v.rKm > 0 && v.rKm < 1e13) || !Number.isFinite(v.phase) || !Number.isInteger(v.layer) || Math.abs(v.layer) > 4) return undefined;
+  return { rKm: v.rKm, phase: ((v.phase % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI), layer: v.layer };
+}
 function cleanBases(v: unknown, nSys: number, day: number): BasesState {
   const out = basesDefaults(day); if (!isObj(v)) return out;
   out.nextId = Math.floor(num(v.nextId, 1, 1, 1e9)); out.day = Math.floor(num(v.day, day, 0, 1e7));
   if (isObj(v.ledger)) out.ledger = { spent: Math.floor(num(v.ledger.spent, 0, 0, 1e13)), earned: Math.floor(num(v.ledger.earned, 0, 0, 1e13)) };
-  const ids = new Set<string>(), bodies = new Set<string>();
+  const ids = new Set<string>(), perBody = new Map<string, number>();
   if (Array.isArray(v.list)) for (const h of v.list) {
     if (!isObj(h) || typeof h.id !== 'string' || !ID.test(h.id) || ids.has(h.id) || !Number.isInteger(h.sys) || h.sys < 0 || h.sys >= nSys) continue;
     // The body: `sys:index` on the legacy layout, a structural `sys:p2m1` on the real one (ISL-63).
     const rest = typeof h.body === 'string' && h.body.startsWith(`${h.sys}:`) ? h.body.slice(`${h.sys}:`.length) : '';
     const idx = /^\d+$/.test(rest) ? Number(rest) : NaN;
-    if (!(Number.isInteger(idx) ? idx <= 200 : /^[A-Za-z][A-Za-z0-9]{0,15}$/.test(rest)) || bodies.has(h.body)) continue; // one holding per body
+    if (!(Number.isInteger(idx) ? idx <= 200 : /^[A-Za-z][A-Za-z0-9]{0,15}$/.test(rest))) continue;
     const kind: Holding['kind'] = h.kind === 'station' ? 'station' : 'outpost';
+    // ISL-147: at most stationsPerBody stations and outpostsPerBody outposts per body (the oldest are kept).
+    const bodyKey = `${h.body}|${kind}`, onBody = perBody.get(bodyKey) ?? 0;
+    if (onBody >= (kind === 'station' ? BASE_LIMITS.stationsPerBody : BASE_LIMITS.outpostsPerBody)) continue;
     const cap = kind === 'station' ? BASE_LIMITS.stationModules : BASE_LIMITS.outpostModules;
     const mods: BaseModuleState[] = [];
     if (Array.isArray(h.modules)) for (const m of h.modules) { const c = cleanBaseModule(m); if (c && (kind === 'station' || BASE_MODULE[c.id].where !== 'station') && mods.length < cap) mods.push(c); }
-    ids.add(h.id); bodies.add(h.body);
+    ids.add(h.id); perBody.set(bodyKey, onBody + 1);
+    const mode: Holding['mode'] = h.mode === 'orbit' ? 'orbit' : 'ground', at = mode === 'orbit' ? cleanHoldingOrbit(h.at) : undefined;
     out.list.push({
-      id: h.id, name: tidyHoldingName(h.name) || 'Holding', sys: h.sys, body: h.body, mode: h.mode === 'orbit' ? 'orbit' : 'ground', kind, since: Math.floor(num(h.since, 1, 1, 1e7)),
+      id: h.id, name: tidyHoldingName(h.name) || 'Holding', sys: h.sys, body: h.body, mode, ...(at ? { at } : {}), kind, since: Math.floor(num(h.since, 1, 1, 1e7)),
       modules: mods, sell: h.sell !== false, besiegedUntil: Math.floor(num(h.besiegedUntil, 0, 0, 1e7)), raidsHeld: Math.floor(num(h.raidsHeld, 0, 0, 1e6)),
       raidsLost: Math.floor(num(h.raidsLost, 0, 0, 1e6)), last: String(h.last ?? '').replace(/[<>&"'`]/g, '').slice(0, 200),
     });

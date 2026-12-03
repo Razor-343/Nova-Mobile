@@ -33,7 +33,7 @@ import { basesVersion, holdingById } from '../sim/game/bases';
 import { gameDay } from '../sim/clock';
 import { JumpTunnel } from './vfx/jump';
 import { Rect } from './hudmath';
-import { RIG, BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, groundCam, pickFramingTarget } from './combatCamera';
+import { RIG, BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, groundCam, pickFramingTarget, shipDrawScale } from './combatCamera';
 import { HitStop, PushIn, Popups, Shake, FeelSettings, hitStopMs, loadFeel, saveFeel, speedZoom } from './gamefeel';
 
 export type Ship = SimShip;
@@ -43,6 +43,12 @@ export { isShip, CRUISE_MULT };
 export interface DamageDir { angle: number; age: number; }
 
 const BODY_SINK = (b: Body) => b.kind === 'station' ? -(b.radius * 0.45 + 14) : b.kind === 'field' ? -(b.radius * 0.8 + 10) : b.kind === 'derelict' ? -36 : -(b.radius * 1.08 + 24);
+/**
+ * Drawn height of a body. The real layout gives every body a layer and a height (sim/game/layers.ts, ISL-147): natural bodies are
+ * drawn at it (fully above or below the flight plane); structures and belt patches keep their sink below their layer, so ships
+ * still read as flying over the top deck. The legacy layout has no heights and sinks everything.
+ */
+const bodyY = (b: Body) => b.y === undefined ? BODY_SINK(b) : b.kind === 'station' || b.kind === 'derelict' || b.kind === 'field' ? b.y + BODY_SINK(b) : b.y;
 
 export class World {
   scene = new THREE.Scene();
@@ -253,7 +259,7 @@ export class World {
     this.scene.add(this.combatOverlay.group);
     this.scene.add(this.jump.mesh);
     this.sweep = makeSweepRing(); this.scene.add(this.sweep);
-    if (!this.camInit) { this.camInit = true; this.camH = shipLength(SHIP[P.ship]) * (window.innerWidth < window.innerHeight ? 18 : 10); }
+    if (!this.camInit) { this.camInit = true; this.camH = clamp(shipLength(SHIP[P.ship]) * (window.innerWidth < window.innerHeight ? 18 : 10), CAM_H_MIN, CAM_H_MAX); }
     this.camHNow = this.camH; this.frameF = 0; this.frameShip = null; this.combatBias = 1;
     this.syncScene(0);
     this.precompile();
@@ -343,6 +349,7 @@ export class World {
       m.userData.f = f;
       const [x, z, rot] = this.interp(s), k = (kick?.get(s) ?? 0) * (m.userData.len as number) * 0.04; // recoil kick: the hull jerks back along its heading
       m.position.set(x - Math.cos(rot) * k, 0, z - Math.sin(rot) * k); m.rotation.y = -rot; m.rotation.x = s.bank;
+      m.scale.setScalar(shipDrawScale(m.userData.len as number, this.camera.position.distanceTo(m.position), this.fov, window.innerHeight));
     }
     for (const [s, m] of this.shipMesh) if (m.userData.f !== f) { removeAndDispose(m); this.shipMesh.delete(s); }
     this.roidField?.update(dt, arena.roids);
@@ -357,7 +364,7 @@ export class World {
     this.combatOverlay?.update(arena.fixed.alpha, performance.now());
   }
 
-  private engines = (s: SimShip) => { const g = this.shipMesh.get(s); return g ? { list: g.userData.engines as number[][], len: g.userData.len as number } : null; };
+  private engines = (s: SimShip) => { const g = this.shipMesh.get(s); return g ? { list: g.userData.engines as number[][], len: g.userData.len as number, k: g.scale.x } : null; };
 
   // ------------------------------------------------------------ targeting and picking
 
@@ -380,8 +387,8 @@ export class World {
     if (!best) for (const b of this.det.bodies) {
       if (!this.arena.bodyKnown(b)) continue; // an undiscovered derelict cannot be tapped into a destination
       // A tap anywhere on a body's disc counts, so measure from its on-screen edge.
-      const c = this.project(b.x, BODY_SINK(b), b.z); if (!c) continue;
-      const e = this.project(b.x + b.radius, BODY_SINK(b), b.z); const rpx = e ? Math.abs(e.x - c.x) : 0;
+      const c = this.project(b.x, bodyY(b), b.z); if (!c) continue;
+      const e = this.project(b.x + b.radius, bodyY(b), b.z); const rpx = e ? Math.abs(e.x - c.x) : 0;
       const d = Math.max(0, Math.hypot(c.x - px, c.y - py) - rpx) ** 2;
       if (d < bd) { bd = d; best = b; isBody = true; }
     }
@@ -465,7 +472,7 @@ export class World {
     }
     for (let i = 0; i < this.det.bodies.length; i++) {
       const b = this.det.bodies[i], m = this.bodyMesh[i];
-      m.position.set(b.x, BODY_SINK(b), b.z);
+      m.position.set(b.x, bodyY(b), b.z);
       if (b.kind === 'derelict') m.rotation.y += dt * 0.05;
       const spin = m.userData.spin as THREE.Object3D | undefined; if (spin) spin.rotation.y += dt * (b.kind === 'station' ? 0.12 : 0.02);
       const planet = m.userData.planet as { tick(t: number, sun: THREE.Vector3): void } | undefined;
@@ -518,7 +525,7 @@ export class World {
   /** Estimated GPU bytes in the scene and frame buffers (dispose.ts), for the 150 MB budget check. */
   // every faction's hull textures are uploaded at start-up (uploadHullSets), so they count whichever factions the scene holds
   gpuBytes() { return estimateGpuBytes(this.renderer, this.scene, hullTextures()); }
-  bodyY(b: Body) { return BODY_SINK(b); }
+  bodyY(b: Body) { return bodyY(b); }
   /** Hostile missiles in flight within `range` of the player, for the HUD's incoming warnings (reused array, valid until the next call). */
   incoming(range = 4500): { x: number; z: number }[] {
     const out = this.incomingBuf; out.length = 0;

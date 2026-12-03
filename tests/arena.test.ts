@@ -46,7 +46,8 @@ describe('swept hits on the live path', () => {
       const a = fresh(); clear(a); const p = a.player;
       const t = addTarget(a, p.x + 400, p.z); a.target = t; a.step(SIM_DT);
       const hull0 = t.hull + t.shield;
-      a.sim.projectiles.spawn(p.x + 20, p.z, 6000, 0, 1, 2, 2, fam, p.id);
+      // On the target's line: the player drifts a few gu in the settling step, more than a real-size skiff's radius.
+      a.sim.projectiles.spawn(p.x + 20, t.z, 6000, 0, 1, 2, 2, fam, p.id);
       for (let i = 0; i < 10; i++) a.step(SIM_DT);
       expect(t.hull + t.shield, `family ${fam}`).toBeLessThan(hull0);
       expect(a.sim.projectiles.count).toBe(0);

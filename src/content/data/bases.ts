@@ -79,8 +79,11 @@ export const BASE_MODULES: readonly BaseModuleDef[] = [
 ];
 export const BASE_MODULE: Record<string, BaseModuleDef> = Object.fromEntries(BASE_MODULES.map(m => [m.id, m]));
 
-/** Limits for 1.0 (B5: at most 8 stations with 12 modules each; raising them later is a content change). */
-export const BASE_LIMITS = { stations: 8, stationModules: 12, outposts: 16, outpostModules: 4 };
+/**
+ * Limits for 1.0 (B5: at most 8 stations with 12 modules each; raising them later is a content change). ISL-147 (Addendum E3,
+ * owner decision E15.5): at most 2 player stations and 2 outposts per body (planet, moon or star); the galaxy-wide totals stay.
+ */
+export const BASE_LIMITS = { stations: 8, stationModules: 12, outposts: 16, outpostModules: 4, stationsPerBody: 2, outpostsPerBody: 2 };
 
 export const BASE_RULES = {
   /** Credits to claim ground or an orbit, before the richness surcharge. */

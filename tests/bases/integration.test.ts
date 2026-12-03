@@ -49,13 +49,13 @@ describe('save v9: the bases section', () => {
     const mod = raw.bases.list[0].modules;
     mod.push({ id: 'nuke', level: 9, state: 'built', need: {}, days: 0, downUntil: 0 });
     mod.push({ id: 'rig', level: 99, state: 'building', need: { machinery: -5, alloys: 1e9, junk: 3 }, days: 1e9, downUntil: 5 });
-    raw.bases.list.push({ ...raw.bases.list[0], id: 'dupe' });                              // same body: refused
+    raw.bases.list.push({ ...raw.bases.list[0], id: 'dupe' }, { ...raw.bases.list[0], id: 'dupe2' });   // ISL-147: two per body; the third is refused
     raw.bases.list.push({ id: 'bad id!', sys: 3, body: '3:1', modules: [] });               // unsafe id
     raw.bases.list.push({ id: 'z1', sys: 3, body: '4:1', modules: [] });                    // body of another system
     raw.bases.list.push({ id: 'z2', sys: 99999, body: '99999:1', modules: [] });
     raw.bases.nextId = 'x'; raw.bases.ledger = { spent: -5, earned: 'a' };
     const p = migrateSave(raw)!; const ids = p.bases.list.map(x => x.id);
-    expect(ids).toEqual([h.id, expect.stringMatching(/^h/)]);
+    expect(ids).toEqual([h.id, expect.stringMatching(/^h/), 'dupe']);
     const m0 = p.bases.list[0].modules; expect(m0.some(m => (m.id as string) === 'nuke')).toBe(false);
     const rig = m0.find(m => m.id === 'rig'); if (rig) { expect(rig.level).toBeLessThanOrEqual(3); expect(rig.days).toBeLessThanOrEqual(BASE_MODULE.rig.days); expect(Object.keys(rig.need).every(k => k in BASE_MODULE.rig.materials)).toBe(true); expect(Object.values(rig.need).every(v => v > 0 && v <= 10)).toBe(true); }
     expect(p.bases.ledger).toEqual({ spent: 0, earned: 0 }); expect(p.bases.nextId).toBe(1);
