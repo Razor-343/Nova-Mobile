@@ -35,9 +35,10 @@ export function keepClaimName(name: string): void { if (pending) pending.name = 
 const nameInput = (id: string, value: string): string => `<input id="${id}" type="text" maxlength="${HOLDING_NAME_MAX}" value="${esc(value)}" aria-label="Station name" style="flex:1" autocomplete="off">`;
 
 export function claimCard(b: Body, mode: 'ground' | 'orbit', landBlk = ''): string {
-  // ISL-147: a body can hold two stations and two outposts, so each of yours here gets a card, then the claim card until the cap.
-  const mine = holdingsAtBody(b.id).filter(h => h.mode === mode);
-  const cards = mine.map(h => {
+  // ISL-147: a body can hold two stations and two outposts, so each of yours here gets a card (both modes: the orbit screen still
+  // lists your outposts on the surface), then the claim card for this mode until its cap.
+  const all = holdingsAtBody(b.id), mine = all.filter(h => h.mode === mode);
+  const cards = all.map(h => {
     const what = h.kind === 'station' ? 'station' : 'outpost';
     // An orbit holding is a station in space (ISL-120): the button sets course for it, and the host's surface hazards do not apply.
     const go = h.mode === 'orbit' ? btn('Set course', 'land', holdingSiteId(h), 'pri') : btn(`Go to your ${what}`, 'land', holdingSiteId(h), 'pri', landBlk);
