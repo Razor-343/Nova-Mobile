@@ -95,6 +95,8 @@ export class Vfx {
     for (let i = 0; i < 2; i++) { const a = s.rot + (Math.random() - 0.5) * 0.5, sp = 380 + Math.random() * 300; this.pool.spawn({ kind: 'streak', x: mx, z: mz, vx: s.vx + Math.cos(a) * sp, vz: s.vz + Math.sin(a) * sp, life: 0.13, s0: 6, width: 1.4, stretch: 0.03, color: w.color, k: 2 }); }
   }
 
+  /** Forget hits and delayed blasts queued while nothing was drawn (World.skipFrame). */
+  dropQueued() { this.pending.length = 0; this.timers.length = 0; }
   /** A `hit` bus event: remembered until the matching impact position arrives with this frame's arena.fx. */
   hit(ship: SimShip | undefined, shield: boolean, dmg: number) { if (ship) this.pending.push({ ship, shield, dmg }); }
 

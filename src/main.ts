@@ -23,6 +23,7 @@ import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tuto
 import { tickRoute } from './ui/routeAuto';
 import { interiorActive, interiorBlock, interiorStats, tickInterior, interiorView, enterInterior, enterStationSpec, exitInterior, stationBlock, useNearest } from './interior';
 import type { StationInput } from './interior/stations';
+import { dockedStation } from './interior/dock';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -71,7 +72,14 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
     if (stopped) return;
     if (now - lastSync >= 1000) { lastSync = now; syncWorld(); pumpInterstellar(app.toast); } // the galaxy day rolls over on the wall clock, not on player actions (ISL-65)
     const dt = Math.min(0.25, (now - last) / 1000); last = now; // the sim steps at a fixed 60 Hz; a long stall is clamped by FixedStep
-    if (interiorActive()) tickInterior(dt); // inside the ship: the flight view and sim rest until you leave (ISL-154)
+    // Docked (ISL-195): the dock clamp holds the ship while the station screen or an interior is up; back in the flight view the ship is free.
+    if (world.arena.docked && !isOpen() && !interiorActive()) world.arena.undock();
+    if (interiorActive() && !world.arena.docked) { const b = dockedStation(world); if (b) world.arena.dock(b); } // walked in from dock range: docked while inside
+    if (interiorActive()) {
+      // Inside: the system keeps running at the normal rate (docked, or stopped in open space); only the flight view is not drawn.
+      world.update(dt); world.skipFrame(); tickInterior(dt);
+      if (!world.arena.docked && world.hostileNear(2200)) { exitInterior(); app.toast(t('station.hostileExit')); } // undocked, nothing protects the ship: back to the controls
+    } else if (world.arena.docked) { world.update(dt); world.skipFrame(); } // the station screen is up: the system runs behind it
     else if (!world.paused && !interstellarActive()) { world.update(dt); world.render(Math.min(dt, 0.05)); updateHud(); tickTutorial(dt); tickRoute(world); const hail = pollRivalHail(world.arena); if (hail) openHail(hail); const board = takeEncounter(world.arena); if (board) openBoarding(board); }
     requestAnimationFrame(loop);
   };

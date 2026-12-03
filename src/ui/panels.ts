@@ -27,6 +27,8 @@ import { activeMissions, campaignExpedition, expeditionChain, expeditionOpen, ob
 import type { GameEvent, Outcome } from '../content/schema';
 import { systemOwner, controlOf } from '../sim/game/war';
 import { securityOf, bandOf, secText, BAND_COLOUR, BAND_LABEL } from '../sim/game/security';
+import { bandName, siteProfile, upgradeName } from '../sim/game/stationProfile';
+import { UPGRADE_MAX } from '../content/data/stationProfiles';
 import { SECURITY } from '../content/data/security';
 import { legalStatus, payFine, bribe, buyFakeTransponder, startCustomsScan, resolveCustomsScan, CustomsScan, ScanOption } from '../sim/game/law';
 import { newsFor } from '../sim/game/news';
@@ -200,7 +202,7 @@ export function dockBlock(b: Body): string { const s = b.sites[0]; return b.kind
  *  `arrive`: the full landing (customs, arrival news, deliveries); false when the player is already docked and just walked to another counter. */
 export function openSiteTab(b: Body, tabName: string, arrive: boolean): boolean {
   const s = b.sites[0]; if (b.kind !== 'station' || !s || dockBlock(b)) return false;
-  body = b; if (arrive) land(s, tabName); else { site = s; tab = tabName; msgs = []; open(siteScreen, siteAfter); }
+  body = b; if (arrive) land(s, tabName); else { site = s; tab = tabName; msgs = []; app.world.arena.dock(b); open(siteScreen, siteAfter); }
   return true;
 }
 
@@ -288,7 +290,7 @@ acts.land = (id: string) => {
 
 function land(s: Site, startTab = 'overview') {
   site = s; tab = startTab; msgs = [];
-  const p = app.world.player; p.vx = p.vz = 0; app.world.refuel();
+  const p = app.world.player; p.vx = p.vz = 0; app.world.refuel(); app.world.arena.dock(body); // the system keeps running while docked (ISL-195)
   if (s.fee) payLandingFee(s.fee);
   bus.emit('docked', { stationId: s.id });
   scan = startCustomsScan(s, new RNG(`${s.id}|scan|${gameDay()}|${P.kills}|${Math.round(P.credits)}`).next()); chase = '';
@@ -311,7 +313,14 @@ function siteScreen(): string {
   const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${tabIcon(t)}<span>${names[t]}</span></button>`).join('')}</nav>`;
   const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore, storage: () => storageView(s), crew: () => crewView(s), base: () => holdingView(s) };
   const sys = galaxy()[s.sysId];
-  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${gameDay()}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), enterButton() + btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
+  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${gameDay()}`, profileStrip(s) + mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), enterButton() + btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
+}
+/** Who runs the place, how many live there and how well built it is (ISL-195 station profile), on every tab of the station screen. */
+function profileStrip(s: Site): string {
+  const p = siteProfile(s, body); if (!p) return '';
+  const who = p.owner === 'player' ? '<span class="tag good">Yours</span>' : facTag(p.faction);
+  return `<div class="chipsrow stprofile" id="st-profile">${who}<span class="chip" data-k="pop">${t('station.pop', { band: bandName(p), n: fmt(p.headcount) })}</span>`
+    + `<span class="chip" data-k="upgrade">${t('station.upgrade', { n: String(p.upgrade), max: String(UPGRADE_MAX), name: upgradeName(p) })}</span></div>`;
 }
 /** Walk into the station you are docked at (ISL-186). Not offered when this screen was opened from inside the interior: Depart returns there. */
 function enterButton(): string {
@@ -331,6 +340,7 @@ acts.depart = () => {
   const st = stats();
   if (st.powerFree < 0) { msgs = ['Reactor output is below demand. Remove a module or add power before launch.']; return; }
   save(); disposeTurntable();
+  if (!document.body.classList.contains('interior')) app.world.arena.undock(); // back in the interior the ship stays clamped
   if (chase) { app.world.arena.summonPolice(chase); chase = ''; app.toast('Police are on your tail'); }
   if (body.kind === 'station') close(); else { msgs = []; open(orbitScreen); }
 };

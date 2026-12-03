@@ -311,11 +311,15 @@ export class World {
 
   // ------------------------------------------------------------ simulation clock
 
-  /** Feed elapsed wall time to the fixed-step simulation (60 Hz regardless of frame rate). Hit stop only slows this feed. */
+  /** Feed elapsed wall time to the fixed-step simulation (60 Hz regardless of frame rate). Hit stop only slows this feed.
+   *  A panel pauses the flight sim, except while docked (ISL-195): the system keeps running at the normal rate behind the station screen and interiors. */
   update(dt: number) {
-    if (this.paused) return;
+    if (this.paused && !this.arena.docked) return;
     this.arena.advance(dt * this.hitStop.step(dt));
   }
+  /** The sim stepped but this frame is not drawn (docked behind the station screen or an interior): drop the queued impact effects
+   *  so they do not pile up and all play at once on the way out. */
+  skipFrame() { this.arena.fx.length = 0; this.vfx?.dropQueued(); }
 
   // ------------------------------------------------------------ mirroring the simulation
 

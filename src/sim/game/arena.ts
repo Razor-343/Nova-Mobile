@@ -229,6 +229,10 @@ export class Arena {
   target: SimShip | SimRoid | null = null;
   nav: SysBody | null = null;
   autopilot = false; cruise = false;
+  /** Docked (ISL-195): the body whose dock clamp holds the ship while the station screen or an interior is up. The system keeps running;
+   *  by rule nothing may hurt the docked ship, hostile AI does not pick it as a target and no ambush rolls on it (dock / undock). */
+  docked: SysBody | null = null;
+  private dockOff: [number, number] = [0, 0];
   /** Real star-system layout (ISL-63): co-moving frame, floating origin and the D2 cruise drive; null on the legacy layout. */
   real: RealSpace | null = null;
   /** This step's cruise displacement of the player (gu), applied after physics. */
@@ -297,7 +301,7 @@ export class Arena {
     this.fixed.reset();
     this.ships = []; this.roids = []; this.pickups = []; this.fx = []; this.entities.clear(); this.roidSeq = 0; this.rockPatch = null;
     this.resetCombat(((sys.seed * 2246822519) ^ Math.floor(P.clock * 60) ^ 0x5bd1e995) >>> 0 || 1);
-    this.target = null; this.nav = null; this.autopilot = false; this.cruise = false; this.jumping = 0;
+    this.target = null; this.nav = null; this.autopilot = false; this.cruise = false; this.jumping = 0; this.docked = null;
     if (!this.real) for (const b of det.bodies) if (b.kind === 'field') this.makeField(b); // real layout: rocks appear around you inside a patch (realRocks)
     const st = stats();
     this.player = this.makeShip(SHIP[P.ship], P.mods, 'player', P.name, null);
@@ -666,8 +670,23 @@ export class Arena {
     }
     const e = this.entities.get(target.id); if (!e) return false;
     if (!(e instanceof SimShip)) return true;
+    if (e.isPlayer && this.docked) return false; // shots pass a docked ship by (ISL-195)
     const o = this.entities.get(owner);
     return o instanceof SimShip ? canHit(o, e, this.target) : true;
+  }
+
+  // ------------------------------------------------------------ docking (ISL-195)
+
+  /** Clamp the ship to `b` where it is now: it stops, autopilot and cruise disengage, and it rides along with the body's orbit until undock(). */
+  dock(b: SysBody): void {
+    const p = this.player; this.docked = b; this.dockOff = [p.x - b.x, p.z - b.z];
+    p.vx = p.vz = 0; this.autopilot = false; this.cruise = false; this.input.fire = this.input.fire2 = false;
+  }
+  undock(): void { this.docked = null; }
+  /** Whether `t` may be picked or kept as an AI target: worth engaging, and not the docked player. */
+  private engageable(t: SimShip): boolean { return worthEngaging(t) && !(t.isPlayer && this.docked); }
+  private holdDock(): void {
+    const p = this.player, b = this.docked!; p.x = b.x + this.dockOff[0]; p.z = b.z + this.dockOff[1]; p.vx = p.vz = 0; p.cruiseF = 0;
   }
 
   // ------------------------------------------------------------ stepping
@@ -702,6 +721,7 @@ export class Arena {
     if (this.vx0.length < n) { this.vx0 = new Float64Array(n * 2); this.vy0 = new Float64Array(n * 2); }
     for (let i = 0; i < n; i++) { this.vx0[i] = this.ships[i].vx; this.vy0[i] = this.ships[i].vz; }
     this.sim.step(dt);
+    if (this.docked) this.holdDock(); // physics may have nudged the clamped ship
     if (this.real) this.afterPhysicsReal();
     this.afterPhysics(dt);
     this.updatePickups(dt);
@@ -719,7 +739,7 @@ export class Arena {
     if (infiniteFuel()) P.fuel = this.player.st.fuelMax;
     P.hull = this.player.hull;
     for (const s of this.ships) if (s.wing) { const w = findWing(s.wing.id); if (w && !s.dead) w.hull = Math.max(1, s.hull); }
-    if (++this.stepNo % 6 === 0) this.emitFlightState();
+    if (++this.stepNo % 6 === 0 && !this.docked) this.emitFlightState(); // docked: the audio stays on the docked mix (flightState means flying)
     if (this.cruise !== this.lastCruise) { this.lastCruise = this.cruise; bus.emit('cruiseChanged', { on: this.cruise }); }
   }
 
@@ -862,7 +882,7 @@ export class Arena {
       }
     }
     this.ambushT -= dt;
-    if (this.ambushT <= 0) {
+    if (this.ambushT <= 0 && !this.docked) { // no ambush drops on a docked ship (ISL-195)
       this.ambushT = r.range(35, 80);
       const lawNear = this.det.bodies.some(b => b.kind === 'station' && b.sub !== 'pirate' && (b.x - p.x) ** 2 + (b.z - p.z) ** 2 < 3000 ** 2);
       if (!lawNear && !this.hostileNear(4000) && r.chance(ambushChanceOf(sys.id)) && rep('redwake') < 25) {
@@ -940,6 +960,7 @@ export class Arena {
     p.shield = Math.min(st.shieldMax, p.shield + st.regen * dt); this.checkShieldRestored(p);
     p.energy = Math.min(st.ecap, p.energy + st.eregen * dt);
     if (st.repair > 0 && p.hull < st.hullMax) p.hull = Math.min(st.hullMax, p.hull + st.repair * dt);
+    if (this.docked) { this.holdDock(); this.fireWeapons(p, false, false, null, dt); return; }
     // star heat
     const star = this.det.bodies[0]; const sd = this.starDist(p.x, p.z);
     if (sd < star.radius * 1.5) {
@@ -1054,11 +1075,11 @@ export class Arena {
       ai.think = 0.5;
       const fighter = ai.role === 'patrol' || ai.role === 'pirate';
       const leash = s.hunt ? Infinity : 4500 ** 2;
-      if (ai.tgt && (!worthEngaging(ai.tgt as SimShip) || (ai.tgt.x - s.x) ** 2 + (ai.tgt.z - s.z) ** 2 > leash)) { ai.tgt = null; if (ai.state !== 'leave') ai.state = 'travel'; }
+      if (ai.tgt && (!this.engageable(ai.tgt as SimShip) || (ai.tgt.x - s.x) ** 2 + (ai.tgt.z - s.z) ** 2 > leash)) { ai.tgt = null; if (ai.state !== 'leave') ai.state = 'travel'; }
       if (fighter && !ai.tgt) {
         const best = s.hunt ? this.nearestHostile(s) : acquireTarget(s, this.ships);
         // Fire control needs a sensor track (IR plume or radar return) before it can engage.
-        if (best && worthEngaging(best as SimShip) && (s.hunt || c.seen.has(best.id) || (best.x - s.x) ** 2 + (best.z - s.z) ** 2 < 1200 ** 2)) { ai.tgt = best; ai.state = 'attack'; }
+        if (best && this.engageable(best as SimShip) && (s.hunt || c.seen.has(best.id) || (best.x - s.x) ** 2 + (best.z - s.z) ** 2 < 1200 ** 2)) { ai.tgt = best; ai.state = 'attack'; }
       }
       if (ai.state === 'attack' && s.hull < st.hullMax * 0.22 && ai.role === 'pirate' && s.faction !== 'ashen' && !s.story?.rival) ai.state = 'flee'; // a rival's grudge sets their own break-off point
       if (ai.state === 'attack' && ai.tgt) this.chooseLoads(s, ai.tgt as SimShip);
@@ -1844,7 +1865,7 @@ export class Arena {
 
   /** Resolve rounds against a ship through the combat model, then hull points, events, anger and death. */
   private hitShip(s: SimShip, u: Munition, packet: number, shieldMult: number, ox: number, oz: number, rvx: number, rvz: number, by: SimShip | null): void {
-    if (s.dead) return;
+    if (s.dead || (s.isPlayer && this.docked)) return;
     const wasHostile = by?.isPlayer ? this.hostile(by, s) : true;
     const h = s.combat.hull, hull0 = s.hull, sh0 = s.shield;
     h.structure = s.hull * HULL_MJ;
@@ -1869,7 +1890,7 @@ export class Arena {
 
   /** Non-combat damage in hull points (star heat): shields, then hull. */
   damage(s: SimShip, amt: number, w: WeaponDef | null, by: SimShip | null): void {
-    if (s.dead) return;
+    if (s.dead || (s.isPlayer && this.docked)) return;
     const wasHostile = by?.isPlayer ? this.hostile(by, s) : true;
     const hadShield = s.shield > 0;
     const res = resolveDamage(s, amt, w, by);
