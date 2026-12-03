@@ -33,7 +33,7 @@ import { basesVersion, holdingById } from '../sim/game/bases';
 import { gameDay } from '../sim/clock';
 import { JumpTunnel } from './vfx/jump';
 import { Rect } from './hudmath';
-import { RIG, BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, groundCam, pickFramingTarget } from './combatCamera';
+import { RIG, BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, groundCam, pickFramingTarget, shipDrawScale } from './combatCamera';
 import { HitStop, PushIn, Popups, Shake, FeelSettings, hitStopMs, loadFeel, saveFeel, speedZoom } from './gamefeel';
 
 export type Ship = SimShip;
@@ -259,7 +259,7 @@ export class World {
     this.scene.add(this.combatOverlay.group);
     this.scene.add(this.jump.mesh);
     this.sweep = makeSweepRing(); this.scene.add(this.sweep);
-    if (!this.camInit) { this.camInit = true; this.camH = shipLength(SHIP[P.ship]) * (window.innerWidth < window.innerHeight ? 18 : 10); }
+    if (!this.camInit) { this.camInit = true; this.camH = clamp(shipLength(SHIP[P.ship]) * (window.innerWidth < window.innerHeight ? 18 : 10), CAM_H_MIN, CAM_H_MAX); }
     this.camHNow = this.camH; this.frameF = 0; this.frameShip = null; this.combatBias = 1;
     this.syncScene(0);
     this.precompile();
@@ -349,6 +349,7 @@ export class World {
       m.userData.f = f;
       const [x, z, rot] = this.interp(s), k = (kick?.get(s) ?? 0) * (m.userData.len as number) * 0.04; // recoil kick: the hull jerks back along its heading
       m.position.set(x - Math.cos(rot) * k, 0, z - Math.sin(rot) * k); m.rotation.y = -rot; m.rotation.x = s.bank;
+      m.scale.setScalar(shipDrawScale(m.userData.len as number, this.camera.position.distanceTo(m.position), this.fov, window.innerHeight));
     }
     for (const [s, m] of this.shipMesh) if (m.userData.f !== f) { removeAndDispose(m); this.shipMesh.delete(s); }
     this.roidField?.update(dt, arena.roids);
@@ -363,7 +364,7 @@ export class World {
     this.combatOverlay?.update(arena.fixed.alpha, performance.now());
   }
 
-  private engines = (s: SimShip) => { const g = this.shipMesh.get(s); return g ? { list: g.userData.engines as number[][], len: g.userData.len as number } : null; };
+  private engines = (s: SimShip) => { const g = this.shipMesh.get(s); return g ? { list: g.userData.engines as number[][], len: g.userData.len as number, k: g.scale.x } : null; };
 
   // ------------------------------------------------------------ targeting and picking
 

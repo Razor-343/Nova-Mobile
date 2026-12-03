@@ -10,6 +10,7 @@
 // debris. AI ships decide through src/sim/ai/tactics.ts and act through the same fire control as the player.
 import { FACTION, MODULE, SHIP, SHIPS, ShipDef, WeaponDef, autoFit, COMMODITIES, COMMODITY } from '../../content/tables';
 import type { AmmoRecord } from '../../content/schema';
+import { hullLengthM } from '../../content/data/shipClasses';
 import { Body as SysBody, SysDetail, systemDetail, updateOrbits, galaxy } from './galaxy';
 import { overlayHoldings } from './bases';
 import { bus, type FlightState, type NearKind } from '../../core/events';
@@ -45,7 +46,7 @@ import { leadSolution, Solution, timeToImpact } from '../combat/firecontrol';
 import { accelG } from '../combat/gforce';
 import { Contact, DEFAULT_MISSILE, Missile } from '../combat/missile';
 import { HE_MJ_PER_KG, Munition, munitionFromAmmo, realSpeed } from '../combat/penetration';
-import { MASS_SCALE } from '../../content/scale';
+import { MASS_SCALE, metresToUnits } from '../../content/scale';
 import { FIRE_PRESETS, FirePreset, PRESET_INFO, predictPath, CombatView, MountView, OrdnanceView, RingView, ShipStatusView, TRAJECTORY_SECONDS } from '../combat/view';
 import {
   CombatMount, HULL_MJ, MAX_SHOT_RATE, MAX_SHOT_RATE_LOW, MountDef, ShipCombat, ShipCombatOptions, Shot, WEAPON_FAMILIES as FAMILIES,
@@ -89,8 +90,10 @@ export const SCOOP_REGEN = 0.0005;
 /** Collision body ids for asteroids start here, well above any ship id. */
 export const ROID_ID_BASE = 1 << 20;
 
+/** A hull's physical length in gu: the real length of its E9 class (hullLengthM), at the one real distance scale. The sim
+ *  collides and hits at this size; the renderer draws it at this size and only magnifies it when it would fall under a few pixels. */
 export function shipLength(def: ShipDef): number {
-  return [16, 40, 92][def.size - 1] * clamp(Math.pow(def.mass / [40, 190, 600][def.size - 1], 0.3), 0.75, 1.5);
+  return metresToUnits(hullLengthM(def));
 }
 
 export interface ArenaBudgets {
@@ -170,10 +173,13 @@ export const MISSILE_ID_BASE = 1 << 24;
 const GHOST_OWNER = -7;
 /** Fixed mounts can gimbal this far off the nose to follow a lead solution. */
 export const GIMBAL = 0.25;
+/** Fraction of the tracker's walk gain each gun round fired at a target applies (point defence walks at 1). */
+export const GUN_WALK = 0.5;
 /** Touch aim assist (ISL-49): the player's fixed mounts follow the lead solution from this far off the nose. */
 export const TOUCH_GIMBAL = 0.6;
-/** Hull radius (gu) with radar cross-section 1. */
-export const RCS_RADIUS = 8;
+/** Hull radius (gu) with radar cross-section 1: a 32 m hull. Warships were drawn about 10x real length before ships took
+ *  their E9 sizes, so this keeps their radar returns where they were tuned (was 8 at drawn sizes). */
+export const RCS_RADIUS = 0.8;
 /** Steps between sensor sweeps. */
 const SENSOR_INTERVAL = 10;
 /** Steps between passive sensing passes of the long-range picture (ISL-62): 4 Hz. */
@@ -1313,7 +1319,10 @@ export class Arena {
         m.tracker.noise = this.aimNoise(s, tgt, dist);
       } else if (m.def.turret) continue;
       if (m.role === 'beam') this.fireBeam(s, m, dir, dt);
-      else this.fireGun(s, m, aimAt ? m.tracker.aim(dir, this.crng) : dir);
+      // Each round fired at a target walks the stream onto it at half point defence's gain: with real hull sizes a fixed
+      // acquisition bias would otherwise miss a 20 m fighter forever. At full gain a fighter lands every round on a starter
+      // hull 2.5x its length and the low-sec duel (duel.sim.test.ts) tips to the pirate; 0.4-0.6 keeps it at 16/24.
+      else if (this.fireGun(s, m, aimAt ? m.tracker.aim(dir, this.crng) : dir) && aimAt) m.tracker.walk(GUN_WALK);
     }
     for (const wp of s.weapons) {
       if (wp.w.kind !== 'beam' || wp.beamOn === !!wp.beamEmit) continue;

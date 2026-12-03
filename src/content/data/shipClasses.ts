@@ -1,7 +1,8 @@
 // Ship classes at real sizes (ISL-146, addendum E9). Every authored hull belongs to one of eighteen real-world classes; the class
 // carries the real bands (length, mass, crew, armament, drive, cargo) from docs/research/ship-classes.md. The hull ids and the
 // hull-point size classes are untouched: this is a map on top of them, so saves and research entries keep working.
-// The game draws ships far larger than life (scaling.md); hullLengthM is the real length a hull stands for, for text and lore.
+// hullLengthM is the hull's physical length: the sim sizes, collides and hits ships at it (shipLength, ISL-147) and the renderer draws it,
+// magnifying only a hull that would be under a few pixels on screen (scaling.md).
 import type { ShipClassDef, ShipClassId, ShipDef, SizeClass } from '../schema';
 import { SIZE_CLASS_HULL } from '../schema';
 

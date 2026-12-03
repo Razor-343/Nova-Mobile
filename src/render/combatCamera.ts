@@ -5,6 +5,9 @@ import { Rect } from './hudmath';
 /** The scene's fixed camera rig (scene.render): eye at (cx, h, cz + 0.62h) looking at the centre itself (look = 0), so a ship at (cx, cz) projects to the exact screen centre at every height (ISL-140; it was -0.06, which put it ~5% of the screen height low). */
 export const RIG = { back: 0.62, look: 0 } as const;
 export const MIN_SHIP_PX = 28;
+/** Ships fly at their real E9 lengths (a fighter is about 1 gu). Like bodies (ASTRO.minBodyPx), a hull that would draw shorter than
+ *  this is drawn magnified to it, so a fighter at range is still a shape and not a lost pixel. The sim never sees the magnification. */
+export const SHIP_DRAW_MIN_PX = 8;
 export const BIAS_MIN = 0.85, BIAS_MAX = 2.5;
 export const CAM_H_MIN = 70, CAM_H_MAX = 9000;
 /** Ceiling for the framing camera only: the manual zoom stops at CAM_H_MAX, but fitting a far hostile (weapon range can pass 12,000 u) needs more. */
@@ -164,4 +167,12 @@ export function safeRect(W: number, H: number, blocks: readonly Rect[], inset: R
     s = cuts.sort((a, b) => a[0] - b[0])[0][1];
   }
   return s.r - s.l < (base.r - base.l) / 3 || s.b - s.t < (base.b - base.t) / 3 ? base : s;
+}
+
+/** How much larger than true length to draw a hull of `len` gu seen from `dist` gu through a vertical `fov` (degrees) over `viewPx` pixels:
+ *  1 at true size, above 1 when it would otherwise be under SHIP_DRAW_MIN_PX long. */
+export function shipDrawScale(len: number, dist: number, fov: number, viewPx: number): number {
+  if (!(dist > 0) || !(len > 0)) return 1;
+  const px = len / (2 * dist * Math.tan(fov * Math.PI / 360)) * viewPx;
+  return px >= SHIP_DRAW_MIN_PX ? 1 : SHIP_DRAW_MIN_PX / Math.max(px, 1e-9);
 }

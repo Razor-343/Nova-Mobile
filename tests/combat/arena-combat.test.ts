@@ -265,6 +265,8 @@ describe('rounds in flight keep the ammo they were fired with', () => {
       const m = p.combat.mounts[0];
       expect(m.ammo.id).toBe('rail-ferrous');
       if (swap === 'before') { expect(a.setAmmo(p, 0, ammoRecord('rail-frag'))).toBe(true); m.cooldown = 0; }
+      // One round, so no stream to walk: a perfect fire-control solution, or the acquisition bias can miss a real-size frigate.
+      m.tracker.spec = { sigma: 0, jitter: 0, walkGain: 0.3 };
       a.input.fire = true;
       for (let i = 0; i < 30 && !m.fired; i++) a.step(SIM_DT);
       a.input.fire = false;

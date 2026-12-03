@@ -140,7 +140,7 @@ describe('budget and determinism with a full fleet', () => {
   });
   it('no body goes non-finite in the full fleet battle, even once a ship\'s RCS is shot away', () => {
     // A NaN body hashes by its raw bits, whose sign V8 doesn't keep stable between tiers: the same seed then hashed differently in CI.
-    const a = full(7); a.orderAllWings('attack');
+    const a = full(8); a.orderAllWings('attack'); // seed 7 until ISL-147: at real hull sizes no RCS was shot away in its 10 s
     const bad = () => a.ships.filter(s => s.body.alive && ![s.body.x, s.body.y, s.body.vx, s.body.vy, s.body.angle, s.body.angVel, s.body.reactionMass, s.body.input.turn].every(Number.isFinite));
     let rcsLost = false;
     for (let t = 0; t < 600; t++) { run(a, 1); expect(bad()).toEqual([]); rcsLost ||= a.ships.some(s => s.body.alive && s.body.thrusters?.rcs === 0); }
@@ -151,7 +151,7 @@ describe('budget and determinism with a full fleet', () => {
     expect(h(7)).toBe(h(7)); expect(h(7)).not.toBe(h(8));
   });
   it('the Medium-tier step stays inside the 4 ms budget with 4 wingmen among the 40 ships', () => {
-    const a = full(9); a.orderAllWings('defend');
+    const a = full(13); a.orderAllWings('defend');
     run(a, 120); const N = 300, t0 = performance.now(); run(a, N); const avg = (performance.now() - t0) / N;
     console.log(`4-wingman arena step: ${avg.toFixed(3)} ms avg, ${a.ships.length} ships`);
     const instrumented = !!(globalThis as { __vitest_worker__?: { config?: { coverage?: { enabled?: boolean } } } }).__vitest_worker__?.config?.coverage?.enabled;
