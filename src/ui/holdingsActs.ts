@@ -42,7 +42,7 @@ export function initHoldingsActs(acts: Record<string, (arg: string) => void>, c:
   acts.sstash = v => { const [id, q] = v.split('|'); run(stashCargo(c.site(), id, +q)); };
   acts.sfetch = v => { const [id, q] = v.split('|'); run(fetchCargo(c.site(), id, +q)); };
   acts.sbuy = v => { const [id, q] = v.split('|'); run(buyCommodityToStorage(c.site(), id, +q)); };
-  acts.sellitem = v => { const [id, q] = v.split('|'); run(sellItem(id, +q)); };
+  acts.sellitem = v => { const [id, q] = v.split('|'); run(sellItem(id, +q, c.site().id)); };
   acts.slotbuy = k => { if (k in PROPERTY) run(buyLot(c.site(), k as PropertyKind)); };
   acts.slotsell = id => run(sellLot(c.site(), id));
   acts.sswitch = id => run(switchShip(c.site(), id), c.refit);
