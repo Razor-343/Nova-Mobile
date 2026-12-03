@@ -5,9 +5,11 @@ import { RNG, hashStr } from '../../src/core/util';
 import { galaxy, allSites, findSite } from '../../src/sim/game/galaxy';
 import { setGalaxySize, LEGACY_SIZE, SECTOR_SYSTEMS, sectorGrid, cellAt, sectorOf } from '../../src/sim/game/galaxyScale';
 import { newPlayer, P, setPlayer, SAVE_VERSION, stats } from '../../src/sim/game/state';
-import { accept, acceptBlock, arriveAt, offers } from '../../src/sim/game/missions';
+import { accept, acceptBlock, arriveAt, offers, finish, REWARD_CEILING as CLASSIC_CEILING } from '../../src/sim/game/missions';
+import { perkFx } from '../../src/sim/progression';
+import { SKILL_TRACKS } from '../../src/content/data/progression';
 import { genBoard, genFollowUps, genKilled, genScan, toMission, worldFor, currentStep } from '../../src/sim/game/missionGen';
-import { ARCHETYPES, COMPLICATIONS, ARC_LIMITS, REWARD } from '../../src/content/data/missionGen';
+import { ARCHETYPES, COMPLICATIONS, ARC_LIMITS, ARC_THEMES, REWARD, REWARD_CEILING } from '../../src/content/data/missionGen';
 import { generateBoard, generateMission, boardEpoch, type GenMission } from '../../src/content/gen/missions';
 import { migrateRaw, migrateSave } from '../../src/save/migrate';
 import { advanceGameDays, gameDay } from '../../src/sim/clock';
@@ -242,5 +244,50 @@ describe('the board', () => {
     expect(gen).toBeGreaterThan(0);
     for (const t of ['delivery', 'passenger', 'bounty', 'mining', 'survey', 'smuggle']) expect(types.has(t), t).toBe(true);
     advanceGameDays(0); void setPlayer; void genBoard;
+  });
+});
+
+// ---------------------------------------------------------------- payout ceiling (ISL-199)
+
+describe('payout is clamped to REWARD_CEILING after perks and twists', () => {
+  const maxPerks = () => { for (const t of SKILL_TRACKS) P.xp[t] = 1e9; };
+  /** Accepts a generated contract with the given reward/twist and completes it; returns the actual change in P.credits. */
+  function payFor(reward: number, tw: string, opts: { perks?: boolean; finale?: boolean } = {}): number {
+    newPlayer('Gen', 0);
+    const host = findHost('courier-parcel')!; expect(host).toBeTruthy();
+    const m = toMission(host.g, gameDay()); m.reward = reward; m.gen!.tw = tw;
+    if (opts.finale) m.gen!.arc = { id: 'x', th: ARC_THEMES[0].id, n: 3, of: 3 } as any;
+    if (opts.perks) maxPerks();
+    accept(m); const before = P.credits;
+    for (let i = 0; i < m.gen!.steps.length; i++) {
+      const st = currentStep(P.missions.find(x => x.id === m.id)!)!;
+      if (st.k === 'bring') P.cargo[st.cargo!.id] = st.cargo!.qty;
+      const f = findSite(st.site!)!; P.sys = f.site.sysId; arriveAt(f.site);
+    }
+    expect(P.missions.some(x => x.id === m.id)).toBe(false);
+    return P.credits - before;
+  }
+  it('REWARD.cap is REWARD_CEILING', () => { expect(REWARD.cap).toBe(REWARD_CEILING); expect(CLASSIC_CEILING).toBe(REWARD_CEILING); });
+  it('cap reward with rival-paid pays exactly the ceiling', () => { expect(payFor(REWARD.cap, 'rival-paid')).toBe(REWARD_CEILING); });
+  it('cap reward with rival-paid and maximum perks pays exactly the ceiling', () => {
+    expect(payFor(REWARD.cap, 'rival-paid', { perks: true })).toBe(REWARD_CEILING);
+  });
+  it('an arc finale at cap with a positive twist pays exactly the ceiling', () => {
+    expect(payFor(REWARD.cap, 'rival-paid', { finale: true })).toBe(REWARD_CEILING);
+  });
+  it('an uncapped contract is unchanged', () => {
+    expect(payFor(1000, 'none')).toBe(1000);
+    expect(payFor(1000, 'rival-paid')).toBe(1250);
+  });
+  it('a classic contract at the ceiling with maximum perks pays exactly the ceiling', () => {
+    newPlayer('Classic', 0); maxPerks();
+    expect(perkFx(P).deliveryPay).toBeGreaterThan(1);
+    const m: any = { id: 'c1', type: 'delivery', title: 'T', desc: '', faction: 'terran', reward: REWARD_CEILING, deadline: gameDay() + 5, destSys: P.sys, destName: '' };
+    P.missions.push(m); const before = P.credits;
+    const msg = finish(m);
+    expect(P.credits - before).toBe(REWARD_CEILING); expect(msg).toContain('40,000');
+    newPlayer('Classic', 0);
+    const u: any = { ...m, id: 'c2', reward: 1000 }; P.missions.push(u); const b2 = P.credits; finish(u);
+    expect(P.credits - b2).toBe(1000);
   });
 });
