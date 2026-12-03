@@ -195,9 +195,10 @@ test('naming (ISL-209): claim asks for a name, cancel is free, the custom name s
   await card(page, 'bclaim', 'orbit').click(); await input.fill('   '); await card(page, 'bclaimgo', 'orbit').click();
   await expect(page.locator('#overlay')).toContainText('Give it a name'); expect(await P(page, 'P.bases.list.length')).toBe(0);
   // A typed name is taken as is.
-  await input.fill('Journey\'s End'); await card(page, 'bclaimgo', 'orbit').click();
-  expect(await P(page, 'P.bases.list[0].name')).toBe('Journey\'s End');
-  await expect(page.locator('#overlay .card.yours')).toContainText('Journey\'s End');
+  await input.fill('Journey\'s End &copy;'); await card(page, 'bclaimgo', 'orbit').click();
+  await expect(page.locator('#overlay .msg').first()).toContainText('Journey\'s End &copy; claimed'); // entity text shows literally, not as ©
+  expect(await P(page, 'P.bases.list[0].name')).toBe('Journey\'s End &copy;');
+  await expect(page.locator('#overlay .card.yours')).toContainText('Journey\'s End &copy;');
   await card(page, 'close').click();
   // In space the station body carries the name; dock and see it on the Holding tab.
   await page.evaluate(() => {
@@ -205,14 +206,17 @@ test('naming (ISL-209): claim asks for a name, cancel is free, the custom name s
     p.x = b.x + b.radius + 80; p.z = b.z; p.vx = p.vz = 0; w.autopilot = false; w.cruise = false;
   });
   await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.label === 'DOCK' && !!c.body?.holding; });
-  expect(await page.evaluate(() => (window as any).__game.world.det.bodies.find((x: any) => x.holding).name)).toBe('Journey\'s End');
+  expect(await page.evaluate(() => (window as any).__game.world.det.bodies.find((x: any) => x.holding).name)).toBe('Journey\'s End &copy;');
   await page.locator('#k-ctx').click();
   await page.locator('#overlay [data-a="tab"][data-v="base"]').click();
-  await expect(page.locator('#overlay #hrename')).toHaveValue('Journey\'s End');
+  await expect(page.locator('#overlay #hrename')).toHaveValue('Journey\'s End &copy;');
   // Rename: the Holding tab, the station body (system map and contacts read it) and the asset list follow.
   await page.locator('#overlay #hrename').fill('Second Wind');
   await card(page, 'brename').click();
   await expect(page.locator('#overlay #hrename')).toHaveValue('Second Wind');
+  await page.locator('#overlay #hrename').fill('Dock &amp; Sons'); await card(page, 'brename').click();
+  await expect(page.locator('#overlay .msg').first()).toContainText('Renamed to Dock &amp; Sons.');
+  await page.locator('#overlay #hrename').fill('Second Wind'); await card(page, 'brename').click();
   expect(await P(page, 'P.bases.list[0].name')).toBe('Second Wind');
   await page.evaluate(() => (window as any).__game.systemDetail((window as any).__game.P().sys));
   expect(await page.evaluate(() => (window as any).__game.world.det.bodies.find((x: any) => x.holding).name)).toBe('Second Wind');

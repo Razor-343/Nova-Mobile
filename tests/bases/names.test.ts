@@ -61,4 +61,12 @@ describe('holding names', () => {
     const c = newGame(5e6); claimOrbit(c.orbit); renameHolding(P.bases.list[0], 'img src=x onerror=1 &"');
     const html = claimCard(c.orbit, 'orbit'); expect(html).not.toContain('&"'); expect(html).toContain('&amp;&quot;');
   });
+
+  it('action messages escape the name (they are rendered as HTML)', () => {
+    const c = newGame(5e6); const r = claim(c.orbit, 'orbit', 'Dock &copy;');
+    expect(r.ok).toBe(true); expect(r.msg).toContain('Dock &amp;copy;'); expect(r.msg).not.toContain('Dock &copy;');
+    const h = P.bases.list[0]; const r2 = renameHolding(h, 'Pier &amp; Co');
+    expect(r2.msg).toContain('Pier &amp;amp; Co');
+    expect(claim(c.ground, 'ground', 'pier &amp; co').msg).toContain('pier &amp;amp; co');
+  });
 });
