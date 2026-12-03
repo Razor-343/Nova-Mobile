@@ -179,6 +179,8 @@ export function moveItems(from: ContainerId, to: ContainerId, items: { key: Item
 
 function moveCargo(a: Parsed, b: Parsed, src: Stack, n: number, from: ContainerId, to: ContainerId, ctx: MoveCtx): Result {
   const id = src.id, m3 = commodityM3(id);
+  // cargo can only land in a hold, a ship, storage or a lot: refuse anything else before touching state
+  if (b.kind !== 'hold' && b.kind !== 'ship' && b.kind !== 'store' && b.kind !== 'lot') return fail('Cargo cannot go there.');
   // lot <-> store of the same site is placement only
   if ((a.kind === 'store' || a.kind === 'lot') && (b.kind === 'store' || b.kind === 'lot')) return placeMove(a, b, src, n, to);
   // capacity first, nothing changes until the drop is known to fit

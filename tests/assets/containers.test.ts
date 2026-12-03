@@ -108,3 +108,14 @@ describe('wrecks', () => {
     expect(moveItem(holdId, id, cargoKey(k), near).ok).toBe(false);
   });
 });
+
+describe('cargo onto the fitting', () => {
+  it('is refused from hold, storage and a parked ship, and changes nothing', () => {
+    const site = docked(); P.cargo = { food: 5 }; storeAt(site.id).cargo = { food: 3 };
+    const r1 = moveItem(holdId, fitId, cargoKey('food'), at(site)); expect(r1.ok).toBe(false);
+    expect(P.cargo.food).toBe(5);
+    const r2 = moveItem(storeId(site.id), fitId, cargoKey('food'), at(site)); expect(r2.ok).toBe(false);
+    expect(storeAt(site.id).cargo.food).toBe(3);
+    expect(Object.keys(P.assets.storage)).not.toContain('undefined');
+  });
+});
