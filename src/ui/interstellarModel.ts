@@ -21,6 +21,7 @@ export const fmtBeta = (b: number): string => `${(b * 100).toFixed(b < 0.1 ? 1 :
 export const ZONE_LABEL: Record<Zone, string> = { planetary: 'planetary zone', heliosphere: 'heliosphere', oort: 'past the heliopause', interstellar: 'interstellar space' };
 export const KIND_LABEL: Record<ContactKind, string> = {
   comet: 'Comet', rogue: 'Rogue planet', browndwarf: 'Brown dwarf', beacon: 'Relay beacon', derelict: 'Derelict ark', antecedent: 'Antecedent relic', hideout: 'Pirate hideout', signal: 'Signal',
+  storm: 'Ion storm', interdict: 'Interdiction', cluster: 'Globular cluster', core: 'Central black hole',
 };
 export const kindBlurb = (k: ContactKind): string => CONTACT[k].blurb;
 
@@ -31,6 +32,6 @@ export function outcomeLine(o: OutcomeReport): string {
   if (o.cargo) fx.push(`+${o.cargo.got} t ${COMMODITY[o.cargo.id]?.name ?? o.cargo.id}${o.cargo.got < o.cargo.want ? ' (hold full)' : ''}`);
   if (o.hull) fx.push(`-${o.hull} hull`);
   if (o.data) fx.push(`+${cr(o.data)} of survey data`);
-  if (o.fuel) fx.push(`+${o.fuel.toFixed(1)} fuel`);
+  if (o.fuel) fx.push(`${o.fuel > 0 ? '+' : ''}${o.fuel.toFixed(1)} fuel`);
   return fx.join(' · ');
 }

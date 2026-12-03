@@ -69,6 +69,7 @@ export const CODEX: CodexEntry[] = [
   star('red_giant', 'Red giant', 'Red giant', 'A star in its last act, swollen to many times its old size and cool at the surface. Inner worlds have been scoured. Outer worlds are warming for the first time in billions of years, briefly.'),
   star('white_dwarf', 'White dwarf', 'White dwarf', 'The burnt core of a dead star, packed to the size of a planet and still glowing from its past. It is hot to the eye and cold in the long run. Nothing new will happen here for a very long time.'),
   star('neutron', 'Neutron star', 'Neutron star', 'The remains of a collapsed star: a ball of matter perhaps twenty kilometres across, with more mass than a sun. It is tiny, extremely hot and spins fast. Do not park near one.'),
+  star('black_hole', 'Black hole', 'Black hole', 'What is left when a very heavy star collapses past even a neutron star: a few solar masses inside a horizon smaller than a city. Alone, it is nearly black; only the thin gas it swallows glows, mostly in X-rays. The Antecedents built some of their busiest gates around these.'),
 
   // ---- commodities (19)
   com('food', 'Provisions', 'Preserved and fresh food, the cheapest thing worth hauling and the one every port needs. Mining towns and military posts pay extra. Nobody has ever had a surplus for long.', 'start'),

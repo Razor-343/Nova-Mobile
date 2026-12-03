@@ -14,6 +14,13 @@ import { PARKED } from '../combat/scenarios';
 import { fleetArena, run, wings, dist } from './helpers';
 import { galaxy } from '../../src/sim/game/galaxy';
 import { gameDay } from '../../src/sim/clock';
+import type { Arena } from '../../src/sim/game/arena';
+
+/** ISL-145: jumps happen at gates. Puts the ship (and its wing, alongside) in the capture range of the gate to `hop`. */
+function atGate(a: Arena, hop: number): void {
+  const at = a.gatePos(a.gateTo(hop)!), p = a.player, dx = at.x - p.x, dz = at.z - p.z;
+  for (const s of a.ships) if (s === p || s.wing) { s.x += dx; s.z += dz; }
+}
 
 beforeEach(() => { hooks.law = []; hooks.traffic = null; hooks.synced = 0; });
 
@@ -56,7 +63,7 @@ describe('traffic and world sync', () => {
   });
   it('a jump costs no game time, syncs the world and awards survival xp', () => {
     const a = fleetArena(1); P.credits = 1e6; const day = gameDay(), xp = P.fleet[0].xp, hop = galaxy()[P.sys].links[0];
-    P.routeTo = hop; a.player.hull = a.player.st.hullMax; P.fuel = 50; a.startJump();
+    P.routeTo = hop; a.player.hull = a.player.st.hullMax; P.fuel = 50; atGate(a, hop); a.startJump();
     for (let i = 0; i < 60 * 8 && a.jumping >= 0 && P.sys !== hop; i++) a.step(SIM_DT);
     expect(P.sys).toBe(hop); expect(gameDay()).toBe(day); expect(hooks.synced).toBeGreaterThanOrEqual(1);
     expect(P.fleet[0].xp).toBeGreaterThan(xp);

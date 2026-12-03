@@ -1,7 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 
 // ISL-42: the first hour (design 7.1). Runs against the dev server (window.__game).
-const URL = 'http://localhost:5191/?debug';
+const URL = `http://localhost:${process.env.E2E_DEV_PORT ?? 5191}/?debug`;
 const coachText = (page: Page) => page.locator('#coach-t').textContent();
 const state = (page: Page) => page.evaluate(() => { const P = (window as any).__game.P(); return { sys: P.sys, step: P.tut.step, credits: P.credits, missions: P.missions.map((m: any) => m.id), ship: P.ship, picked: P.tut.picked, intro: P.tut.intro.length }; });
 const waitStep = (page: Page, step: string, timeout = 30000) => page.waitForFunction((s) => (window as any).__game.P().tut.step === s, step, { timeout });
@@ -26,7 +26,12 @@ async function holdUntilNext(page: Page, key: string, step: string) {
 
 async function jumpOut(page: Page) {
   const from = (await state(page)).sys;
-  await page.evaluate(() => { const w = (window as any).__game.world; const lim = w.arena.jumpLimit(); w.player.x = lim + 200; w.player.z = 0; w.player.vx = w.player.vz = 0; w.autopilot = false; w.cruise = false; });
+  // Jumps leave from gates (ISL-145): park just outside the capture range of the gate to the next hop, so the button sets a short course into it.
+  await page.evaluate(() => {
+    const w = (window as any).__game.world, a = w.arena, at = a.gatePos(a.gateTo(w.nextHop())), s = a.det.bodies[0], d = Math.hypot(at.x - s.x, at.z - s.z) || 1;
+    let off = 1; while (a.gateAt(at.x + (at.x - s.x) / d * off, at.z + (at.z - s.z) / d * off)) off *= 1.5;
+    w.player.x = at.x + (at.x - s.x) / d * off * 1.5; w.player.z = at.z + (at.z - s.z) / d * off * 1.5; w.player.vx = w.player.vz = 0; w.autopilot = false; w.cruise = false;
+  });
   await page.waitForFunction(() => (window as any).__game.world.context.kind === 'jump');
   await page.locator('#k-ctx').click();
   await page.waitForFunction((f) => (window as any).__game.P().sys !== f, from, { timeout: 30000 });

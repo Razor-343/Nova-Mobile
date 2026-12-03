@@ -1,15 +1,20 @@
 // Procedural galaxy. Everything is derived from seeds, so saves only store what the player changed.
 import { RNG, TAU, makeName, ROMAN, hashStr } from '../../core/util';
 import { ECON, COMMODITIES, COMMODITY, FACTION, GALAXY_SEED, registerMinors } from '../../content/tables';
-import { ECON_SPREAD } from '../../content/data/commodities';
+import { setMinorResolver } from '../../content/data/factions';
+import { ECON_SPREAD, IN_SYSTEM_MARGIN } from '../../content/data/commodities';
 import { WAR } from '../../content/data/world';
 import { depthFactor, depthValue, worldPriceFactor } from './market';
 import { overlayHoldings } from './bases'; // the player's own sites (ISL-27)
 import { claimants, controlOf, systemOwner } from './war';
 import { isReal, onLayoutChange } from './layout';
 import { realSystemDetail } from './realSites';
-import { galaxySize, isFarRoute, estimateJumps, isScaled, lazyGalaxy, onGalaxyReset, routeScaled, sectorMood, sectorOf, setExtraSystems } from './galaxyScale';
+import { galaxySize, isFarRoute, estimateJumps, isScaled, isTrunk, lazyGalaxy, onGalaxyReset, populationOf, routeScaled, sectorMood, sectorOf, setExtraSystems } from './galaxyScale';
 import { DARK } from '../../content/data/interstellar';
+import { JUMPGATE } from '../../content/data/jumpgates';
+import { primaryStar } from './systemGen';
+import { gateCount } from './formation';
+import { type Wants, linksFrom, mstEdges, nearestLists, preference, rngEdges } from './gateNet';
 import { darkSystem, moodSector } from './darkSystems';
 
 export { GALAXY_SEED };
@@ -101,6 +106,8 @@ function withDark(base: Sys[]): Sys[] {
   });
 }
 const detailCache = new Map<number, SysDetail>();
+// A minor group whose sector has left the cache is regenerated with its system when something names it (factions.ts, ISL-145).
+setMinorResolver(id => { const m = /^m(\d+)-/.exec(id); if (m) void galaxy()[+m[1]]; });
 
 // A new galaxy size invalidates detail on both layouts (ISL-63 keeps the other layout's cache stashed).
 onGalaxyReset(() => { systems = null; systemsView = null; detailCache.clear(); overlaid.clear(); stashed.clear(); });
@@ -129,23 +136,11 @@ export function galaxy(): Sys[] {
   const names = new Set<string>();
   for (const s of out) { let n = makeName(r); while (names.has(n)) n = makeName(r); names.add(n); s.name = n; }
 
-  // Jump links: nearest neighbours, then join any islands.
+  // Jump links: the Antecedent gate network (ISL-145, gateNet.ts). The draws the old nearest-neighbour rule took are still taken,
+  // so territory and everything generated after it reproduce exactly.
   const d2 = (a: Sys, b: Sys) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
-  const link = (a: Sys, b: Sys) => { if (a !== b && !a.links.includes(b.id)) { a.links.push(b.id); b.links.push(a.id); } };
-  for (const s of out) {
-    const near = out.filter(o => o !== s).sort((a, b) => d2(s, a) - d2(s, b));
-    const n = r.int(2, 3);
-    for (let i = 0; i < n; i++) if (d2(s, near[i]) < 230 * 230 && near[i].links.length < 5) link(s, near[i]);
-    if (!s.links.length) link(s, near[0]);
-  }
-  for (;;) {
-    const seen = new Set<number>([0]); const q = [0];
-    while (q.length) { const c = q.pop()!; for (const l of out[c].links) if (!seen.has(l)) { seen.add(l); q.push(l); } }
-    if (seen.size === out.length) break;
-    let best: [Sys, Sys] | null = null, bd = Infinity;
-    for (const a of out) if (seen.has(a.id)) for (const b of out) if (!seen.has(b.id)) { const d = d2(a, b); if (d < bd) { bd = d; best = [a, b]; } }
-    link(best![0], best![1]);
-  }
+  for (let i = 0; i < out.length; i++) r.int(2, 3);
+  gateLinks180(out);
 
   // Territory: each faction grows outward from a capital.
   const caps: [string, number, number, number][] = [ // faction, angle, radius, reach
@@ -188,6 +183,36 @@ export function galaxy(): Sys[] {
   for (const s of out) s.minors = registerMinors(s.id, FACTION[s.faction]).map(g => g.id);
   systems = out;
   return withDark(out);
+}
+
+/**
+ * The 180-system galaxy's gate network: the rules of the sector galaxies (galaxyScale.ts) on one sector. Every star's spanning-tree
+ * links, then its relative-neighbourhood and nearest partners by preference within its gate count, and trunks between the hubs
+ * (the JUMPGATE.hubs180 stars with the most gates) along their own relative-neighbourhood graph.
+ */
+function gateLinks180(out: Sys[]): void {
+  const n = out.length, xs = out.map(s => s.x), ys = out.map(s => s.y), cap: number[] = [], mass: number[] = [];
+  for (const s of out) { const st = primaryStar(s.seed, '', populationOf(s.x, s.y, s.seed)); cap.push(Math.max(1, gateCount(st, s.seed))); mass.push(st.mass); }
+  const forced = Array.from({ length: n }, () => new Set<number>()), opt = Array.from({ length: n }, () => new Set<number>());
+  const both = (sets: Set<number>[], i: number, j: number) => { sets[i].add(j); sets[j].add(i); };
+  for (const [i, j] of mstEdges(xs, ys)) both(forced, i, j);
+  const near = nearestLists(xs, ys, Math.max(JUMPGATE.rngNeighbours, JUMPGATE.extraNeighbours));
+  for (const [i, j] of rngEdges(xs, ys, near)) both(opt, i, j);
+  for (let i = 0; i < n; i++) for (let k = 0; k < JUMPGATE.extraNeighbours; k++) opt[i].add(near[i][k]);
+  const hubs = Array.from({ length: n }, (_, i) => i).sort((a, b) => cap[b] - cap[a] || mass[b] - mass[a] || a - b).slice(0, JUMPGATE.hubs180);
+  const hx = hubs.map(i => xs[i]), hy = hubs.map(i => ys[i]);
+  for (const [a, b] of rngEdges(hx, hy, nearestLists(hx, hy, hubs.length - 1))) both(forced, hubs[a], hubs[b]);
+  const wants: Wants[] = out.map((s, i) => ({ forced: [...forced[i]].sort((a, b) => a - b), cap: cap[i],
+    ranked: [...opt[i]].filter(j => !forced[i].has(j)).sort((a, b) => preference(Math.sqrt(d2i(i, a)), mass[i], mass[a]) - preference(Math.sqrt(d2i(i, b)), mass[i], mass[b]) || a - b) }));
+  function d2i(i: number, j: number) { return (xs[i] - xs[j]) ** 2 + (ys[i] - ys[j]) ** 2; }
+  for (let i = 0; i < n; i++) out[i].links = linksFrom(i, j => wants[j]);
+  hubs180 = new Set(hubs);
+}
+let hubs180 = new Set<number>();
+/** Whether the link a - b is a trunk between two hubs (a long Antecedent lane), at any galaxy size. */
+export function isTrunkLink(a: number, b: number): boolean {
+  if (isScaled(galaxySize())) return a < DARK.idBase && b < DARK.idBase && isTrunk(a, b);
+  void galaxy(); return hubs180.has(a) && hubs180.has(b) && !!systems && !!systems[a]?.links.includes(b);
 }
 
 export function weighted<T extends { w: number }>(r: RNG, arr: T[]): T {
@@ -494,10 +519,25 @@ export function undisturbedPrice(site: Site, cid: string, day: number): number {
   const c = COMMODITY[cid]; const e = ECON[site.econ];
   const h = hashStr(site.id + cid);
   let f = 0.9 + (h % 1000) / 5000;
-  if (e.out.includes(cid)) f *= ECON_SPREAD.out; else if (e.in.includes(cid)) f *= ECON_SPREAD.in;
+  const m = e.out.includes(cid) ? ECON_SPREAD.out : e.in.includes(cid) ? ECON_SPREAD.in : 1;
+  f *= m === 1 || IN_SYSTEM_MARGIN.share === 1 || !localPairs(site.sysId).has(cid) ? m : 1 + (m - 1) * IN_SYSTEM_MARGIN.share;
   f *= 1 + 0.07 * Math.sin(day / 6 + (h % 628) / 100);
   if (isScaled(galaxySize())) f *= sectorMood(moodSector(site.sysId), day).price; // a scaled galaxy's markets follow their sector's summary price index
   return c.base * f * worldPriceFactor(site, cid, day);
+}
+/** Commodities that one market of a system makes and another needs: their spread is damped by `IN_SYSTEM_MARGIN` (ISL-145). */
+const pairCache = new WeakMap<SysDetail, { n: number; set: Set<string> }>();
+function localPairs(sysId: number): Set<string> {
+  const det = systemDetail(sysId); let n = 0; for (const b of det.bodies) n += b.sites.length;
+  const hit = pairCache.get(det); if (hit && hit.n === n) return hit.set;   // a new holding adds a site: rebuild
+  // a site prices a good it lists both ways (industrial alloys) as its maker, as undisturbedPrice does, so a pair is always two markets
+  const out = new Set<string>(), inn = new Set<string>();
+  for (const b of det.bodies) for (const s of b.sites) {
+    const e = ECON[s.econ]; if (!e || !s.services.includes('market')) continue;
+    for (const c of e.out) out.add(c);
+    for (const c of e.in) if (!e.out.includes(c)) inn.add(c);
+  }
+  const set = new Set([...out].filter(c => inn.has(c))); pairCache.set(det, { n, set }); return set;
 }
 /** Which commodities a site has in stock to sell. */
 export function stock(site: Site): string[] {

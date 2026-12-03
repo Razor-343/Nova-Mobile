@@ -21,7 +21,8 @@ import { genKilled } from './sim/game/missionGen';
 import { initAudio } from './audio';
 import { beginTutorial, initTutorial, setPersist, tickTutorial } from './ui/tutorial/runtime';
 import { tickRoute } from './ui/routeAuto';
-import { interiorActive, interiorBlock, interiorStats, tickInterior, interiorView, enterInterior, exitInterior } from './interior';
+import { interiorActive, interiorBlock, interiorStats, tickInterior, interiorView, enterInterior, enterStationSpec, exitInterior, stationBlock, useNearest } from './interior';
+import type { StationInput } from './interior/stations';
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 const toastEl = document.getElementById('toast')!;
@@ -80,7 +81,7 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
   const stop = () => { stopped = true; document.documentElement.classList.add('stopped'); stopLayout(); const r = world.renderer; r.dispose(); r.forceContextLoss(); };
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop, interior: { enter: () => enterInterior(world), exit: exitInterior, view: interiorView, stats: interiorStats, block: () => interiorBlock(world) }, plotRoute, extendRoute, routeFull: (a: number, b: number) => isScaled(galaxySize()) ? routeScaled(a, b) : route(a, b) }; // debug handle, dev server only
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop, interior: { enter: (target?: 'ship' | 'station') => enterInterior(world, target), enterSpec: (i: StationInput) => enterStationSpec(world, i), use: useNearest, exit: exitInterior, view: interiorView, stats: interiorStats, block: () => interiorBlock(world), stationBlock: () => stationBlock(world) }, plotRoute, extendRoute, routeFull: (a: number, b: number) => isScaled(galaxySize()) ? routeScaled(a, b) : route(a, b) }; // debug handle, dev server only
 };
 
 // Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.

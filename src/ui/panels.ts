@@ -26,8 +26,8 @@ import { exploreWhere, startExpedition } from '../sim/game/expedition';
 import { activeMissions, campaignExpedition, expeditionChain, expeditionOpen, objectiveView } from '../sim/game/campaign';
 import type { GameEvent, Outcome } from '../content/schema';
 import { systemOwner, controlOf } from '../sim/game/war';
-import { securityOf, bandOf, secText, BAND_COLOUR, BAND_LABEL } from '../sim/game/security';
-import { SECURITY } from '../content/data/security';
+import { coverageOf, bandOf, bandOfSystem, coverageText, BAND_COLOUR, BAND_LABEL } from '../sim/game/patrol';
+import { PATROL } from '../content/data/patrol';
 import { legalStatus, payFine, bribe, buyFakeTransponder, startCustomsScan, resolveCustomsScan, CustomsScan, ScanOption } from '../sim/game/law';
 import { newsFor } from '../sim/game/news';
 import { insureShip, deathPayout, settleInsurance } from '../sim/game/insurance';
@@ -74,11 +74,13 @@ import { planRoute, reachable, bestMargin } from './routeModel';
 import { event as tutEvent, hintTab, mentorBanner, tutorialOffers, tutorialBlock, acceptTutorial, showTip, setTips } from './tutorial/runtime';
 import { KM_PER_GU, hudDistance } from '../sim/game/scale';
 import { boundaryRows, drawSystemChart } from './systemChart';
+import { mapLandmarks } from '../sim/game/galaxyScale';
 import { gameDay, deadlineText } from '../sim/clock';
 import { mapRevealed } from '../sim/game/devFlags';
 import { cheatsEnabled, versionTap, setCheatsEnabled } from '../sim/game/cheats';
 import { cheatBody, cheatTabs, registerCheatActs } from './cheatPanel';
 import { APP_VERSION } from '../core/version';
+import { siteTabs } from './siteTabs';
 
 const ov = () => document.getElementById('overlay')!;
 let render: (() => string) | null = null;
@@ -193,6 +195,16 @@ function landBlock(b: Body, s: Site): string {
   return '';
 }
 
+/** Why the player may not dock at this station body right now, or '' (the interior button asks too: you cannot walk in where you cannot dock). */
+export function dockBlock(b: Body): string { const s = b.sites[0]; return b.kind === 'station' && s ? landBlock(b, s) : 'Nothing to dock at.'; }
+/** Open the station screen of a docked station body on one tab, as the interiors do from an interactive point (ISL-186).
+ *  `arrive`: the full landing (customs, arrival news, deliveries); false when the player is already docked and just walked to another counter. */
+export function openSiteTab(b: Body, tabName: string, arrive: boolean): boolean {
+  const s = b.sites[0]; if (b.kind !== 'station' || !s || dockBlock(b)) return false;
+  body = b; if (arrive) land(s, tabName); else { site = s; tab = tabName; msgs = []; open(siteScreen, siteAfter); }
+  return true;
+}
+
 /** Entry point from the flight HUD's context button. */
 export function approach(b: Body) {
   body = b; msgs = [];
@@ -278,8 +290,8 @@ acts.land = (id: string) => {
 /** The station the ship is docked at (null in flight); the inventory windows use it for their location rules. */
 let dockedAt: Site | null = null;
 setInvDocked(() => dockedAt);
-function land(s: Site) {
-  site = s; dockedAt = s; tab = 'overview'; msgs = [];
+function land(s: Site, startTab = 'overview') {
+  site = s; dockedAt = s; tab = startTab; msgs = [];
   const p = app.world.player; p.vx = p.vz = 0; app.world.refuel();
   if (s.fee) payLandingFee(s.fee);
   bus.emit('docked', { stationId: s.id });
@@ -297,18 +309,24 @@ function land(s: Site) {
 // ------------------------------------------------------------------ site screen
 
 function siteScreen(): string {
-  const s = site; const tabsAvail = ['overview', ...['market', 'outfit', 'shipyard', 'missions', 'bar', 'explore'].filter(t => s.services.includes(t) || (t === 'market' && s.services.includes('black')))];
-  if (s.services.some(x => ['repair', 'fuel', 'carto', 'refine', 'drill'].includes(x))) tabsAvail.splice(1, 0, 'services');
-  if (s.services.some(x => ['market', 'outfit', 'shipyard', 'bar', 'repair'].includes(x))) tabsAvail.push('storage'); // ISL-55: storage, parked ships
-  if (s.services.includes('bar')) tabsAvail.push('crew');                                                         // ISL-55: crew and fleet roles
-  if (holdingOfSite(s.id)) { tabsAvail.splice(1, 0, 'base'); if (!tabsAvail.includes('storage')) tabsAvail.push('storage'); } // ISL-27: the player's own outpost or station
+  const s = site; const mine = holdingOfSite(s.id); const tabsAvail: string[] = siteTabs(s.services, mine ? (mine.kind === 'station' ? 'station' : 'outpost') : null);
   const names = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.tab.' + String(k)) });
   const hint = hintTab();
   const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${tabIcon(t)}<span>${names[t]}</span></button>`).join('')}</nav>`;
   const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore, storage: () => storageView(s), crew: () => crewView(s), base: () => holdingView(s) };
   const sys = galaxy()[s.sysId];
-  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${gameDay()}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
+  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${gameDay()}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), enterButton() + btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
 }
+/** Walk into the station you are docked at (ISL-186). Not offered when this screen was opened from inside the interior: Depart returns there. */
+function enterButton(): string {
+  if (body.kind !== 'station' || document.body.classList.contains('interior')) return '';
+  return btn(t('site.enter'), 'enterstation', '', 'big', scan ? 'Resolve the customs scan first' : '');
+}
+acts.enterstation = () => {
+  if (scan) return;
+  save(); disposeTurntable(); close(); // leaving through the door, not the launch bay: no police chase, the ship stays docked
+  import('../interior').then(m => { if (!m.enterInterior(app.world, 'station')) app.toast(m.stationBlock(app.world) ?? ''); });
+};
 /** After each render of the station screen: keep the shipyard turntable alive on its tab and free it everywhere else. */
 function siteAfter() { if (tab === 'shipyard') syncTurntable(yardPreview, site); else disposeTurntable(); }
 let yardPreview: ShipDef | null = null;
@@ -469,7 +487,7 @@ function tBar(): string {
   }
   if (best.text) tips.push(best.text);
   const g = galaxy(); const near = g[s.sysId].links.map(l => g[l]);
-  const wild = near.find(x => securityOf(x.id) < 0); if (wild) tips.push(`"Stay sharp around ${wild.name}. Ships go in and the transponders stop."`);
+  const wild = near.find(x => bandOf(coverageOf(x.id)) === 'lawless'); if (wild) tips.push(`"Stay sharp around ${wild.name}. Ships go in and the transponders stop."`);
   const ruins = near.concat(g[s.sysId]).find(x => systemDetail(x.id).bodies.some(b => b.sites.some(z => z.kind === 'ruins')));
   if (ruins) tips.push(`"There are old ruins somewhere in ${ruins.name}. The Covenant pays for anything carried out of them."`);
   tips.push(r.pick(['"A survey scanner pays for itself. Scan every rock you orbit and sell the data to a cartographer."', '"Gas giants are free fuel if you fit a scoop. Bring thermal plating or it costs you hull."',
@@ -720,14 +738,16 @@ function controlRow(id: number): string {
   const col = FACTION[owner] ? hex(FACTION[owner].color) : '#566070';
   return `<div class="row"><span>Control</span>${bar(c / 100, col)}<b>${Math.round(c)}%</b></div>${orig !== owner ? `<div class="row"><span>Formerly held by</span>${facTag(orig)}</div>` : ''}`;
 }
-/** Security number in its band colour (high-sec green, low-sec amber, null-sec red), with the band as a tooltip. */
-function secTag(id: number): string { const v = securityOf(id), b = bandOf(v); return `<b class="sec sec-${b}" style="color:${BAND_COLOUR[b]}" title="${BAND_LABEL[b]} space">${secText(v)}</b>`; }
-/** Warning line when the plotted route enters low-sec or null-sec space. */
-function routeSecWarn(legs: { to: number }[]): string {
-  const risky = legs.filter(l => securityOf(l.to) <= SECURITY.warnBelow); if (!risky.length) return '';
-  const worst = risky.reduce((m, l) => securityOf(l.to) < securityOf(m.to) ? l : m);
-  const g = galaxy(), v = securityOf(worst.to), b = bandOf(v);
-  return `<div class="warn">Route enters ${b === 'null' ? 'null-security' : 'low-security'} space: ${risky.length} of ${legs.length} jumps (lowest ${esc(g[worst.to].name)}, ${secText(v)}). Pirates are likely.</div>`;
+/** Patrol coverage as a percentage in its band colour (Patrolled green, Frontier amber, Lawless red), with the band as a tooltip. */
+function coverageTag(id: number): string { const v = coverageOf(id), b = bandOf(v); return `<b class="cov cov-${b}" style="color:${BAND_COLOUR[b]}" title="${BAND_LABEL[b]} space">${coverageText(v)}</b>`; }
+/** What the three coverage bands mean, in their colours (shown under the system's coverage on the map). */
+const COVERAGE_LEGEND = (['patrolled', 'frontier', 'lawless'] as const).map(b => `<span class="cov-key" style="color:${BAND_COLOUR[b]}">${BAND_LABEL[b]} ${b === 'patrolled' ? `${PATROL.patrolledMin}%+` : b === 'frontier' ? `${PATROL.frontierMin}-${PATROL.patrolledMin - 1}%` : `under ${PATROL.frontierMin}%`}</span>`).join(' · ');
+/** Warning line when the plotted route leaves Patrolled space. */
+function routeCoverageWarn(legs: { to: number }[]): string {
+  const risky = legs.filter(l => bandOfSystem(l.to) !== 'patrolled'); if (!risky.length) return '';
+  const worst = risky.reduce((m, l) => coverageOf(l.to) < coverageOf(m.to) ? l : m);
+  const g = galaxy(), v = coverageOf(worst.to), b = bandOf(v);
+  return `<div class="warn">Route enters ${BAND_LABEL[b]} space: ${risky.length} of ${legs.length} jumps (thinnest patrol coverage ${esc(g[worst.to].name)}, ${coverageText(v)}). Pirates are likely.</div>`;
 }
 function systemRender(): string {
   const w = app.world, det = w.det, p = w.player, sys = det.sys, real = w.arena.real;
@@ -736,16 +756,24 @@ function systemRender(): string {
   const distTxt = (b: Body) => (real ? hudDistance(Math.max(0, dist(b) - b.radius) * KM_PER_GU) : `${fmt(dist(b))} u`);
   const kindName = (b: Body) => b.kind === 'star' ? starOf(sys).cls : b.kind === 'station' ? (b.holding !== undefined ? 'Your station' : STATION_TYPES[b.sub].name) : b.kind === 'field' ? (real ? `Dense belt patch (${b.sub})` : `Asteroid cluster (${b.sub})`) : b.kind === 'derelict' ? 'Derelict' : PLANET_TYPES[b.sub].name;
   const rowFor = (b: Body, indent: boolean) => `<div class="card site ${indent ? 'ind' : ''} ${w.nav === b ? 'sel' : ''}"><div><b>${b.name}</b> ${b.sites.some(s => s.faction !== 'none') ? facTag(b.faction) : ''}<div class="dim">${kindName(b)} · ${distTxt(b)}${b.sites.length ? ' · ' + b.sites.filter(s => s.kind !== 'wild').map(s => SITE_KIND[s.kind]).filter((v, i, a) => a.indexOf(v) === i).join(', ') : ''}</div></div>${b.kind === 'star' ? '' : btn('Set course', 'course', b.idx, 'sm pri')}</div>`;
-  let h = `<div class="card"><div class="row"><span>Star</span><b>${starOf(sys).cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Security</span>${secTag(sys.id)}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div>${real ? boundaryRows(real.det) : ''}</div>`;
+  let h = `<div class="card"><div class="row"><span>Star</span><b>${starOf(sys).cls}</b></div><div class="row"><span>Controlled by</span>${facTag(systemOwner(sys.id))}</div>${controlRow(sys.id)}${sys.minors.length ? `<div class="row"><span>Local groups</span><span>${sys.minors.map(facTag).join(' ')}</span></div>` : ''}<div class="row"><span>Patrol coverage</span>${coverageTag(sys.id)}</div><div class="row"><span>Contacts on scope</span><b>${w.arena.sensors.view(p.x, p.z, false).length}</b></div>${real ? boundaryRows(real.det) : ''}</div>`;
   const known = (b: Body) => w.arena.bodyKnown(b);
   if (real) {
     h += `<div class="card"><canvas id="schart" class="schart" aria-label="System chart"></canvas></div>`;
     // Bodies orbit the star (parent 0) or a world; the companion star and planets are top-level rows.
     for (const b of det.bodies) { if (b.idx === 0 || (b.parent > 0 && det.bodies[b.parent].kind !== 'star') || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && c.idx !== b.idx && known(c)) h += rowFor(c, true); }
   } else for (const b of det.bodies) { if (b.parent >= 0) continue; if (b.kind === 'star' || !known(b)) continue; h += rowFor(b, false); for (const c of det.bodies) if (c.parent === b.idx && known(c)) h += rowFor(c, true); }
-  h += contactRows(w);
+  h += gateRows(w) + contactRows(w);
   return frame(`${sys.name} system`, 'Setting a course engages the autopilot, which uses cruise drive on long legs.', h, btn('Close', 'close', '', 'big'));
 }
+/** ISL-145: the system's Antecedent gates, each with its bearing (the same as the destination's direction on the galaxy map). Fly into one to jump. */
+function gateRows(w: typeof app.world): string {
+  const p = w.player, real = !!w.arena.real; if (!w.gates.length) return '<p class="dim">No Antecedent gate stands here: only the interstellar drive leaves this system.</p>';
+  const deg = (b: number) => Math.round(((-b * 180 / Math.PI) % 360 + 360) % 360);   // compass on the map: east 0, counter-clockwise
+  return '<h3>Gates</h3>' + w.gates.map(g => { const at = w.arena.gatePos(g), d = Math.hypot(at.x - p.x, at.z - p.z);
+    return `<div class="card site"><div><b>${esc(g.name)}</b> ${g.trunk ? '<span class="tag">Trunk</span>' : ''}<div class="dim">Bearing ${deg(g.bearing)}° · ${real ? hudDistance(d * KM_PER_GU) : `${fmt(d)} u`}</div></div>${btn('Set course', 'gcourse', g.to, 'sm pri')}</div>`; }).join('');
+}
+acts.gcourse = to => { const w = app.world, g = w.arena.gateTo(+to); if (!g) return; w.nav = w.arena.gateBody(g); w.autopilot = true; close(); app.toast(`Autopilot: ${g.name}`); };
 /** System-map rows for contacts that are not system bodies: wrecks, anomalies and scan sites, mission sites, unidentified returns. */
 function contactRows(w: typeof app.world): string {
   const p = w.player, vs = w.arena.sensors.view(p.x, p.z).filter(v => v.kind === 'mission' || (v.bodyIdx === undefined && v.shipId === undefined));
@@ -788,7 +816,7 @@ function galaxyRender(): string {
   const chain = plan.legs.length ? `<div class="gchain"><b>${t('map.chain')}</b>${plan.legs.map(l => `<div class="leg${l.left < -1e-9 ? ' out' : ''}">${t('map.leg', { from: esc(g[l.from].name), to: esc(g[l.to].name), fuel: fx(l.fuel), left: fx(Math.max(0, l.left)) })}</div>`).join('')}</div>` : '';
   const fuelLine = here ? t('map.here') : plan.jumps ? `${plan.plotting ? '~' : ''}${plan.jumps} jump${plan.jumps === 1 ? '' : 's'}${plan.plotting ? ` · ${t('route.plotting')}` : ''} · ${t('map.fuel', { need: fx(plan.fuel), have: fx(P.fuel) })}` : '';
   const targets = campaignTargets().filter(x => x.sys === s.id).map(x => `<div class="dim pay">${esc(x.title)}: ${esc(x.text)}</div>`).join('');
-  const secWarn = routeSecWarn(plan.legs);
+  const covWarn = routeCoverageWarn(plan.legs);
   const short = plan.short > 0 ? `<div class="warn">${t('map.short', { n: fx(plan.short) })}</div>` : '';
   const bm = gopt.trade ? bestMargin(P.sys, gameDay(), 3, new Set(reachable(P.sys, cost, P.fuel).keys())) : null;
   const trade = gopt.trade ? `<div class="dim">${bm ? t('map.bestTrade', { good: esc(COMMODITY[bm.commodity].name), dest: esc(g[bm.toSys].name), gain: Math.round(bm.gain) }) : t('map.noTrade')}</div>` : '';
@@ -796,8 +824,8 @@ function galaxyRender(): string {
   const distLine = here ? '' : `<div class="dim">${t('map.dist', { ly: fmtLy(lyHere).replace(' ly', '') })}</div>`;
   const istl = btn(t('map.interstellar'), 'istl', s.id, 'sm' + (dk ? ' pri' : ''), here ? ' ' : '');
   const info = `<div class="ginfo"><div class="gtxt"><div><b>${esc(known || !dk ? s.name : 'Unlit star')}</b> ${dk ? '<span class="tag">Dark</span>' : facTag(systemOwner(s.id))} ${s.capital ? '<span class="tag">Capital</span>' : ''}${known && !dk ? `<span class="tag">Control ${Math.round(controlOf(s.id, systemOwner(s.id)))}%</span>` : ''}</div>
-    <div class="dim">Security ${secTag(s.id)} · ${known ? `${starOf(s).cls} · tech ${s.tech}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
-    ${distLine}${dk ? `<div class="dim">${t('map.dark')}</div>` : `<div class="dim">${fuelLine}</div>`}${targets}${dk ? '' : short + secWarn + chain}${trade}${gopt.range && !dk ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
+    <div class="dim">Patrol coverage ${coverageTag(s.id)} · ${known ? `${starOf(s).cls} · tech ${s.tech}${seen ? ' · visited' : ''}` : t('map.unexplored')}</div>
+    <div class="dim">${COVERAGE_LEGEND}</div>${distLine}${dk ? `<div class="dim">${t('map.dark')}</div>` : `<div class="dim">${fuelLine}</div>`}${targets}${dk ? '' : short + covWarn + chain}${trade}${gopt.range && !dk ? `<div class="dim">${t('map.rangeNote')}</div>` : ''}</div>
     <div class="col r">${dk ? '' : btn(P.routeTo === s.id ? t('map.routeSet') : t('map.plot'), 'plot', s.id, 'sm pri', here || P.routeTo === s.id ? ' ' : '')}${dk ? '' : btn(t('map.autopilot'), 'autoroute', s.id, 'sm pri', plan.jumps ? (P.fuel < cost ? t('route.noFuel') : '') : ' ')}${istl}${btn('−', 'gz', '0.7', 'sm') + btn('+', 'gz', '1.4', 'sm')}</div></div>
     <div class="gopts">${tog('range', t('map.range'))}${tog('trade', t('map.trade'))}${tog('terr', t('map.territory'))}</div>`;
   return `<div class="panel"><header><div><h1>${t('map.title')}</h1><div class="sub">${t('map.hint')}</div></div><div class="cred">Day ${gameDay()}<small>Fuel ${fx(P.fuel)}/${fx(stats().fuelMax)}</small></div></header><div class="mapwrap"><canvas id="gmap"></canvas></div>${info}<footer>${btn('Close', 'close', '', 'big')}</footer></div>`;
@@ -929,6 +957,13 @@ function galaxyDraw() {
     };
     for (const id of dv.ids) if (!inRange.has(id)) drawDark(id, false, false);
     for (const dk of darkKnown) drawDark(dk.id, dk.charted, true);
+    // galactic landmarks (ISL-145): the halo's globular clusters and the central black hole of a formed galaxy
+    for (const l of mapLandmarks()) {
+      const px = sx(l.x), py = sy(l.y); if (px < -60 || py < -60 || px > W + 60 || py > H + 60) continue;
+      if (l.kind === 'core') { x.fillStyle = '#000'; x.strokeStyle = '#ff9a4a'; x.lineWidth = 2; x.beginPath(); x.arc(px, py, 6 + 4 * grow, 0, 7); x.fill(); x.stroke(); }
+      else { const gr = x.createRadialGradient(px, py, 0, px, py, 9 + 5 * grow); gr.addColorStop(0, 'rgba(255,236,190,0.9)'); gr.addColorStop(1, 'rgba(255,236,190,0)'); x.fillStyle = gr; x.beginPath(); x.arc(px, py, 9 + 5 * grow, 0, 7); x.fill(); }
+      if (mapLabels.place(px, py - 14 + 3, textWidth(l.name, 11), 13)) { x.fillStyle = l.kind === 'core' ? 'rgba(255,170,110,0.9)' : 'rgba(255,236,190,0.85)'; haloText(x, l.name, px, py - 14); }
+    }
     // the scale: how far a light-year is at this zoom (ISL-64, Addendum C3)
     { const target = 90 / (gv.k * LY.perUnit), steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]; let ly = steps[0]; for (const v of steps) if (v <= target * 1.2) ly = v;
       const len = ly / LY.perUnit * gv.k; x.strokeStyle = 'rgba(200,215,240,0.8)'; x.fillStyle = 'rgba(200,215,240,0.85)'; x.lineWidth = 2;

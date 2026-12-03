@@ -309,6 +309,16 @@ button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
 .card.hold { border-color:#ffc84a; } .card.warnbox { border-color:#6b4a22; } .card.warnbox .warn { font-size:12px; padding:2px 0; }
 ol.steps { margin: 4px 0 4px 18px; padding: 0; font-size: 12px; } ol.steps li.cur { color: #fff; }
 
+/* ISL-145: the drive bubble (ui/driveBubble.ts), under the HUD's controls; the system left behind is hidden while it is up. */
+#bubble { position:fixed; inset:0; display:none; }
+#bubble-c { position:absolute; inset:0; width:100%; height:100%; display:block; }
+#bubble-info { position:absolute; top:calc(var(--lcol-b, 58px) + 8px); left:50%; transform:translateX(-50%); width:min(92vw,460px); background:rgba(6,12,24,.78); border:1px solid rgba(110,160,230,.35); border-radius:8px; padding:8px 12px; color:#d6e4f7; font-size:13px; }
+/* on a phone the HUD's left column (--lcol-b, hud.ts) spans the top; from 820px wide the centred panel clears it and sits at the top */
+@media (min-width:820px) { #bubble-info { top:calc(58px + var(--st, 0px)); } }
+#bubble-info .bt { font-size:14px; } #bubble-info .bs { margin-top:6px; color:#8fb4e0; font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
+#bubble-info .bc { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:4px; } #bubble-info .bc small { color:#8ea3bd; }
+body.transit #radar, body.transit #tgt, body.transit #navbox, body.transit #reticle, body.transit #lead, body.transit #labels, body.transit #edges, body.transit #cmarks, body.transit #bracket, body.transit #k-ctx, body.transit #k-fire, body.transit #k-msl, body.transit #k-face { visibility:hidden; }
+
 /* ---------- Phone density (ISL-143) ----------
    Phones (short side under 500 css px) show one panel at a time. Portrait: a bottom sheet from half the screen up to the free height, dragged by its title bar.
    Landscape: a side sheet on the right (under half the width, so the game keeps over a third of the screen). While a panel is open the radar steps aside and the

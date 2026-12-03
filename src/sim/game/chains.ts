@@ -95,7 +95,7 @@ export function applyOutcome(o: ChainOutcome, r: RNG): OutcomeReport {
   if (o.hull) { const d = Math.round(st.hullMax * o.hull * (st.probes ? 0.7 : 1)); P.hull = Math.max(1, P.hull - d); rep.hull = d; }
   if (o.data) { const v = Math.round(r.int(o.data[0], o.data[1]) * (1 + st.probes * 0.25)); P.data += v; rep.data = v; }
   if (o.rep) { const f = o.rep[0] === 'local' ? localFaction() : o.rep[0]; if (FACTION[f]) { adjustRep(f, o.rep[1]); rep.rep = { faction: f, delta: o.rep[1] }; } }
-  if (o.fuel) { const v = Math.min(st.fuelMax - P.fuel, o.fuel); P.fuel += v; rep.fuel = v; }
+  if (o.fuel) { const v = o.fuel > 0 ? Math.min(st.fuelMax - P.fuel, o.fuel) : Math.max(-P.fuel, o.fuel); P.fuel += v; rep.fuel = v; }   // a cost never takes the tank below empty
   // `o.days` is flavour text now: the galaxy clock runs on the wall clock and no outcome can skip it (ISL-65, Addendum D1).
   if (o.effects) rep.effects = applyEffects(o.effects);
   return rep;

@@ -43,9 +43,10 @@ const FRAME_BYTES_PER_PIXEL = 32; // 2 half-float colour targets (16) + depth (4
  * Estimated GPU bytes held by `scene` and the frame buffers (design 11.1 budgets 150 MB). three.js only reports object counts, so this
  * sums what is uploaded: every distinct geometry attribute and index array, and every distinct texture as width x height x 4 bytes
  * (x 4/3 when it has mipmaps). Shaders and driver overhead are not counted, so treat it as a close lower bound, not a measurement.
+ * `resident` adds shared textures that stay uploaded whether or not the scene uses them (counted once if it does).
  */
-export function estimateGpuBytes(r: THREE.WebGLRenderer, scene: THREE.Scene): GpuBytes {
-  const geos = new Set<THREE.BufferGeometry>(); const texs = new Set<THREE.Texture>();
+export function estimateGpuBytes(r: THREE.WebGLRenderer, scene: THREE.Scene, resident: Iterable<THREE.Texture> = []): GpuBytes {
+  const geos = new Set<THREE.BufferGeometry>(); const texs = new Set<THREE.Texture>(resident);
   const addTex = (v: unknown) => { if (v instanceof THREE.Texture) texs.add(v); };
   addTex(scene.background); addTex(scene.environment);
   scene.traverse(o => {

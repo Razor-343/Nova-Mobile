@@ -29,7 +29,7 @@ const dest = () => { const at = placeOf(here())!; return { k: 'sys' as const, id
 
 describe('crew wages on a long haul', () => {
   it('supercruise prepays nobody: awake crew are paid daily', () => {
-    const c = crewed(); const q = quote('supercruise', dest(), 'oort'); expect(q.ok, q.why).toBe(true); depart(q);
+    const c = crewed(); const q = quote('supercruise', dest(), 'oort', undefined, true); expect(q.ok, q.why).toBe(true); depart(q, true);
     const before = P.credits; crewDay(gameDay()); expect(P.credits).toBe(before - c.wage);
   });
   it('a sub-light haul is prepaid while under way, but awake crew are paid through a safe hold; sleepers never are', () => {

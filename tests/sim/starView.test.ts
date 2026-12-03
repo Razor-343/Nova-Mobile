@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { galaxy, systemDetail } from '../../src/sim/game/galaxy';
 import { setLayout } from '../../src/sim/game/layout';
 import { heatOf, starOf } from '../../src/sim/game/starView';
-import { realSystem } from '../../src/sim/game/systemGen';
+import { realSystemOf as realSystem } from '../../src/sim/game/realDetail';   // ISL-145: a Sys's real system carries its stellar population
 import { CODEX } from '../../src/content/campaign/codex';
 
 afterAll(() => setLayout('legacy'));

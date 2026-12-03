@@ -8,7 +8,7 @@ import { gameDay, wallNow } from '../sim/clock';
 import { save } from '../save/store';
 import { DARK, SUPERCRUISE, PROBE } from '../content/data/interstellar';
 import {
-  PlaceRef, Zone, shownName, chooseHold, collectProbes, depart, destinations, holdView, here, launchProbe, placeOf, probeQuote, quote, samePlace, settleTrip, signalChain,
+  FLY_THE_DRIVE, PlaceRef, Zone, shownName, chooseHold, collectProbes, depart, destinations, holdView, here, launchProbe, placeOf, probeQuote, quote, samePlace, settleTrip, signalChain,
   survey, tripEnd, tripProgress, type Quote, type TripEvent,
 } from '../sim/game/interstellar';
 import { chooseChain, type ChainView } from '../sim/game/chains';
@@ -21,7 +21,8 @@ type Acts = Record<string, (arg: string) => void>;
 let sel: PlaceRef | null = null, mode: 'supercruise' | 'sublight' = 'supercruise', msg = '', result: { text: string; fx: string } | null = null, chain: ChainView | null = null, chainText = '';
 
 /** True while the ship is on a trip or adrift in deep space: the panel has to stay up. */
-export const interstellarActive = (): boolean => !!P?.trip || !!P?.deep;
+/** Whether the planner must stay up: adrift, on a long haul, or held at a contact. A flown supercruise is flown in the drive bubble (ISL-145). */
+export const interstellarActive = (): boolean => !!P?.deep || (!!P?.trip && (P.trip.mode === 'sublight' || !!P.trip.hold));
 export function selectDestination(ref: PlaceRef | null): void { sel = ref; msg = ''; }
 
 /** The zone of space the pilot is in, from the arena (null when it cannot tell). Adrift in deep space is interstellar space. */
@@ -78,7 +79,10 @@ function planner(prefix = ''): string {
         const pq = probeQuote(dest.sys.id);
         h += `<div class="card"><h3>Survey probe</h3><div class="dim">A Starshot-style probe charts the system: ${pq.ok ? `${fmtSpan(pq.years)} of galaxy time (about ${fmtReal(pq.ms)} real), ${cr(pq.cost)}.` : esc(pq.why) + '.'}</div>${btn(`Launch probe (${cr(PROBE.cost)})`, 'istlprobe', dest.sys.id, 'sm', pq.ok ? '' : pq.why)}</div>`;
       }
-      h += `<div class="btns">${btn(q.ok ? (mode === 'sublight' ? 'Begin long haul' : 'Engage interstellar drive') : 'Cannot depart', 'istlgo', '', 'big pri', q.ok ? '' : q.why)}</div>`;
+      // ISL-145: the interstellar drive is flown. The planner sets its target; the pilot flies out past the habitable zone and spools it.
+      const flyIt = mode === 'supercruise' && q.why === FLY_THE_DRIVE, ok = q.ok || flyIt;
+      if (flyIt) h += `<div class="dim">The drive engages only past the habitable zone's outer edge and clear of every world's mass lock. Spool it with the nose on the target; spooling heats the ship.</div>`;
+      h += `<div class="btns">${btn(flyIt ? 'Set as drive target' : q.ok ? (mode === 'sublight' ? 'Begin long haul' : 'Engage interstellar drive') : 'Cannot depart', 'istlgo', '', 'big pri', ok ? '' : q.why)}</div>`;
     }
   }
   const pr = survey().probes.filter(p => !p.collected);
@@ -105,7 +109,7 @@ function tripView(): string {
     const nx = t.contacts.filter(c => !c.done).sort((a, b) => a.at - b.at)[0];
     h += `<div class="dim">Next contact: ${esc(KIND_LABEL[nx.kind])}, ${fmtLy(nx.ly)} along the track.</div>`;
   }
-  return frameOf(t.mode === 'sublight' ? 'Long haul' : 'Interstellar drive', hv ? 'Safe hold' : 'Under way', h, btn('Menu', 'istlmenu', '', 'big'));
+  return frameOf(t.mode === 'sublight' ? 'Long haul' : 'Interstellar drive', hv ? 'Safe hold' : 'Under way', h, (t.mode === 'supercruise' && !hv ? btn('Back to the bubble', 'istlback', '', 'big') : '') + btn('Menu', 'istlmenu', '', 'big'));
 }
 
 function chainCard(v: ChainView): string {
@@ -126,7 +130,11 @@ export function initInterstellarActs(acts: Acts, c: InterstellarCtx): void {
   acts.istlsel = v => { const [k, id] = [v.slice(0, 1), v.slice(2)]; sel = k === 's' ? { k: 'sys', id: +id } : { k: 'deep', id }; msg = ''; };
   acts.istlgo = () => {
     if (!sel) return;
-    const r = depart(quote(mode, sel, zoneNow())); msg = r.msg; if (r.ok) { result = null; chain = null; chainText = ''; save(); }
+    const q = quote(mode, sel, zoneNow());
+    if (mode === 'supercruise' && q.why === FLY_THE_DRIVE && app.world) {   // ISL-145: hand the target to the flown drive
+      app.world.drive.setTarget(sel); c.say(`Drive target: ${nameOf(sel)}. Fly clear of the habitable zone, then DRIVE.`); c.close(); return;
+    }
+    const r = depart(q); msg = r.msg; if (r.ok) { result = null; chain = null; chainText = ''; save(); }
   };
   acts.istlprobe = id => { const r = launchProbe(+id); msg = r.msg; if (r.ok) save(); };
   acts.istlhold = i => {
@@ -153,7 +161,7 @@ export function tickInterstellar(reopen: () => void, isOpenNow: () => boolean, s
   for (const e of events) {
     if (e.type === 'contact') { say(`Safe hold: ${e.contact.name}`); }
     else {
-      if (e.to.k === 'sys') { app.world?.load(P.sys, e.origin); say(`Arrived: ${nameOf(e.to)}`); } else say(`Adrift at ${nameOf(e.to)}`);
+      if (e.to.k === 'sys') { app.world?.load(P.sys, e.origin, 'drive'); say(`Arrived: ${nameOf(e.to)}`); } else say(`Adrift at ${nameOf(e.to)}`);
       sel = null; msg = ''; result = null;
     }
   }

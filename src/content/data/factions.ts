@@ -56,4 +56,20 @@ export const FACTIONS: Faction[] = [
   { id: 'gravewind', name: 'Gravewind Reavers', short: 'Gravewind', color: 0x6b1f3a, style: 'dart', startRep: -55, pirate: true, enemies: ['concord', 'hegemony', 'freehold', 'drift', 'independent', 'redwake'],
     desc: 'Corsair crews who fly from storm-wracked belts and board whatever passes the edge.' },
 ];
-export const FACTION: Record<string, Faction> = Object.fromEntries(FACTIONS.map(f => [f.id, f]));
+/**
+ * Generated minor groups are registered here per system (expand.ts) and dropped again when their sector leaves the cache, so a long trip
+ * does not grow the table without bound (ISL-145). A lookup that misses goes to the prototype, which asks `minorResolver` to regenerate
+ * the group's system; hits never leave the object, so the common path costs nothing.
+ */
+let minorResolver: ((id: string) => void) | null = null;
+export function setMinorResolver(f: (id: string) => void): void { minorResolver = f; }
+const resolving = new Set<string>();
+const onMiss = new Proxy({} as Record<string, Faction>, {
+  get(t, k, recv) {
+    const own = Reflect.get(t, k, recv); if (own !== undefined || typeof k !== 'string' || !minorResolver || resolving.has(k)) return own;
+    const c = k.charCodeAt(0), d = k.charCodeAt(1); if (c !== 109 || d < 48 || d > 57) return undefined;   // minor ids are m<system>-<n>-<kind>
+    resolving.add(k); try { minorResolver(k); } finally { resolving.delete(k); }
+    return Object.prototype.hasOwnProperty.call(recv, k) ? (recv as Record<string, Faction>)[k] : undefined;
+  },
+});
+export const FACTION: Record<string, Faction> = Object.setPrototypeOf(Object.fromEntries(FACTIONS.map(f => [f.id, f])), onMiss);

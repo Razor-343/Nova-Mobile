@@ -6,7 +6,8 @@ import { livingDefaults, MAX_FLEET, WING_ORDERS, NEWS_CAP, Wingman, NewsItem, Wo
 import { ClockState, newClock, dayAt, wallNow } from '../sim/clock';
 import { Player, Mission, GenInfo, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, PropertyLot, Placement } from '../sim/game/holdings';
-import { BasesState, Holding, BaseModuleState, basesDefaults } from '../sim/game/baseTypes';
+import { BasesState, Holding, BaseModuleState, basesDefaults, tidyHoldingName } from '../sim/game/baseTypes';
+import { PATROL } from '../content/data/patrol';
 import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
 import { GATE, isGateModule } from '../content/data/gateways';
 import { GatesState, Gate, GateAccess, gatesDefaults, newGate, openAccess } from '../sim/game/gateTypes';
@@ -133,6 +134,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 11 -> 12 */ o => ({ ...o, v: 12, dev: o.dev === true }), // developer-menu mark (ISL-142)
   /* 12 -> 13 */ o => ({ ...o, v: 13, assets: storageByVolume(o.assets) }), // storage by volume, no time fees (ISL-148)
   /* 13 -> 14 */ o => ({ ...o, v: 14, arcs: Array.isArray(o.arcs) ? o.arcs : [] }), // generated-mission arcs (ISL-144)
+  /* 14 -> 15 */ o => ({ ...o, v: 15, formed: false }), // ISL-145: the game keeps its stars (and body ids); its lanes become the Antecedent gate network
 ];
 
 /**
@@ -182,7 +184,7 @@ function cleanPlace(v: unknown): PlaceRef | null {
 }
 function cleanTripContact(c: unknown): TripContact | null {
   if (!isObj(c) || typeof c.id !== 'string' || !PLACE_ID.test(c.id) || typeof c.kind !== 'string' || !CONTACT[c.kind as ContactKind]) return null;
-  return { id: c.id, kind: c.kind as ContactKind, name: String(c.name ?? '').slice(0, 80), at: num(c.at, 0, 0, 1e13), ly: num(c.ly, 0, 0, 1e5), off: num(c.off, 0, 0, 1e3), seed: Math.floor(num(c.seed, 1, 0, 2 ** 32)), done: c.done === true };
+  return { id: c.id, kind: c.kind as ContactKind, name: String(c.name ?? '').slice(0, 80), at: num(c.at, 0, 0, 1e13), ly: num(c.ly, 0, 0, 1e5), off: num(c.off, 0, 0, 1e3), seed: Math.floor(num(c.seed, 1, 0, 2 ** 32)), done: c.done === true, ...(c.opt === true ? { opt: true } : {}) };
 }
 function cleanTrip(t: unknown, now: number): Trip | null {
   if (!isObj(t) || (t.mode !== 'sublight' && t.mode !== 'supercruise')) return null;
@@ -239,6 +241,7 @@ function cleanDiff(d: unknown): GalaxyDiff {
   const out = emptyDiff(); if (!isObj(d)) return out;
   if (isObj(d.owner)) for (const k in d.owner) if (typeof d.owner[k] === 'string' && FACTION[d.owner[k]]) out.owner[k] = d.owner[k];
   out.strength = numRecord(d.strength);
+  if (isObj(d.patrol)) { const m = numRecord(d.patrol), lim = PATROL.drift.driftMax; for (const k in m) if (Math.abs(m[k]) >= 0.05) (out.patrol ??= {})[k] = Math.max(-lim, Math.min(lim, m[k])); }
   if (Array.isArray(d.destroyed)) out.destroyed = d.destroyed.filter((x: unknown) => typeof x === 'string').slice(0, 500);
   if (Array.isArray(d.outposts)) out.outposts = d.outposts.filter((x: any) => isObj(x) && Number.isInteger(x.sys) && typeof x.body === 'string' && typeof x.kind === 'string')
     .map((x: any) => ({ sys: x.sys, body: x.body, kind: x.kind })).slice(0, 100);
@@ -445,7 +448,7 @@ function cleanBases(v: unknown, nSys: number, day: number): BasesState {
     if (Array.isArray(h.modules)) for (const m of h.modules) { const c = cleanBaseModule(m); if (c && (kind === 'station' || BASE_MODULE[c.id].where !== 'station') && mods.length < cap) mods.push(c); }
     ids.add(h.id); bodies.add(h.body);
     out.list.push({
-      id: h.id, name: cleanName(h.name).slice(0, 24) || 'Holding', sys: h.sys, body: h.body, mode: h.mode === 'orbit' ? 'orbit' : 'ground', kind, since: Math.floor(num(h.since, 1, 1, 1e7)),
+      id: h.id, name: tidyHoldingName(h.name) || 'Holding', sys: h.sys, body: h.body, mode: h.mode === 'orbit' ? 'orbit' : 'ground', kind, since: Math.floor(num(h.since, 1, 1, 1e7)),
       modules: mods, sell: h.sell !== false, besiegedUntil: Math.floor(num(h.besiegedUntil, 0, 0, 1e7)), raidsHeld: Math.floor(num(h.raidsHeld, 0, 0, 1e6)),
       raidsLost: Math.floor(num(h.raidsLost, 0, 0, 1e6)), last: String(h.last ?? '').replace(/[<>&"'`]/g, '').slice(0, 200),
     });
@@ -557,6 +560,7 @@ export function migrateSave(raw: unknown): Player | null {
     story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, dayOfClock(gclock)), gclock, bases: cleanBases(o.bases, nSys, dayOfClock(gclock)), jobs: cleanJobs(o.jobs),
     // ISL-63: the layout the game was started on, and the body the real layout measures `pos` from. Absent = legacy.
     ...cleanInterstellar(o),
+    formed: o.formed !== false,   // v15 (ISL-145): migrated v14 saves carry false
     ...(o.layout === 'real' ? { layout: 'real' as const, ...(typeof o.frame === 'string' && o.frame.startsWith(`${o.sys}:`) ? { frame: o.frame } : {}) } : {}),
   };
   if (o.dev === true) p.dev = true;

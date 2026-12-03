@@ -18,6 +18,9 @@ import { addXp, rankOf, totalXp, xpForRank } from '../../src/sim/progression';
 
 export interface WalkResult { ok: boolean; ending: Ending | null; path: string[]; reason: string; decisions: number; player: Player; }
 
+/** Every system the walk travelled to, in order (ISL-145: the campaign route is walked over the gate network from this). */
+export const travelLog: number[] = [];
+
 const GRIND = (r: Requires): Requires => { const { rep: _r, rank: _k, credits: _c, ...rest } = r; return rest; };
 
 /** Meets rep / rank / credit clauses the way a player would by playing the sandbox. */
@@ -31,7 +34,7 @@ function grind(r: Requires): void {
 function satisfy(m: CampaignMission): void {
   const pr = P.story.obj[m.id]; const o = m.objective; if (!pr) return;
   const arrive = (siteId: string | null) => {
-    P.sys = pr.sys;
+    P.sys = pr.sys; travelLog.push(pr.sys);
     const site = (siteId && findSite(siteId)?.site) || allSites(pr.sys)[0];
     if (site) C.campaignArrive(site);
   };
@@ -51,7 +54,7 @@ function satisfy(m: CampaignMission): void {
  */
 function runExpedition(m: CampaignMission, pr: { sys: number; site: string | null }): void {
   const o = m.objective as Extract<CampaignObjective, { kind: 'expedition' }>;
-  P.sys = pr.sys;
+  P.sys = pr.sys; travelLog.push(pr.sys);
   const place = expeditionPlaces(pr.sys, o.chain ? chainWhere(o.chain) : 'any')[0]; if (!place) return;
   const cv0 = startExpedition(exploreWhere(place.kind === 'derelict' ? 'derelict' : 'planet', place.kind));
   if (!cv0) return;
@@ -77,7 +80,7 @@ function candidates(target: Ending): CampaignMission[] {
 
 /** `layout` 'real' walks a game started on the real star-system layout (ISL-63), as the game's New Game does. */
 export function walkCampaign(target: Ending, startSys = 0, maxDecisions = 5000, layout: Layout = 'legacy'): WalkResult {
-  newPlayer('Walker', startSys, layout);
+  newPlayer('Walker', startSys, layout); travelLog.length = 0; travelLog.push(startSys);
   const path: string[] = []; let reason = ''; let decisions = 0; let deepest = -1;
   const snap = () => ({ p: JSON.stringify(P), n: path.length });
   const restore = (s: { p: string; n: number }) => { setPlayer(JSON.parse(s.p)); path.length = s.n; };

@@ -10,7 +10,7 @@ import { clamp, hashStr } from '../../core/util';
 import { bus } from '../../core/events';
 import { P, addCargo, addCredits, computeStats, logLine, rep as repOf, slotsUsed } from './state';
 import { allSites, galaxy, systemDetail, updateOrbits } from './galaxy';
-import { isScaled, galaxySize, idLimit, isRealShape, systemIdOfName, systemName } from './galaxyScale';
+import { isScaled, galaxySize, idLimit, isRealShape, linksOf, systemIdOfName, systemName } from './galaxyScale';
 import { isReal } from './layout';
 import { noteRepChange, MAX_RANK, SKILL_TRACKS, emptyXp, xpForRank } from '../progression';
 import { clockState, DAY_MS } from '../clock';
@@ -60,12 +60,17 @@ const flag = (k: string): boolean => !!P.looted[k];
 
 export interface SystemHit { id: number; name: string }
 const MAX_HITS = 12;
-/** Systems within `maxJumps` of the pilot, nearest first, at most `limit`: a bounded walk along the lanes at any galaxy size. */
+/**
+ * Systems within `maxJumps` of the pilot, nearest first, at most `limit`: a bounded walk along the lanes at any galaxy size. At the scaled
+ * sizes it walks the cheap link layer (ISL-145: gate links cross sector borders, so reading `galaxy()[id]` would build every sector it
+ * passes); those links only join lane systems, never dark ones.
+ */
 function around(maxJumps: number, limit: number): number[] {
-  const g = galaxy(), seen = new Set([P.sys]), out = [P.sys]; const depth = new Map([[P.sys, 0]]);
+  const g = galaxy(), scaled = isScaled(galaxySize()), seen = new Set([P.sys]), out = [P.sys]; const depth = new Map([[P.sys, 0]]);
+  const linksAt = (id: number): number[] => (scaled && id < idLimit() ? linksOf(id) : g[id]?.links ?? []);
   for (let i = 0; i < out.length && out.length < limit; i++) {
     const d = depth.get(out[i])!; if (d >= maxJumps) continue;
-    for (const l of g[out[i]].links) if (!seen.has(l) && !g[l]?.dark && out.length < limit) { seen.add(l); depth.set(l, d + 1); out.push(l); }
+    for (const l of linksAt(out[i])) if (!seen.has(l) && (scaled || !g[l]?.dark) && out.length < limit) { seen.add(l); depth.set(l, d + 1); out.push(l); }
   }
   return out;
 }
