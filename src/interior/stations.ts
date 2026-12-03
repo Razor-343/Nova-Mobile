@@ -6,13 +6,15 @@ import { BASE_MODULES } from '../content/data/bases';
 import { FACTION } from '../content/data/factions';
 import { t } from '../core/i18n';
 import { siteTabs } from '../ui/siteTabs';
-import { hash32, layoutSpine, clampClass, type InteriorLayout, type InteractivePoint, type Npc, type PlacedRoom, type RoomLock } from './generate';
+import { hash32, layoutSpine, walkIx, clampClass, type InteriorLayout, type InteractivePoint, type Npc, type PlacedRoom, type RoomLock } from './generate';
 import { ROOMS, type RoomType } from './rooms';
 import { PLAYER_CLASS, STATION_SETS, playerRoomOf } from './stationSets';
 
+/** The part of a station profile (ISL-195 StationProfile, which is assignable to this) the layout reads: `upgrade` gates rooms (SideSpec.minUpgrade), `condition` and `wealth` dress the scene. */
+export interface StationLook { upgrade: number; wealth: number; condition: 'patched' | 'worn' | 'clean' }
 export type StationInput =
-  | { kind: 'player'; id: string; modules: readonly { id: string; state: 'building' | 'built' }[]; services: readonly string[] }
-  | { kind: 'npc'; id: string; /** A STATION_TYPES id. */ type: string; faction: string; services: readonly string[] };
+  | { kind: 'player'; id: string; modules: readonly { id: string; state: 'building' | 'built' }[]; services: readonly string[]; profile?: StationLook }
+  | { kind: 'npc'; id: string; /** A STATION_TYPES id. */ type: string; faction: string; services: readonly string[]; profile?: StationLook };
 
 export const PLAYER_ACCENT = 0x6fe08a;
 const NPC_TINTS = [0xd8b080, 0x80b0d8, 0xb0d880, 0xd880a8, 0xe8e0a0, 0xa0a0e8];
@@ -42,8 +44,9 @@ function playerPlan(i: Extract<StationInput, { kind: 'player' }>): Plan {
 function npcPlan(i: Extract<StationInput, { kind: 'npc' }>): Plan {
   const set = STATION_SETS[i.type] ?? STATION_SETS.tradehub, f = FACTION[i.faction];
   const gate = (minRep?: number) => (f && minRep ? { access: { faction: i.faction, minRep } } : {});
-  const sides: RoomPlan[] = set.sides.filter(s => !s.svc || s.svc.some(v => i.services.includes(v))).map(s => ({ type: s.room, ...gate(s.minRep) }));
-  return { seed: `npc|${i.id}|${i.type}`, cls: set.cls, accent: blend(f?.color ?? 0x8090a8, set.tint, 0.35), mine: null, bow: { type: set.bow, ...gate(set.bowMinRep) }, stern: { type: set.stern }, sides };
+  const upgrade = i.profile?.upgrade ?? Infinity; // no profile: the full set
+  const sides: RoomPlan[] = set.sides.filter(s => (!s.svc || s.svc.some(v => i.services.includes(v))) && upgrade >= (s.minUpgrade ?? 0)).map(s => ({ type: s.room, ...gate(s.minRep) }));
+  return { seed: `npc|${i.id}|${i.type}|u${i.profile ? Math.min(3, Math.max(0, Math.floor(i.profile.upgrade))) : 'x'}`, cls: set.cls, accent: blend(f?.color ?? 0x8090a8, set.tint, 0.35), mine: null, bow: { type: set.bow, ...gate(set.bowMinRep) }, stern: { type: set.stern }, sides };
 }
 
 export function generateStation(i: StationInput): InteriorLayout {
@@ -68,14 +71,14 @@ export function generateStation(i: StationInput): InteriorLayout {
     }
   }
   // You arrive from the docking bay at the far end of the spine.
-  return { ...sp, kind: 'station', points, npcs, accent: plan.accent, hostOf: [], spawn: { x: sp.spine.x1, y: sp.spine.y } };
+  return { ...sp, kind: 'station', points, npcs, accent: plan.accent, hostOf: [], ...(i.profile ? { look: { wealth: i.profile.wealth, condition: i.profile.condition } } : {}), spawn: { x: sp.spine.x1, y: sp.spine.y, deck: 0 } };
 }
 
 /** Closes the doors of rooms still being built and of restricted rooms the player has too little standing for. Returns a new layout; `l` is not changed.
  *  Points inside closed rooms are dropped. `standing(faction)` is the player's reputation with that faction. */
 export function applyLocks(l: InteriorLayout, standing: (faction: string) => number): InteriorLayout {
   const walk = l.walk.slice(), locks: RoomLock[] = [], shut = new Set<string>();
-  const lock = (r: PlacedRoom, kind: RoomLock['kind'], reason: string) => { walk[r.door.y * l.w + r.door.x] = 0; shut.add(r.id); locks.push({ roomId: r.id, kind, reason, door: { ...r.door } }); };
+  const lock = (r: PlacedRoom, kind: RoomLock['kind'], reason: string) => { walk[walkIx(l, r.door.x, r.door.y, r.deck)] = 0; shut.add(r.id); locks.push({ roomId: r.id, kind, reason, door: { ...r.door } }); };
   for (const r of l.rooms) {
     const name = ROOMS[r.type].name;
     if (r.status === 'building') lock(r, 'building', t('interior.sealed', { room: name }));

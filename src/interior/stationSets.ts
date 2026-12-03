@@ -13,6 +13,8 @@ export interface SideSpec {
   svc?: readonly string[];
   /** Standing needed with the station's faction to go in; below it the door stays shut. */
   minRep?: number;
+  /** The room is built only at this station upgrade level (ISL-195 profile, 0..3) or higher; always when absent or when the station has no profile. */
+  minUpgrade?: number;
 }
 export interface StationSet {
   /** Size class 1..6: how big the rooms are drawn. */
@@ -26,15 +28,15 @@ export interface StationSet {
 }
 
 export const STATION_SETS: Record<string, StationSet> = {
-  tradehub:     { cls: 3, tint: 0x4f8cc8, bow: 'concourse', stern: 'dockbay', sides: [{ room: 'market', svc: ['market'] }, { room: 'missions', svc: ['missions'] }, { room: 'cantina', svc: ['bar'] }, { room: 'outfitter', svc: ['outfit'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }] },
-  shipyard:     { cls: 3, tint: 0x8fa8c8, bow: 'drydock', bowMinRep: 10, stern: 'dockbay', sides: [{ room: 'gallery', svc: ['shipyard'] }, { room: 'outfitter', svc: ['outfit'] }, { room: 'missions', svc: ['missions'] }, { room: 'market', svc: ['market'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }] },
+  tradehub:     { cls: 3, tint: 0x4f8cc8, bow: 'concourse', stern: 'dockbay', sides: [{ room: 'market', svc: ['market'] }, { room: 'missions', svc: ['missions'] }, { room: 'cantina', svc: ['bar'] }, { room: 'outfitter', minUpgrade: 1, svc: ['outfit'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }] },
+  shipyard:     { cls: 3, tint: 0x8fa8c8, bow: 'drydock', bowMinRep: 10, stern: 'dockbay', sides: [{ room: 'gallery', minUpgrade: 2, svc: ['shipyard'] }, { room: 'outfitter', minUpgrade: 1, svc: ['outfit'] }, { room: 'missions', svc: ['missions'] }, { room: 'market', svc: ['market'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }] },
   refinery:     { cls: 2, tint: 0xc8702a, bow: 'processing', stern: 'dockbay', sides: [{ room: 'market', svc: ['market'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }, { room: 'concourse' }] },
-  research:     { cls: 2, tint: 0x7de0c0, bow: 'concourse', stern: 'dockbay', sides: [{ room: 'market', svc: ['market'] }, { room: 'missions', svc: ['missions'] }, { room: 'outfitter', svc: ['outfit'] }, { room: 'servicedeck', svc: ['fuel'] }, { room: 'park' }] },
-  military:     { cls: 3, tint: 0x6a7a58, bow: 'hangar', stern: 'dockbay', sides: [{ room: 'briefing', svc: ['missions'], minRep: 25 }, { room: 'armoury', svc: ['outfit'], minRep: 25 }, { room: 'market', svc: ['market'] }, { room: 'gallery', svc: ['shipyard'], minRep: 40 }, { room: 'servicedeck', svc: ['repair', 'fuel'] }] },
+  research:     { cls: 2, tint: 0x7de0c0, bow: 'concourse', stern: 'dockbay', sides: [{ room: 'market', svc: ['market'] }, { room: 'missions', svc: ['missions'] }, { room: 'outfitter', minUpgrade: 1, svc: ['outfit'] }, { room: 'servicedeck', svc: ['fuel'] }, { room: 'park', minUpgrade: 2 }] },
+  military:     { cls: 3, tint: 0x6a7a58, bow: 'hangar', stern: 'dockbay', sides: [{ room: 'briefing', svc: ['missions'], minRep: 25 }, { room: 'armoury', minUpgrade: 1, svc: ['outfit'], minRep: 25 }, { room: 'market', svc: ['market'] }, { room: 'gallery', minUpgrade: 2, svc: ['shipyard'], minRep: 40 }, { room: 'servicedeck', svc: ['repair', 'fuel'] }] },
   fueldepot:    { cls: 2, tint: 0xb6a040, bow: 'processing', stern: 'dockbay', sides: [{ room: 'market', svc: ['market'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }, { room: 'cantina' }] },
   habitat:      { cls: 3, tint: 0x5fd47a, bow: 'park', stern: 'dockbay', sides: [{ room: 'market', svc: ['market'] }, { room: 'missions', svc: ['missions'] }, { room: 'cantina', svc: ['bar'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }, { room: 'habring' }] },
   miningstation: { cls: 2, tint: 0x9a7a50, bow: 'processing', stern: 'dockbay', sides: [{ room: 'market', svc: ['market'] }, { room: 'missions', svc: ['missions'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }, { room: 'habring' }] },
-  pirate:       { cls: 2, tint: 0xb04a4a, bow: 'cantina', stern: 'dockbay', sides: [{ room: 'market', svc: ['market', 'black'] }, { room: 'gallery', svc: ['shipyard'] }, { room: 'outfitter', svc: ['outfit'] }, { room: 'missions', svc: ['missions'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }] },
+  pirate:       { cls: 2, tint: 0xb04a4a, bow: 'cantina', stern: 'dockbay', sides: [{ room: 'market', svc: ['market', 'black'] }, { room: 'gallery', minUpgrade: 2, svc: ['shipyard'] }, { room: 'outfitter', minUpgrade: 1, svc: ['outfit'] }, { room: 'missions', svc: ['missions'] }, { room: 'servicedeck', svc: ['repair', 'fuel'] }] },
 };
 
 /** Which room a player-station module builds. Gateways (ISL-67) share the gate hall. */
