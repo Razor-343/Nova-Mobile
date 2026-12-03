@@ -7,6 +7,7 @@ import { ClockState, newClock, dayAt, wallNow } from '../sim/clock';
 import { Player, Mission, GenInfo, GalaxyDiff, SAVE_VERSION, emptyDiff, cleanName, computeStats, newTut, TutProgress, P, setPlayer } from '../sim/game/state';
 import { AssetsState, assetsDefaults, emptyStore, StationStore, OwnedShip, CrewMember, FleetJob, FLAGSHIP, JOB_ROLES, PropertyLot, Placement } from '../sim/game/holdings';
 import { BasesState, Holding, BaseModuleState, basesDefaults, tidyHoldingName } from '../sim/game/baseTypes';
+import { PATROL } from '../content/data/patrol';
 import { BASE_MODULE, BASE_LIMITS } from '../content/data/bases';
 import { GATE, isGateModule } from '../content/data/gateways';
 import { GatesState, Gate, GateAccess, gatesDefaults, newGate, openAccess } from '../sim/game/gateTypes';
@@ -240,6 +241,7 @@ function cleanDiff(d: unknown): GalaxyDiff {
   const out = emptyDiff(); if (!isObj(d)) return out;
   if (isObj(d.owner)) for (const k in d.owner) if (typeof d.owner[k] === 'string' && FACTION[d.owner[k]]) out.owner[k] = d.owner[k];
   out.strength = numRecord(d.strength);
+  if (isObj(d.patrol)) { const m = numRecord(d.patrol), lim = PATROL.drift.driftMax; for (const k in m) if (Math.abs(m[k]) >= 0.05) (out.patrol ??= {})[k] = Math.max(-lim, Math.min(lim, m[k])); }
   if (Array.isArray(d.destroyed)) out.destroyed = d.destroyed.filter((x: unknown) => typeof x === 'string').slice(0, 500);
   if (Array.isArray(d.outposts)) out.outposts = d.outposts.filter((x: any) => isObj(x) && Number.isInteger(x.sys) && typeof x.body === 'string' && typeof x.kind === 'string')
     .map((x: any) => ({ sys: x.sys, body: x.body, kind: x.kind })).slice(0, 100);
@@ -418,6 +420,16 @@ function cleanAssets(v: unknown, nSys: number, day: number): AssetsState {
   return out;
 }
 
+/** ISL-193: property is not sold at a station the player owns. Lots bought there earlier are removed and the full price paid is refunded (idempotent: no lots, no refund). */
+function refundOwnStationLots(p: Player): void {
+  for (const h of p.bases.list) {
+    if (h.kind !== 'station') continue;
+    const st = p.assets.storage[`${h.body}/${h.id}`]; if (!st || !st.lots.length) continue;
+    for (const l of st.lots) p.credits = Math.min(1e12, p.credits + l.paid);
+    st.lots = []; for (const k in st.place) st.place[k] = { ...st.place[k], lot: null };
+  }
+}
+
 // ---- bases section (v9)
 function cleanBaseModule(m: unknown): BaseModuleState | null {
   if (!isObj(m) || typeof m.id !== 'string' || !BASE_MODULE[m.id]) return null;
@@ -563,6 +575,7 @@ export function migrateSave(raw: unknown): Player | null {
   };
   if (o.dev === true) p.dev = true;
   const gates = cleanGates(o.gates, p.bases, dayOfClock(gclock)); if (gates) p.gates = gates;
+  refundOwnStationLots(p);
   p.fleet = p.fleet.slice(0, escortCeiling(p)); // more escorts than the Command rank allows cannot be legitimate
   for (const k in p.paid) p.paid[k] = Math.max(0, p.paid[k]);
   for (const k in p.bounty) if (p.bounty[k] <= 0) delete p.bounty[k];

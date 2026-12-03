@@ -1,4 +1,4 @@
-import { securityOf } from '../../src/sim/game/security';
+import { coverageOf } from '../../src/sim/game/patrol';
 // Galaxies beyond 10,000 systems (ISL-84): the 100,000 "Expanse" and the 1,000,000 "Milky Way". The design rule under test: cost scales with
 // what the player has visited or changed, never with the size of the galaxy, so each check here touches a bounded part of a 1M galaxy.
 import { describe, it, expect, afterEach } from 'vitest';
@@ -232,7 +232,7 @@ describe('routes at 100,000 and 1,000,000 systems: bounded work per call (ISL-11
   it('a far crossing keeps a bounded, non-empty set of systems to take danger from (fleet hauling), all of them real systems', () => {
     setGalaxySize(1_000_000); const home = homeSystemId(), far = farthestSector() * SECTOR_SYSTEMS + 5;
     const s = sampleRoute(home, far); expect(s.length).toBeGreaterThan(3); expect(s.length).toBeLessThanOrEqual(10); expect(s).toContain(home); expect(s).toContain(far);
-    expect(s.some(id => securityOf(id) < 1), 'some sampled system carries risk').toBe(true);
+    expect(s.some(id => coverageOf(id) < 1), 'some sampled system carries risk').toBe(true);
   }, 60_000);
   it('near routes (within 4 sectors) plot in the same bounded calls and are exact; the estimate before plotting ends is within a factor of two', () => {
     setGalaxySize(1_000_000); const home = homeSystemId(), r = new RNG('near1m');
