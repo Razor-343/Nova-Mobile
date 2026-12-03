@@ -31,6 +31,11 @@ async function openWindows(page: Page, site: string) {
   if (Math.min(vp.width, vp.height) >= 500) await page.locator('#overlay button[data-a="invopen"][data-v="hold"]').click();
   await page.locator(`#overlay button[data-a="invopen"][data-v="store|${site}"]`).click();
 }
+/** Evidence screenshot. CI's software GL times out compositing the overlay's backdrop blur over the live canvas at 1280x800, so drop the blur for the shot. */
+async function shot(page: Page, path: string) {
+  await page.addStyleTag({ content: '#overlay { backdrop-filter: none !important; }' });
+  await page.screenshot({ path, timeout: 60_000 });
+}
 /** Mouse drag in small steps (the window starts a drag after a few pixels). */
 async function drag(page: Page, from: Locator, to: Locator) {
   await from.scrollIntoViewIfNeeded(); // the phone lists are short, so a row can sit below the fold of its list
@@ -50,7 +55,7 @@ for (const [label, size] of [['desktop 1280x800', { width: 1280, height: 800 }],
       await openWindows(page, site);
       await expect(pane(page, 'hold')).toBeVisible(); await expect(pane(page, `store|${site}`)).toBeVisible();
       await expect(item(page, 'hold', 'c:food')).toBeVisible();
-      await page.screenshot({ path: info.outputPath('windows-open.png') });
+      await shot(page, info.outputPath('windows-open.png'));
 
       // whole stack, hold to storage
       await drag(page, item(page, 'hold', 'c:food'), pane(page, `store|${site}`).locator('.inv-list'));
@@ -67,7 +72,7 @@ for (const [label, size] of [['desktop 1280x800', { width: 1280, height: 800 }],
       await drag(page, item(page, 'hold', 'c:helium'), pane(page, `store|${site}`).locator('.inv-list'));
       expect(await held(page, 'helium')).toBe(100); expect(await stored(page, site, 'helium')).toBe(0);
       await expect(pane(page, `store|${site}`).locator('.inv-msg')).toContainText(/full/i);
-      await page.screenshot({ path: info.outputPath('windows-refused.png') });
+      await shot(page, info.outputPath('windows-refused.png'));
       expect(errors).toEqual([]);
     });
   });
