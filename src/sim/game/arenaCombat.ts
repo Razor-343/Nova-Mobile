@@ -72,7 +72,7 @@ const VISUAL: Readonly<Record<WeaponFamily, string>> = {
 /**
  * Starter-tier guns (the mark-1 bridges of pulse and auto) put far too little energy into a hull: at HULL_MJ a light
  * round takes ~0.02 MJ off ~30 MJ of structure, ~1,400 hits to kill a small pirate (ISL-70, requirement 3: a stock starter
- * must usually win against one low-sec pirate). These weapon ids get their rounds' energy scaled up here, in data, for
+ * must usually win against one Frontier pirate). These weapon ids get their rounds' energy scaled up here, in data, for
  * every ship that mounts them; heavier weapons keep their physical energies so mid- and late-game time-to-kill is unchanged.
  */
 export const STARTER_EFFECT: Readonly<Record<string, number>> = { coil20: 60, ac25: 60 };

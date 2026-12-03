@@ -12,7 +12,7 @@ import { syncWorld } from '../../src/sim/game/worldTick';
 import { advanceGameDays } from '../../src/sim/clock';
 import { migrateSave } from '../../src/save/migrate';
 import { setLayout } from '../../src/sim/game/layout';
-import { securityOf } from '../../src/sim/game/security';
+import { coverageOf } from '../../src/sim/game/patrol';
 import { systemOwner } from '../../src/sim/game/war';
 import { undisturbedPrice, stock } from '../../src/sim/game/galaxy';
 import { campaignArrive, campaignExpedition } from '../../src/sim/game/campaign';
@@ -31,7 +31,7 @@ for (const size of GALAXY_SIZES) for (const layout of ['legacy', 'real'] as cons
       expect(a.det.sys.id).toBe(id); expect(a.jumpLimit()).toBeGreaterThan(0);
       expect(a.nextHop()).toBe(-1); // no lanes: the lane jump drive has nowhere to go
       for (const s of allSites(id)) { for (const c of stock(s)) expect(undisturbedPrice(s, c, 5)).toBeGreaterThan(0); if (s.services.includes('missions')) void offers(s); }
-      expect(securityOf(id)).toBeLessThan(0.5); expect(systemOwner(id)).toBe('none');
+      expect(coverageOf(id)).toBeLessThan(0.5); expect(systemOwner(id)).toBe('none');
       expect(route(id, 0)).toEqual([]);
       campaignArrive; campaignExpedition(id);
       advanceGameDays(20); syncWorld();

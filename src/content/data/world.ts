@@ -77,7 +77,7 @@ export const LAW = {
   dumpSpotted: 0.35, dumpFine: 300,
   /** Hidden-compartment module ids -> tonnes of cargo they keep out of a scan. */
   compartments: { compartment1: 6, compartment2: 18 } as Record<string, number>,
-  police: { base: 1, perSecurity: 2, kosExtra: 2 },
+  police: { base: 1, perCoverage: 2, kosExtra: 2 },
   hunters: { minBounty: 2500, perLog: 1.3, max: 5 },
 };
 

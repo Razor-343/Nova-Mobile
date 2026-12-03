@@ -12,7 +12,7 @@ import { P, Mission, addCredits, adjustRep, logLine, stats, hasIllegal } from '.
 import { pushNews } from './news';
 import { systemOwner } from './war';
 import { gameDay } from '../clock';
-import { securityOf } from './security';
+import { coverageOf } from './patrol';
 
 export type CrimeKind = 'smuggling' | 'assault' | 'murder' | 'boarding' | 'trespass' | 'evasion' | 'fraud';
 export type ScanOption = 'comply' | 'bribe' | 'run' | 'dump';
@@ -234,12 +234,12 @@ export function resolveCustomsScan(choice: ScanOption, roll: number): ScanResult
  */
 export function lawSpawns(sysId: number, rng: RNG): LawSpawn[] {
   const out: LawSpawn[] = []; const sys = galaxy()[sysId]; if (!sys || !P) return out;
-  const owner = systemOwner(sysId); const security = clamp(securityOf(sysId), 0, 1);
+  const owner = systemOwner(sysId); const security = clamp(coverageOf(sysId), 0, 1); // patrol coverage
   if (lawful(owner)) {
     const st = legalStatus(owner);
     if (st === 'suspect') out.push({ role: 'police', faction: owner, count: 1, maxSize: 1 + Math.round(security), hunting: false });
     else if (st === 'wanted' || st === 'kos') {
-      const count = LAW.police.base + Math.round(security * LAW.police.perSecurity) + (st === 'kos' ? LAW.police.kosExtra : 0);
+      const count = LAW.police.base + Math.round(security * LAW.police.perCoverage) + (st === 'kos' ? LAW.police.kosExtra : 0);
       out.push({ role: 'police', faction: owner, count, maxSize: st === 'kos' ? 3 : 1 + Math.round(security * 2), hunting: true });
     }
   }
