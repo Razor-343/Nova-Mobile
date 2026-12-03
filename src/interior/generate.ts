@@ -8,6 +8,7 @@
 // Cells are either walkable or wall. `walk` is deck-major: cell (x, y) of deck d is `walk[d * w * h + y * w + x]` (a one-deck layout indexes as always).
 import { Rng } from '../core/rng';
 import { MODULE, SHIP } from '../data';
+import { moduleM3 } from '../sim/game/volume';
 import { SIZE_CLASSES, type SizeClass } from '../content/schema';
 import { ROOMS, ZONE_ORDER, isBay, roomForModule, zoneOf, type PanelTab, type RoomType, type Zone } from './rooms';
 
@@ -25,6 +26,8 @@ export interface PlacedRoom {
   id: string; type: RoomType; x: number; y: number; w: number; h: number; /** Door cell, on the wall row beside the spine. */ door: { x: number; y: number };
   /** Functional zone (rooms.ts): the order of zones along a spine is bow to stern. */
   zone: Zone;
+  /** Cargo bays: the real volume of the fitted cargo modules it hosts (ISL-148 m3: module volume plus its hold capacity); the bay is sized from it. */
+  volumeM3?: number;
   /** Which spine end or side of it the room sits on; `deck` is 0 for the main deck. */
   side: 'n' | 's' | 'bow' | 'stern'; deck: number;
   /** Bays only: the hull door in the outer wall (not walkable: it opens to space or the dock, not into the interior). */
@@ -77,6 +80,9 @@ export function inputOfShip(shipId: string, mods: readonly string[]): InteriorIn
 export function seedOf(i: InteriorInput): string { return `${i.id}|${i.sizeClass}|${[...i.mods].sort().join(',')}`; }
 export function hash32(s: string): number { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
+/** m3 a fitted cargo module accounts for: its own volume plus the hold it adds (tonnes of cargo at 1 m3 a tonne, the commodity default). */
+const cargoModuleM3 = (id: string): number => moduleM3(id) + (MODULE[id]?.s.cargo ?? 0);
+
 interface Want { type: RoomType; n: number; }
 /** Which rooms this fit asks for, in priority order: bridge and engineering always, the rest by the modules aboard. */
 function wanted(i: InteriorInput, cls: SizeClass): { rooms: Want[]; hostType: (RoomType | null)[] } {
@@ -106,15 +112,21 @@ export function generateInterior(input: InteriorInput): InteriorLayout {
   const bowType: RoomType = cls === 1 ? 'cockpit' : 'bridge';
   const bow = kept.indexOf(bowType), stern = kept.indexOf('engineering');
   const sides = kept.filter((_, k) => k !== bow && k !== stern);
-  const sp = layoutSpine(seed, cls, rng, bowType, 'engineering', sides);
+  // Cargo modules spread round-robin over the bays; each bay's volume is what its modules hold, and sizes the bay.
+  const nBays = sides.filter(t => t === 'cargo').length, bayVol: number[] = new Array(nBays).fill(0), cargoMods: number[] = [];
+  hostType.forEach((t, k) => { if (t === 'cargo') cargoMods.push(k); });
+  if (nBays) cargoMods.forEach((k, j) => { bayVol[j % nBays] += cargoModuleM3(input.mods[k]); });
+  let bi = 0; const volumes = sides.map(t => (t === 'cargo' ? bayVol[bi++] : undefined));
+  const sp = layoutSpine(seed, cls, rng, bowType, 'engineering', sides, volumes);
   const { rooms } = sp;
+  rooms.filter(r => r.type === 'cargo').forEach((r, j) => { r.volumeM3 = Math.round(bayVol[j] * 100) / 100; });
   // Module -> hosting room. A dropped type goes to the systems bay, else the engineering room.
   const first = (t: RoomType) => rooms.find(r => r.type === t)?.id;
   const hostOf = hostType.map((t, k) => {
     if (!t) return '';
     const id = first(t) ?? first('systems') ?? first('engineering')!;
     if (t !== 'cargo') return id;
-    const bays = rooms.filter(r => r.type === 'cargo'); return bays.length ? bays[k % bays.length].id : id; // cargo modules spread over the bays
+    const bays = rooms.filter(r => r.type === 'cargo'); return bays.length ? bays[cargoMods.indexOf(k) % bays.length].id : id; // cargo modules spread over the bays
   });
   return { ...sp, hostOf };
 }
@@ -137,13 +149,13 @@ const lenOf = (cols: readonly Col[]) => cols.reduce((n, c) => n + c.w + CW, CW);
 
 /** The spine grammar shared by ships and stations. `bow` caps the near end, `stern` the far end, `sides` hang off the spine in zone order (ZONE_ORDER; ties keep
  *  the given order). Returns rooms as [bow, stern, ...sides] in the order given; rng use is size(bow), size(stern), size(side)... */
-export function layoutSpine(seed: string, cls: SizeClass, rng: Rng, bowType: RoomType, sternType: RoomType, sideTypes: readonly RoomType[]): Omit<InteriorLayout, 'hostOf'> {
-  const size = (t: RoomType) => {
-    const d = ROOMS[t], g = cls - 1, bay = isBay(t);
-    return { w: Math.max(d.w + Math.floor(d.grow * g), bay ? 4 + (cls >> 1) : 0), h: Math.max(d.h + Math.floor(d.grow * g) + (rng.next() < 0.5 ? 0 : 1), bay ? 5 + (cls >> 1) : 0) };
+export function layoutSpine(seed: string, cls: SizeClass, rng: Rng, bowType: RoomType, sternType: RoomType, sideTypes: readonly RoomType[], volumes: readonly (number | undefined)[] = []): Omit<InteriorLayout, 'hostOf'> {
+  const size = (t: RoomType, vol = 0) => {
+    const d = ROOMS[t], g = cls - 1, bay = isBay(t), more = Math.min(3, Math.floor(Math.sqrt(vol) / 4)); // a bay holding more grows on both axes
+    return { w: Math.max(d.w + Math.floor(d.grow * g), bay ? 4 + (cls >> 1) : 0) + more, h: Math.max(d.h + Math.floor(d.grow * g) + (rng.next() < 0.5 ? 0 : 1), bay ? 5 + (cls >> 1) : 0) + more };
   };
   const caps = { bow: size(bowType), stern: size(sternType) };
-  const sides: Side[] = sideTypes.map((t, k) => ({ t, k, zone: zoneOf(t), ...size(t) }));
+  const sides: Side[] = sideTypes.map((t, k) => ({ t, k, zone: zoneOf(t), ...size(t, volumes[k]) }));
   const sorted = [...sides].sort((a, b) => ZONE_ORDER.indexOf(a.zone) - ZONE_ORDER.indexOf(b.zone) || a.k - b.k);
   const twoDecks = cls >= TWO_DECK_CLASS && sides.length >= TWO_DECK_ROOMS;
   const split = twoDecks ? Math.ceil(sorted.length / 2) : sorted.length;
@@ -213,8 +225,8 @@ export function layoutSpine(seed: string, cls: SizeClass, rng: Rng, bowType: Roo
   return { seed, sizeClass: cls, w: W, h: H, walk, rooms, spine: { x0, x1, y: sy }, spawn: { x: x0 + Math.floor(spineLen / 2), y: sy, deck: 0 }, bulkheads, doors, lifts, decks: decks.length, airlock, hull, kind: 'ship', points: [], npcs: [], locks: [] };
 }
 
-/** The room whose floor contains cell (x, y), if any. */
-export const roomAtCell = (l: InteriorLayout, x: number, y: number): PlacedRoom | undefined => l.rooms.find(r => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
+/** The room whose floor contains cell (x, y) of `deck`, if any. */
+export const roomAtCell = (l: InteriorLayout, x: number, y: number, deck = 0): PlacedRoom | undefined => l.rooms.find(r => r.deck === deck && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
 
 /** Index of cell (x, y) of `deck` in `walk`. */
 export const walkIx = (l: InteriorLayout, x: number, y: number, deck = 0): number => deck * l.w * l.h + y * l.w + x;
