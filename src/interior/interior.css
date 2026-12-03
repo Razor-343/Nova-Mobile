@@ -19,3 +19,9 @@ body.interior #hud { visibility:hidden; }
 #i-pick h3 { margin:0 0 2px; font-size:14px; }
 #i-pick button { min-height:44px; border-radius:10px; background:rgba(30,52,86,.9); border:1px solid rgba(110,160,230,.55); color:#dbe6f7; font-weight:600; font-size:13px; padding:0 14px; }
 #i-pick button.dim { background:transparent; border-color:rgba(110,160,230,.25); color:#9fb4d4; }
+/* First person (ISL-198): a centre reticle that lights when it rests on something usable, and the zero-g hold buttons (rise, sink, roll) on the right edge. */
+#interior .i-reticle { position:absolute; left:50%; top:50%; width:8px; height:8px; margin:-4px 0 0 -4px; border-radius:50%; border:2px solid rgba(220,235,255,.7); pointer-events:none; }
+#interior .i-reticle.on { width:14px; height:14px; margin:-7px 0 0 -7px; border-color:#60ffd0; box-shadow:0 0 6px rgba(96,255,208,.8); }
+#interior .i-float { position:absolute; right:calc(10px + env(safe-area-inset-right)); top:50%; transform:translateY(-50%); display:grid; grid-template-columns:44px 44px; gap:8px; }
+#interior .i-float button { width:44px; height:44px; border-radius:10px; background:rgba(12,22,40,.72); border:1px solid rgba(110,160,230,.45); color:#dbe6f7; font-size:16px; touch-action:none; }
+#interior .i-float button.on { background:rgba(40,80,130,.9); }

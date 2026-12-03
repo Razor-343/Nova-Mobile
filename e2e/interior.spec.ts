@@ -55,7 +55,7 @@ test('interior: the HUD button enters, the avatar moves with the keyboard and th
   const p0 = await at();
   await page.keyboard.down('w'); await page.waitForTimeout(600); await page.keyboard.up('w');
   const p1 = await at(); expect(Math.hypot(p1.x - p0.x, p1.z - p0.z)).toBeGreaterThan(0.2);
-  await page.keyboard.down('e'); await page.waitForTimeout(500); await page.keyboard.up('e'); expect((await at()).y).toBeGreaterThan(0.1);
+  await page.keyboard.down('Space'); await page.waitForTimeout(500); await page.keyboard.up('Space'); expect((await at()).y).toBeGreaterThan(0.1); // Space rises: Q/E roll in first person (ISL-198)
   await page.screenshot({ path: 'docs/screenshots/interior-zerog-mobile.png' });
   // Touch stick: drag on the left half moves the avatar; drag on the right half turns the view.
   const yaw0 = await page.evaluate(() => (window as any).__game.interior.view().avatar.yaw);
