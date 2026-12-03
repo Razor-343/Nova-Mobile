@@ -4,6 +4,8 @@
 import { test, expect, type Page, type CDPSession } from '@playwright/test';
 
 const UA = 'Mozilla/5.0 (Linux; Android 13; Pixel 6a) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
+// One-off local check that the leak gate still bites (ISL-218): LEAK_CHECK=1 retains a 40 KB geometry per jump and re-attaches them to every sampled scene.
+const LEAK_CHECK = !!process.env.LEAK_CHECK;
 const SIZES = [180, 10000, 100000, 1000000] as const;
 const LABEL: Record<number, string> = { 180: 'Cluster 180', 10000: 'Galaxy 10,000', 100000: 'Expanse 100,000', 1000000: 'Milky Way 1,000,000' };
 
@@ -183,24 +185,28 @@ for (const size of SIZES) {
     const samples: { jump: number; heapMB: number; gpuMB: number; gpuGeoMB: number; gpuTexMB: number; ships: number; routeGpuMB: number; routeShips: number }[] = [];
     let worstSimMs = 0, worstLoadMs = 0, simMs = 0, heapPeak = heapBefore, loads = 0;
     for (let i = 0; i < plan.length; i += 25) {
-      const r = await page.evaluate(({ hops, from }) => {
-        const g = (window as any).__game; const P = g.P(); const w = g.world; let sim = 0, load = 0, total = 0, loads = 0;
+      const r = await page.evaluate(({ hops, from, leak }) => {
+        const g = (window as any).__game; const P = g.P(); const w = g.world; (window as any).__leaked ??= []; let sim = 0, load = 0, total = 0, loads = 0;
         hops.forEach((hop: number, k: number) => {
           const t = performance.now(); const prev = P.sys; P.sys = hop; P.pos = null; if (!P.visited.includes(hop)) P.visited.push(hop);
           g.systemDetail(hop); if ((from + k) % 4 === 3) { P.day++; g.syncWorld(); }
+          if (leak) { const G = w.dust.geometry.constructor, A = w.dust.geometry.attributes.position.constructor; const lg = new G(); lg.setAttribute('position', new A(new Float32Array(10000), 3)); (window as any).__leaked.push(lg); } // LEAK_CHECK: 40 KB retained per jump
           const t1 = performance.now(); sim = Math.max(sim, t1 - t); total += t1 - t;
           if ((from + k) % 10 === 9) { w.load(P.sys, prev); w.render(0.016); load = Math.max(load, performance.now() - t1); loads++; }
         });
         return { sim, load, total, loads };
-      }, { hops: plan.slice(i, i + 25), from: i });
+      }, { hops: plan.slice(i, i + 25), from: i, leak: LEAK_CHECK });
       worstSimMs = Math.max(worstSimMs, r.sim); worstLoadMs = Math.max(worstLoadMs, r.load); simMs += r.total; loads += r.loads;
       // The route's scene first, then the home system (the same load the post-soak sample uses); the heap is read after that load too,
       // so every sample sees the same scene. The next block's first hop sets P.sys again, so the route is unaffected.
-      const gb = await page.evaluate(home => {
+      const gb = await page.evaluate(({ home, leakGeos }) => {
         const g = (window as any).__game, w = g.world, P = g.P(); const route = w.gpuBytes(), routeShips = w.arena.ships.length as number;
-        const prev = P.sys; P.sys = home; P.pos = null; g.systemDetail(home); w.load(home, prev); w.render(0.016);
+        const prev = P.sys, clock = P.clock; P.sys = home; P.pos = null; g.systemDetail(home);
+        // The arena seeds its ambient traffic from the sim clock, which advances with the soak: pinned here, every sample loads the same home scene.
+        P.clock = 0; w.load(home, prev); P.clock = clock; w.render(0.016);
+        if (leakGeos) for (const lg of (window as any).__leaked) w.scene.add(new w.dust.constructor(lg, w.dust.material)); // LEAK_CHECK: the retained geometries re-attach to every scene
         return { route, routeShips, home: w.gpuBytes(), ships: w.arena.ships.length as number };
-      }, homeSys);
+      }, { home: homeSys, leakGeos: LEAK_CHECK });
       const heap = await heapMB(cdp); heapPeak = Math.max(heapPeak, heap);
       const mb = (b: number) => Math.round(b / 1048576 * 10) / 10;
       // the ambient ship count is logged with each estimate: the arena re-rolls its traffic on every load (clock-seeded), so it is the one part of the home scene that can differ between samples
@@ -233,14 +239,16 @@ for (const size of SIZES) {
     // must not grow JS heap or GPU bytes beyond noise. (Growth during warm-up is expected and only reported.)
     const warm = samples.find(x => x.jump === 200)!, end = samples[samples.length - 1];
     expect(end.heapMB - warm.heapMB, 'JS heap growth across the second 200 jumps (after warm-up)').toBeLessThan(size >= 10000 ? 6 : 4);
-    // GPU bytes are an estimate that moves by a few MB with whichever scene a sample lands in, so a single-sample compare flaked (2.2 MB at
-    // size 180). A real leak grows with every load, so compare the mean of the last 4 samples (jumps 325-400) with the mean of 3 samples
-    // taken after the warm-up (jumps 225-275). Budget unchanged. The raw samples are logged so a failure can be diagnosed from the CI log.
-    const mean = (a: { gpuMB: number }[]) => a.reduce((t, x) => t + x.gpuMB, 0) / a.length;
-    const gpuBase = samples.filter(x => x.jump > 200).slice(0, 3), gpuLast = samples.slice(-4);
-    const gpuGrowth = mean(gpuLast) - mean(gpuBase);
-    console.log(`GPUSAMPLES size=${size} baseline(jumps ${gpuBase.map(x => x.jump)})=${gpuBase.map(x => x.gpuMB)} last4(jumps ${gpuLast.map(x => x.jump)})=${gpuLast.map(x => x.gpuMB)} growthMB=${gpuGrowth.toFixed(2)} all=${samples.map(x => x.gpuMB)}`);
-    expect(gpuGrowth, 'estimated GPU growth across the second 200 jumps (mean of last 4 samples minus mean of 3 post-warm-up samples)').toBeLessThan(2);
+    // GPU bytes are an estimate, and a two-sample compare flaked on unrelated branches (ISL-218: 2.1-2.3 MB at the 2 MB limit). The home scene
+    // is now loaded with the sim clock pinned, so every sample sees the same ambient traffic (it was clock-seeded and moved the figure by
+    // 1-2 MB). The gate then compares the median of the last 4 samples (jumps 325-400) with the median of the first 4 after warm-up
+    // (jumps 225-300): a real leak grows with every load and shifts both medians apart, one odd sample moves neither. Budget unchanged (< 2 MB).
+    // The raw samples are logged so a failure can be diagnosed from the CI log.
+    const median = (a: { gpuMB: number }[]) => { const v = a.map(x => x.gpuMB).sort((p, q) => p - q), h = v.length >> 1; return v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2; };
+    const gpuBase = samples.filter(x => x.jump > 200).slice(0, 4), gpuLast = samples.slice(-4);
+    const gpuGrowth = median(gpuLast) - median(gpuBase);
+    console.log(`GPUSAMPLES size=${size} leakCheck=${LEAK_CHECK} baseline(jumps ${gpuBase.map(x => x.jump)})=${gpuBase.map(x => x.gpuMB)} last4(jumps ${gpuLast.map(x => x.jump)})=${gpuLast.map(x => x.gpuMB)} growthMB=${gpuGrowth.toFixed(2)} ships=${samples.map(x => x.ships)} all=${samples.map(x => x.gpuMB)}`);
+    expect(gpuGrowth, 'estimated GPU growth across the second 200 jumps (median of last 4 samples minus median of the first 4 post-warm-up samples)').toBeLessThan(2);
     expect(Math.max(...samples.flatMap(x => [x.gpuMB, x.routeGpuMB])), `estimated GPU memory vs the ${GPU_BUDGET_MB} MB budget (design 11.1)`).toBeLessThan(GPU_BUDGET_MB);
     expect(heapAfter - heapBefore, 'JS heap growth over the whole soak').toBeLessThan(size >= 10000 ? 25 : 10);
     expect(heapPlay, 'JS heap while playing').toBeLessThan(64);
