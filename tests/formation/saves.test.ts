@@ -29,12 +29,12 @@ function v11(sys = 4, v = 11): Record<string, any> {
 const bodyIds = (sys: number) => systemDetail(sys).bodies.map(b => b.id);
 
 describe('save v15 (formed galaxy)', () => {
-  it('is version 15 with one migration per step', () => { expect(SAVE_VERSION).toBe(15); expect(MIGRATIONS.length).toBe(14); });
+  it('is version 16 with one migration per step (ISL-147 added v16)', () => { expect(SAVE_VERSION).toBe(16); expect(MIGRATIONS.length).toBe(15); });
   for (const v of [11, 12, 13, 14]) it(`a v${v} save loads unformed: the same stars and body ids it was made with, lanes on the gate network`, () => {
     const raw = v11(4, v); expect(formedOfRaw(raw)).toBe(false);
     setFormed(false); setLayout('real'); const before = bodyIds(4), star = primaryStar(galaxy()[4].seed); setFormed(true);
     expect(bodyIds(4), 'the formed galaxy gives system 4 other bodies, so the check below means something').not.toEqual(before);
-    const p = migrateSized(raw, migrateSave)!; expect(p).toBeTruthy(); expect(p.v).toBe(15); expect(p.formed).toBe(false);
+    const p = migrateSized(raw, migrateSave)!; expect(p).toBeTruthy(); expect(p.v).toBe(SAVE_VERSION); expect(p.formed).toBe(false);
     setPlayer(p); expect(isFormed()).toBe(false);
     expect(bodyIds(4)).toEqual(before); expect(realSystemOf(galaxy()[4]).stars[0].label).toBe(star.label);
     expect(galaxy()[4].links.length).toBeGreaterThan(0);

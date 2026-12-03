@@ -22,7 +22,9 @@ import { PLAYER_STATION_DESC, syncStationBodies } from './playerStations';
 import { gameDay } from '../clock';
 import { P, addCredits, computeStats, logLine } from './state';
 import { pushNews } from './news';
-import { HOLDING_NAME_MAX, Holding, BaseModuleState } from './baseTypes';
+import { HOLDING_NAME_MAX, Holding, BaseModuleState, HoldingOrbit } from './baseTypes';
+import type { RealDetail } from './realDetail';
+import { PLAYER_STATION_KM, PlaceCheck, checkPlacement } from './placement';
 import { applyWarEffort, claimants, systemOwner } from './war';
 import { storageCapOf, storageUsed, storeAt } from './assets';
 import { isGateModule, GATE } from '../../content/data/gateways';
@@ -42,6 +44,7 @@ export const holdingById = (id: string): Holding | undefined => P.bases.list.fin
 export const holdingOfSite = (siteId: string): Holding | undefined => P.bases.list.find(h => holdingSiteId(h) === siteId);
 /** True for the player's orbital station: it sits above its host body, so surface hazards do not apply to landing there. */
 export const isOrbitalSite = (s: { id: string }): boolean => holdingOfSite(s.id)?.mode === 'orbit';
+/** The first holding on or around a body (several may share one since ISL-147: see holdingsAtBody). */
 export const holdingAtBody = (bodyId: string): Holding | undefined => P.bases.list.find(h => h.body === bodyId);
 export const stationCount = (): number => P.bases.list.filter(h => h.kind === 'station').length;
 export const outpostCount = (): number => P.bases.list.filter(h => h.kind === 'outpost').length;
@@ -161,22 +164,39 @@ const kitOf = (mode: 'ground' | 'orbit'): string | null => { const id = mode ===
 const takeKit = (id: string): void => { if (--P.jobs.stock[id] <= 0) delete P.jobs.stock[id]; };
 export const claimCost = (b: Body): number => Math.round((BASE_RULES.claimCost + BASE_RULES.claimRichness * oreValueOf(b)) / 100) * 100;
 const landable = (b: Body): boolean => (b.kind === 'planet' || b.kind === 'moon') && b.sub !== 'gas' && b.sub !== 'icegiant';
-/** Why `b` cannot be claimed as `mode`, or ''. Ground: a landable body with unclaimed ground. Orbit: any planet, moon or asteroid cluster. */
-export function claimBlock(b: Body, mode: 'ground' | 'orbit'): string {
+/** The player's holdings of each kind on (or around) body `bodyId`. */
+export const holdingsAtBody = (bodyId: string): Holding[] => P.bases.list.filter(h => h.body === bodyId);
+/**
+ * Why `b` cannot be claimed as `mode`, or ''. Ground: a landable body with unclaimed ground. Orbit: any planet, moon or asteroid
+ * cluster, or (`placed`, ISL-147) whatever body a map point's orbit is around, the star included. At most BASE_LIMITS.stationsPerBody
+ * stations and outpostsPerBody outposts per body, inside the galaxy-wide totals.
+ */
+export function claimBlock(b: Body, mode: 'ground' | 'orbit', placed = false): string {
   if (!P?.bases) return 'No holdings in this save.';
-  if (holdingAtBody(b.id)) return 'You already hold a claim here.';
+  const here = holdingsAtBody(b.id);
   if (mode === 'ground') {
     if (!landable(b)) return 'No ground to claim.';
     if (!b.sites.some(s => s.kind === 'wild' && !s.holding)) return 'No unclaimed ground on this body.';
+    if (here.filter(h => h.kind === 'outpost').length >= BASE_LIMITS.outpostsPerBody) return `You already hold ${BASE_LIMITS.outpostsPerBody} outposts on ${b.name}.`;
     if (outpostCount() >= BASE_LIMITS.outposts) return `You already hold ${BASE_LIMITS.outposts} outposts.`;
   } else {
-    if (b.kind !== 'planet' && b.kind !== 'moon' && b.kind !== 'field') return 'Nothing here to orbit-claim.';
+    if (!placed && b.kind !== 'planet' && b.kind !== 'moon' && b.kind !== 'field') return 'Nothing here to orbit-claim.';
+    if (here.filter(h => h.kind === 'station').length >= BASE_LIMITS.stationsPerBody) return `You already hold ${BASE_LIMITS.stationsPerBody} stations around ${b.name}.`;
     if (stationCount() >= BASE_LIMITS.stations) return `You already hold ${BASE_LIMITS.stations} stations.`;
   }
   const owner = systemOwner(b.sysId);
   if (FACTION[owner]?.pirate) return 'Pirates hold this system.';
   const cost = claimCost(b); if (!kitOf(mode)) { const short = shortfallText(cost, P.credits); if (short) return short; }
   return '';
+}
+/**
+ * A station placed at a point of the 3D system map (ISL-147): where it would go (placement.ts) and why it cannot, or ''. The point
+ * is in arena coordinates of the real-layout detail `det` at galaxy time t; `gatesKm` are the Antecedent gates' distances from the star.
+ */
+export function placeBlock(det: RealDetail, x: number, z: number, t: number, gatesKm: readonly number[]): { check: PlaceCheck; why: string } {
+  const check = checkPlacement(det, x, z, t, gatesKm, PLAYER_STATION_KM);
+  if (!check.ok) return { check, why: check.why };
+  return { check, why: claimBlock(check.host, 'orbit', true) };
 }
 export { HOLDING_NAME_MAX };
 const nameKey = (n: string): string => n.trim().toLowerCase();
@@ -198,15 +218,17 @@ export function suggestHoldingName(b: Body, kind: Holding['kind']): string {
     if (!used.has(stem(name))) return name;
   }
 }
-/** Buys a claim. Ground claims start as an outpost, orbit claims as a station that still needs its core. `name` is the player's choice (a suggestion if omitted). */
-export function claim(b: Body, mode: 'ground' | 'orbit', name?: string): Result {
-  const why = claimBlock(b, mode); if (why) return fail(why);
+/** Buys a claim. Ground claims start as an outpost, orbit claims as a station that still needs its core. `name` is the player's choice (a suggestion if omitted).
+ *  `at` (ISL-147) is the orbit of a station placed at a map point (placeBlock found it); without it the orbit comes from the seed. */
+export function claim(b: Body, mode: 'ground' | 'orbit', name?: string, at?: HoldingOrbit): Result {
+  const why = claimBlock(b, mode, !!at); if (why) return fail(why);
   const kind: Holding['kind'] = mode === 'ground' ? 'outpost' : 'station';
   let title = suggestHoldingName(b, kind);
   if (name !== undefined) { const v = checkHoldingName(name); if (!v.ok) return fail(v.msg); title = v.name; }
   const kit = kitOf(mode), cost = kit ? 0 : claimCost(b); if (kit) takeKit(kit); else spend(cost);
   const id = `h${P.bases.nextId++}`;
-  const h: Holding = { id, name: title, sys: b.sysId, body: b.id, mode, kind, since: gameDay(), modules: [], sell: true, besiegedUntil: 0, raidsHeld: 0, raidsLost: 0, last: 'Claim staked.' };
+  const h: Holding = { id, name: title, sys: b.sysId, body: b.id, mode, kind, since: gameDay(), modules: [], sell: true, besiegedUntil: 0, raidsHeld: 0, raidsLost: 0, last: 'Claim staked.',
+    ...(at && mode === 'orbit' ? { at: { ...at } } : {}) };
   P.bases.list.push(h); syncDiff(); touchBases();
   logLine(`Claimed ${b.name}: ${h.name}`);
   pushNews({ day: gameDay(), kind: 'player', text: `${P.name} stakes a claim on ${b.name}: ${h.name}.`, sys: b.sysId });

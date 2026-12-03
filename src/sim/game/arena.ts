@@ -69,6 +69,8 @@ import { isReal } from './layout';
 import { starOf } from './starView';
 import type { RealDetail, RealGameBody } from './realDetail';
 import { AUTO_CRUISE_GU, DESPAWN_GU, LOCAL_GU, REBASE_GU, RealSpace, surfaceGu } from './arenaReal';
+import { collideStructures } from './layers';
+import { NavPoint, navPointGu } from './navPoints';
 import { ASTRO } from '../../content/data/astro';
 import { galaxyNow } from './clock';
 import { KM_PER_GU } from './scale';
@@ -728,6 +730,7 @@ export class Arena {
   /** Bodies to galaxy time, then NPCs ride with the body they are nearest (a station's traffic keeps up with its orbit). */
   private placeReal(): void {
     const rs = this.real!; rs.place(galaxyNow());
+    if (this.nav && this.nav === this.navPt) this.placeNavPoint();
     const reassign = this.sim.tick % 60 === 0;
     for (const s of this.ships) {
       if (s.isPlayer || s.wing || s.dead) continue;
@@ -746,6 +749,8 @@ export class Arena {
       // Formation wingmen cruise with you.
       for (const s of this.ships) if (s.wing && s !== p && !s.dead) { const w = s.body; w.x += dx; w.px += dx; w.y += dz; w.py += dz; s.wing.hx += dx; s.wing.hz += dz; }
     }
+    // ISL-147: stations and wrecks in the flight plane are solid; everything else is passed over or under (layers.ts).
+    collideStructures(this.det.bodies, this.ships);
     rs.updateFrame(p.x, p.z, this.gateFrame(p.x, p.z));
     if (p.x * p.x + p.z * p.z > REBASE_GU * REBASE_GU) this.shiftAll(-p.x, -p.z);
     for (const s of this.ships) {
@@ -774,6 +779,7 @@ export class Arena {
     this.sensors.shift(dx, dz); // first: a track may hold a wreck object itself, and copies it before the wrecks move
     for (const w of this.wrecks) { w.x += dx; w.z += dz; }
     if (this.wp) { this.wp.x += dx; this.wp.z += dz; }
+    if (this.navPt) { this.navPt.x += dx; this.navPt.z += dz; }
   }
 
   /** Mineable rocks of a belt's dense patch spawn around you while you are inside it, and go when you leave. */
@@ -2097,6 +2103,26 @@ export class Arena {
     }
   }
   private navContact: string | null = null; private wp: SysBody | null = null;
+  /** ISL-147: the map coordinate or belt entry the nav pseudo-body `navPt` stands for; it rides its rails each step. */
+  private navPoint: NavPoint | null = null; private navPt: SysBody | null = null;
+  /**
+   * Sets course for a point on rails (navPoints.ts): a coordinate tapped on the 3D system map, or a belt's entry point. Real
+   * layout only. `go` engages the autopilot. Returns the message to show.
+   */
+  navToPoint(pt: NavPoint, go = false): string {
+    const rs = this.real; if (!rs) return 'No coordinates on this chart.';
+    const b: SysBody = this.navPt ?? (this.navPt = { id: pt.id, idx: -1, sysId: this.det.sys.id, kind: 'derelict', sub: 'point', name: pt.name, parent: -1, orbitR: 0, a0: 0, w: 0, radius: 0, x: 0, z: 0, sites: [], faction: 'none', seed: 0, color: 0x9fe8ff, res: {}, grav: 0, hot: false, ring: false, desc: '' });
+    b.id = pt.id; b.name = pt.name; b.sysId = this.det.sys.id;
+    this.navPoint = pt; this.placeNavPoint(); this.nav = b; this.navContact = null; this.target = null;
+    if (go) { const p = this.player; this.autopilot = true; this.cruise = Math.hypot(b.x - p.x, b.z - p.z) > 4500 && !this.hostileNear(2200); }
+    return `${go ? 'Autopilot' : 'Destination'}: ${pt.name}`;
+  }
+  /** The active nav point, while the nav target is one. */
+  get activeNavPoint(): NavPoint | null { return this.navPt && this.nav === this.navPt ? this.navPoint : null; }
+  private placeNavPoint(): void {
+    const rs = this.real, pt = this.navPoint, b = this.navPt; if (!rs || !pt || !b) return;
+    const [x, z] = navPointGu(rs.det, pt, galaxyNow()); b.x = x; b.z = z;
+  }
   /** Id of the contact the current course was set on (null for a plain body destination). */
   navContactId(): string | null { return this.nav && this.nav === this.wp ? this.navContact : this.nav ? this.contactOfBody(this.nav) : null; }
   private contactOfBody(b: SysBody): string | null { return b.kind === 'star' || b.kind === 'planet' || b.kind === 'moon' ? null : `b:${b.id}`; }

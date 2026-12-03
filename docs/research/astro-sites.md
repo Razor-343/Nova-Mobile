@@ -19,3 +19,22 @@
 - Gascheau, G. (1843), *Comptes Rendus* 16, 393 (stability of L4 and L5 for mass ratios under about 1/25).
 - Connors, M., Wiegert, P. & Veillet, C. (2011), "Earth's Trojan asteroid", *Nature* 475, 481 (2010 TK7).
 - Slíz-Balogh, J., Barta, A. & Horváth, G. (2018), *MNRAS* 480, 5550 (Kordylewski dust clouds at the Earth–Moon L5 point).
+
+## Real sizes (ISL-147, Addendum E3)
+
+Stations and wrecks are built at real sizes. The game unit is fixed at 20 m (`astro-scale.md`), so a 2 km station is 100 gu across.
+
+- `stationSizeKm`: overall diameter by size class.
+  - Outpost: 0.05–0.2 km. The ISS is about 0.11 km across its truss; small depots and relay platforms are this size.
+  - Standard: 1–2 km. A rotating habitat with a docking hub (the classic "Coriolis" station of space games). Its 1-g spin radius is a few hundred metres at about 2 rpm (Globus & Hall 2017, *NSS Space Settlement Journal*: up to 4 rpm is comfortable).
+  - Large: 5–10 km. Orbital shipyards and large habitats: the O'Neill-Glaser "Island One" design at about 0.5 km, and Stanford-torus and Island-Two designs at 1.8 km. A shipyard that builds 300–500 m capital hulls (`ship-classes.md`) needs slips and frames several times their length.
+- `stationClass`: the class of each NPC station type.
+  - Outpost: fuel depots.
+  - Standard: trade hubs, naval bases, research stations, refineries, mining stations and free ports.
+  - Large: shipyards and orbital habitats.
+- `derelictSizeKm` = 0.2–0.4 km. A dead hull the size of a large freighter or warship.
+- Ships keep the drawn-larger hull sizes of ISL-146 (`scaling.md`) for now. Bringing them down to the real class lengths changes every weapon's hit chance, so it belongs with the rebalance (Addendum E12).
+
+## Orbital slots (ISL-147)
+
+Every structure takes a slot: a distinct orbit radius around its parent, in a layer (`astro-layers.md`). Each NPC station still draws its preferred altitude from `stationAltKm`, and takes the free radius nearest that preference. If a world has no free radius below geostationary altitude, the station moves to the world's free L4 or L5 point, and failing that to the habitable zone. Each L4 and L5 point holds one structure: a station or a wreck.

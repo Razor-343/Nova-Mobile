@@ -176,7 +176,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 15;
+export const SAVE_VERSION = 16;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {

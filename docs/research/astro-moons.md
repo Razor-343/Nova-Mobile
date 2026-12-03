@@ -27,3 +27,13 @@ Parameters are in `ASTRO` (`src/content/data/astro.ts`). They are used by `addMo
 
 - `ringRadii` = 1.11–2.27 planet radii, from the inner edge of Saturn's D ring to the outer edge of its A ring, inside the Roche limit.
 - `giantRingChance` = 0.8. All four Solar System giants have rings. Most are faint, and Saturn's are the bright exception. Rings may be transient (Saturn's are perhaps 100–400 Myr old: Iess et al. 2019). The game gives 80% of giants rings, drawn as a ring belt (`astro-belts.md`).
+
+## Sub-moons (ISL-147)
+
+A moon can, in principle, keep a moon of its own. Kollmeier & Raymond (2019, "Can moons have moons?", *MNRAS* 483, L80) found that tides from the host moon and the planet remove a sub-moon from most orbits, but small sub-moons (about 10–20 km across) survive for the age of the Solar System around large moons (about 1,000 km or more in radius) that orbit far from their planet. Of the Solar System's moons, Callisto, Titan, Iapetus and Earth's Moon could host one; none is known to.
+
+- `subMoonMinRadiusKm` = 1,000. Only a moon at least this large can hold a sub-moon (Kollmeier & Raymond's lower bound for long-lived sub-moons).
+- `subMoonChance` = 0.2. The chance that a large enough moon has one. None is known, so this is a game choice: rare enough to be a discovery, common enough to find across a sector.
+- `subMoonRadiusKm` = 3–20 km. The sizes that survive tidal decay in their models.
+- `subMoonFirstRadii` = 4–12 host-moon radii. The sub-moon's orbit starts this far out. It must also lie inside `hillStableFrac` of the host moon's own Hill sphere around its planet (the same prograde stability limit as for moons, Domingos et al. 2006); a moon too close to its planet has no room and keeps none.
+- A sub-moon has the host moon's density, and its period comes from Kepler III around the host moon's mass. Sub-moons are generated after every other body from their own random stream, and their ids are structural (`<moon id>s0`), so adding them moves nothing that existed before.

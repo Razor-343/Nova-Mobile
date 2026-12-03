@@ -228,7 +228,7 @@ describe('story', () => {
 
 describe('save format', () => {
   it('the new version has its migration, and a v11 save loads unmarked', () => {
-    expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); expect(SAVE_VERSION).toBe(15);   // ISL-148 added v13, ISL-144 v14 (arcs), ISL-145 v15 (formed galaxy)
+    expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); expect(SAVE_VERSION).toBe(16);   // ISL-148 added v13, ISL-144 v14 (arcs), ISL-145 v15 (formed galaxy), ISL-147 v16 (placed orbits)
     const v11 = { ...JSON.parse(JSON.stringify(P)), v: 11 }; delete v11.dev;
     expect(migrateRaw(v11)!.dev).toBe(false);
     const p = migrateSave(v11)!; expect(p.v).toBe(SAVE_VERSION); expect(p.dev).toBeUndefined(); expect(p.credits).toBe(P.credits);

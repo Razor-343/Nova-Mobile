@@ -16,10 +16,19 @@ export const HOLDING_NAME_MAX = 32;
 /** A holding name as stored: control characters dropped, whitespace collapsed, trimmed, cut to the limit. Markup brackets are refused on entry and stripped here. */
 export const tidyHoldingName = (raw: unknown): string => typeof raw === 'string' ? raw.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, HOLDING_NAME_MAX) : '';
 
+/**
+ * ISL-147: where an orbit holding's station rides, on rails: a circular orbit of `rKm` around the host body (`Holding.body`, the
+ * star for a station placed in open space), at angle `phase` (radians) at galaxy time 0, in height layer `layer` (0 = the flight
+ * plane). Placed at any free coordinate (placement.ts). Holdings from before ISL-147 have none and keep the orbit their seed gave them.
+ */
+export interface HoldingOrbit { rKm: number; phase: number; layer: number }
+
 export interface Holding {
   id: string; name: string; sys: number;
   body: string;                     // body id `${sys}:${idx}`
   mode: 'ground' | 'orbit';
+  /** ISL-147: the station's orbit when it was placed at a coordinate (save v16). */
+  at?: HoldingOrbit;
   kind: 'outpost' | 'station';
   since: number;
   modules: BaseModuleState[];

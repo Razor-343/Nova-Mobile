@@ -47,6 +47,12 @@ export interface Body {
   ring: boolean; desc: string;
   /** Id of the player's orbit holding this station body is (ISL-120: derived by the bases overlay, never seeded or saved). */
   holding?: string;
+  /**
+   * ISL-147 (real layout): height layer and height above the flight plane (gu). Layer 0 is the plane ships fly in; structures
+   * there are solid to ships. Natural bodies always sit in a layer above (+1) or below (-1) it, so ships pass over or under them.
+   * Absent on the legacy layout (the renderer sinks bodies as before).
+   */
+  layer?: number; y?: number;
 }
 export interface SysDetail { sys: Sys; bodies: Body[]; extent: number; }
 

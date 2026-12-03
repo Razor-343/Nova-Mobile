@@ -88,9 +88,20 @@ for (const view of ['portrait', 'landscape'] as const) test(`real-layout HUD, sy
   await expect(page.getByText('Heliopause')).toBeVisible();
   await expect(page.getByText('Gravitational edge')).toBeVisible();
   await expect(page.getByText(/bodies drawn far larger than true scale/)).toBeVisible();
-  const chart = page.locator('#schart'); await expect(chart).toBeVisible();
+  const chart = page.locator('#smap'); await expect(chart).toBeVisible();   // the 3D system map (ISL-147)
   expect((await chart.boundingBox())!.width).toBeGreaterThan(200);
   await shot(page, `chart-${view}`);
+  // ISL-147: the 3D map. A tap on empty space picks a coordinate (a tap on a body focuses it instead, so try the corners), and
+  // Set course flies there.
+  for (const [fx, fy] of [[0.92, 0.1], [0.08, 0.9], [0.92, 0.9], [0.08, 0.1], [0.5, 0.06]]) {
+    const box = (await page.locator('#smap').boundingBox())!;
+    await page.locator('#smap').click({ position: { x: box.width * fx, y: box.height * fy } });
+    if (await page.locator('[data-a="smgo"]').count()) break;
+  }
+  await page.locator('[data-a="smgo"]').click(); await page.waitForTimeout(300);
+  const picked = await page.evaluate(() => (window as any).__game.world.arena.activeNavPoint?.name ?? '');
+  expect(picked).toMatch(/^(Coordinate|Point in) /);
+  await page.keyboard.press('KeyN'); await expect(page.locator('#smap')).toBeVisible();
   await page.locator('[data-a="close"]').first().click(); await page.waitForTimeout(300);
   // A system with a main belt: fly into a dense patch; mineable rocks and the belt's scenery rocks show around the ship.
   const inBelt = await page.evaluate(() => {
@@ -107,5 +118,9 @@ for (const view of ['portrait', 'landscape'] as const) test(`real-layout HUD, sy
   await expect(page.locator('#i-zone')).toContainText(st.belt);
   await shot(page, `belt-${view}`);
   console.log('BELT', view, inBelt, JSON.stringify(st));
+  // ISL-147: the overview lists the belts; each row flies to the belt's named entry point.
+  await page.keyboard.press('KeyN'); await expect(page.getByText('Belts and rings')).toBeVisible();
+  await page.locator('[data-a="bcourse"]').first().click(); await page.waitForTimeout(300);
+  expect(await page.evaluate(() => (window as any).__game.world.arena.activeNavPoint?.name ?? '')).toMatch(/ entry$/);
   expect(errors).toEqual([]);
 });

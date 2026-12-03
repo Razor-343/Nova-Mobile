@@ -15,7 +15,7 @@ import { ASTRO, PHYS } from '../../content/data/astro';
 import { JUMPGATE } from '../../content/data/jumpgates';
 import {
   SpecClass, binaryFraction, equilibriumTemp, frostLine, gravitationalEdge, habitableZone, heliopause, hillRadius, imfMass, lagrange,
-  lifetimeGyr, luminosity, orbitPos, pTypeLimit, periodS, planetRadius, resonanceInner, resonanceOuter, sTypeLimit, semiMajorAU,
+  lifetimeGyr, luminosity, orbitPos3, pTypeLimit, periodS, planetRadius, resonanceInner, resonanceOuter, sTypeLimit, semiMajorAU,
   specClass, starColor, stellarRadius, surfaceGravity, teff,
 } from './astro';
 import { type GateStar, type Population, gateCount, giantFactor } from './formation';
@@ -27,7 +27,11 @@ export interface Star {
   spec: string; label: string;
   mass: number; lum: number; radiusSun: number; radiusKm: number; teff: number; color: number; ageGyr: number; lifetimeGyr: number;
 }
-export interface Orbit { aAU: number; e: number; inclDeg: number; w: number; M0: number; periodS: number }
+export interface Orbit {
+  aAU: number; e: number; inclDeg: number; w: number; M0: number; periodS: number;
+  /** Longitude of the ascending node (radians) in the parent's reference plane (ISL-147). Absent reads as 0. */
+  node?: number;
+}
 export type RBodyKind = 'planet' | 'moon' | 'dwarf' | 'comet' | 'companion';
 export interface RBody {
   id: string; kind: RBodyKind; sub: string; name: string;
@@ -300,6 +304,11 @@ export function generateRealSystem({ id, seed, name, pop }: SystemInput): RealSy
       orbit: orbitAt(r, a, e, hostMass), massE: 0, radiusKm: between(r, ASTRO.cometRadiusKm), grav: 0, teq: equilibriumTemp(hostLum, q) });
   }
 
+  // ---- ISL-147: every orbit gets its line of nodes, and large moons far from their planet may keep a sub-moon. Both draw from
+  // their own streams, after everything else, so no body generated above moves or changes.
+  for (const b of bodies) b.orbit.node = new RNG(hashStr(`isl147-node:${b.id}`)).range(0, TAU);
+  addSubMoons(new RNG(hashStr(`isl147-sub:${seed}`)), bodies, frost);
+
   // ---- boundaries
   // The planetary zone ends past the outermost planet's aphelion (a companion star further out sits beyond it). With no
   // planets it falls back to the frost line, where they would have formed.
@@ -353,6 +362,29 @@ function addMoons(r: RNG, p: RBody, hostMass: number, frost: number, bodies: RBo
   }
 }
 
+/**
+ * Sub-moons (ISL-147): only a large moon (subMoonMinRadiusKm) keeps one, on an orbit inside the stable part of the moon's own
+ * Hill sphere around its planet, starting a few moon radii out. Kollmeier & Raymond (2019): small sub-moons survive around
+ * large moons far from their planet; most moons are too small or too close in. Appended after every other body.
+ */
+function addSubMoons(r: RNG, bodies: RBody[], frost: number): void {
+  const byId = new Map(bodies.map(b => [b.id, b]));
+  for (const m of bodies.filter(b => b.kind === 'moon')) {
+    const p = m.parent ? byId.get(m.parent) : undefined;
+    if (!p || m.radiusKm < ASTRO.subMoonMinRadiusKm || !r.chance(ASTRO.subMoonChance)) continue;
+    const mMass = m.massE * PHYS.EARTH_MASS_SUN;
+    const hillKm = hillRadius(m.orbit.aAU * PHYS.AU_KM, m.orbit.e, mMass, p.massE * PHYS.EARTH_MASS_SUN) * ASTRO.hillStableFrac;
+    const aKm = m.radiusKm * between(r, ASTRO.subMoonFirstRadii), radiusKm = between(r, ASTRO.subMoonRadiusKm);
+    if (aKm + radiusKm >= hillKm) continue;
+    const massE = m.massE * Math.pow(radiusKm / m.radiusKm, 3);              // the host moon's density
+    const aAU = aKm / PHYS.AU_KM;
+    bodies.push({ id: `${m.id}s0`, kind: 'moon', sub: p.orbit.aAU > frost ? 'ice' : 'barren', name: `${m.name} I`, parent: m.id,
+      orbit: { aAU, e: rayleigh(r, ASTRO.moonEccSigma, ASTRO.eccMax), inclDeg: rayleigh(r, ASTRO.moonInclSigmaDeg, ASTRO.inclMaxDeg), w: r.range(0, TAU), M0: r.range(0, TAU),
+        periodS: periodS(aAU, mMass), node: r.range(0, TAU) },
+      massE, radiusKm, grav: surfaceGravity(massE, radiusKm / PHYS.EARTH_RADIUS_KM), teq: m.teq });
+  }
+}
+
 function addLagrange(p: RBody, hostMass: number, out: LPoint[]): void {
   const mu = p.massE * PHYS.EARTH_MASS_SUN / (hostMass + p.massE * PHYS.EARTH_MASS_SUN);
   const L = lagrange(p.orbit.aAU, mu);
@@ -386,23 +418,45 @@ function addDwarfs(r: RNG, belt: Belt, range: readonly number[], hostMass: numbe
 
 // ---------------------------------------------------------------- queries
 
-/** Position of a body in AU, star-centred, at galaxy time t (s). Moons add their orbit (km) to the parent's position. */
-export function bodyPosAU(sys: RealSystem, b: RBody, t: number): [number, number] {
-  const [x, y] = orbitPos(b.orbit.aAU, b.orbit.e, b.orbit.w, b.orbit.M0, b.orbit.periodS, t);
-  if (!b.parent) return [x, y];
-  const p = sys.bodies.find(o => o.id === b.parent);
-  if (!p) return [x, y];
-  const [px, py] = bodyPosAU(sys, p, t);
-  return [px + x, py + y];
+/** A body's position relative to its parent (AU; [x, z, height]) at galaxy time t (s), on its tilted Kepler ellipse. */
+export function relPosAU(o: Orbit, t: number): [number, number, number] {
+  return orbitPos3(o.aAU, o.e, o.w, o.M0, o.periodS, t, o.inclDeg * Math.PI / 180, o.node ?? 0);
 }
 
-/** Position of a Lagrange point (AU) at time t: the planet's radius vector rotated and rescaled. */
+/**
+ * Binary stars orbit their barycentre (ISL-147), which is the origin of every system position. The companion's orbit is the
+ * relative orbit; the primary sits at -mu times it and the companion at (1 - mu) times it. Single stars sit at the origin.
+ */
+export function primaryPosAU(sys: RealSystem, t: number): [number, number, number] {
+  if (!sys.binary) return [0, 0, 0];
+  const c = sys.bodies.find(b => b.kind === 'companion');
+  if (!c) return [0, 0, 0];
+  const [x, z, h] = relPosAU(c.orbit, t), k = -sys.binary.mu;
+  return [x * k, z * k, h * k];
+}
+
+/** The point the planets of a system orbit: the primary for single stars and S-type binaries, the barycentre for P-type ones. */
+export function hostPosAU(sys: RealSystem, t: number): [number, number, number] {
+  return sys.binary?.type === 'P' ? [0, 0, 0] : primaryPosAU(sys, t);
+}
+
+/** Position of a body in AU ([x, z, height], barycentre at the origin) at galaxy time t (s). Moons add their orbit to the parent's. */
+export function bodyPosAU(sys: RealSystem, b: RBody, t: number): [number, number, number] {
+  const [x, z, h] = relPosAU(b.orbit, t);
+  // The companion's orbit is relative to the primary: it sits on the far side of the barycentre.
+  const [px, pz, ph] = b.kind === 'companion' ? primaryPosAU(sys, t)
+    : b.parent ? (() => { const p = sys.bodies.find(o => o.id === b.parent); return p ? bodyPosAU(sys, p, t) : hostPosAU(sys, t); })()
+      : hostPosAU(sys, t);
+  return [px + x, pz + z, ph + h];
+}
+
+/** Position of a Lagrange point (AU) at time t: the planet's radius vector around its host rotated and rescaled. */
 export function lagrangePosAU(sys: RealSystem, l: LPoint, t: number): [number, number] {
   const p = sys.bodies.find(o => o.id === l.body)!;
-  const [x, y] = bodyPosAU(sys, p, t);
+  const [x, y] = relPosAU(p.orbit, t), [hx, hz] = hostPosAU(sys, t);
   const k = l.distAU / p.orbit.aAU;
   const c = Math.cos(l.angle), s = Math.sin(l.angle);
-  return [(x * c - y * s) * k, (x * s + y * c) * k];
+  return [hx + (x * c - y * s) * k, hz + (x * s + y * c) * k];
 }
 
 /** Which zone a point at distance rAU from the star is in. */

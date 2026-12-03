@@ -26,7 +26,7 @@ describe('claim -> build -> haul -> staff -> produce -> trade, by the UI actions
     const c = newGame(5e6); const u = setup(c);
     // 1. the orbit screen offers a claim; pressing it creates a station and the claim card goes quiet
     expect(claimCard(c.orbit, 'orbit')).toMatch(/data-a="bclaim" data-v="orbit"/);
-    u.acts.bclaim('orbit'); u.acts.bclaimgo('orbit'); expect(P.bases.list).toHaveLength(1); expect(u.said.at(-1)).toMatch(/claimed/); expect(claimCard(c.orbit, 'orbit')).not.toMatch(/bclaim/);
+    u.acts.bclaim('orbit'); u.acts.bclaimgo('orbit'); expect(P.bases.list).toHaveLength(1); expect(u.said.at(-1)).toMatch(/claimed/); expect(claimCard(c.orbit, 'orbit')).toMatch(/Your station/); expect(claimCard(c.orbit, 'orbit')).toMatch(/data-a="bclaim"/);   // ISL-147: room for a second
     const h = P.bases.list[0]; const site = u.land(holdingSiteId(h)); expect(site.holding).toBe(h.id);
     // 2. the Holding tab offers the core first; the dock needs it
     let html = holdingView(site); expect(html).toMatch(/data-a="border" data-v="core"/);

@@ -29,9 +29,11 @@ describe('claims (8.6)', () => {
     expect(P.diff.outposts).toEqual([{ sys: c.sys, body: c.ground.id, kind: 'outpost' }]);
     expect(P.bases.ledger.spent).toBe(cost);
   });
-  it('a body holds one claim, and a claim needs the credits', () => {
+  it('a body holds at most two outposts (ISL-147), and a claim needs the credits', () => {
     const c = newGame(); claimGround(c);
-    expect(claimBlock(c.ground, 'ground')).toMatch(/already/); expect(claim(c.ground, 'orbit').ok).toBe(false);
+    const wild = c.ground.sites.filter(s => s.kind === 'wild' && !s.holding).length;
+    if (wild) { expect(claim(c.ground, 'ground').ok).toBe(true); expect(claimBlock(c.ground, 'ground')).toMatch(/already hold 2 outposts on/); }
+    else expect(claimBlock(c.ground, 'ground')).toMatch(/No unclaimed ground/);
     P.credits = 10; expect(claimBlock(c.orbit, 'orbit')).toMatch(/costs/);
   });
   it('the holding is a real site on the body: findSite, services and the storage cap work with existing code', () => {

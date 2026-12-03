@@ -28,7 +28,7 @@ describe('claim card', () => {
     const c = newGame(5e6); expect(claimCard(c.orbit, 'orbit')).toMatch(/bclaim/);
     claim(c.orbit, 'orbit'); const h = P.bases.list[0];
     const html = claimCard(c.orbit, 'orbit');
-    expect(html).toContain(`Your station: ${h.name}`); expect(html).toMatch(new RegExp(`data-a="land" data-v="${holdingSiteId(h).replace('/', '\\/')}"`)); expect(html).not.toMatch(/bclaim/);
+    expect(html).toContain(`Your station: ${h.name}`); expect(html).toMatch(new RegExp(`data-a="land" data-v="${holdingSiteId(h).replace('/', '\\/')}"`)); expect(html).toMatch(/data-a="bclaim" data-v="orbit"/);   // ISL-147: a body holds two stations, so the offer stays for the second
     expect(html).toContain('Set course');
     // The station is in space (ISL-120): the host's surface hazards do not block it.
     expect(claimCard(c.orbit, 'orbit', 'Needs Thermal Plating')).not.toMatch(/data-a="land"[^>]*disabled/);

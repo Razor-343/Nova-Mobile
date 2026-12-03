@@ -163,6 +163,20 @@ export function orbitPos(a: number, e: number, w: number, M0: number, period: nu
   return [x * c - y * s, x * s + y * c];
 }
 
+/**
+ * The same orbit in three dimensions (ISL-147): the ellipse of `orbitPos`, tilted by `incl` (radians) about its line of nodes,
+ * which lies at angle `node` in the reference plane. Returns [x, z, h]: the position in the flight plane and the height above it.
+ * At zero inclination it is exactly `orbitPos` with h = 0, so flat orbits keep the positions they had.
+ */
+export function orbitPos3(a: number, e: number, w: number, M0: number, period: number, t: number, incl: number, node: number): [number, number, number] {
+  const [x, y] = orbitPos(a, e, w, M0, period, t);
+  if (!incl) return [x, y, 0];
+  const nx = Math.cos(node), ny = Math.sin(node);
+  const along = x * nx + y * ny, across = x * -ny + y * nx;
+  const flat = across * Math.cos(incl);
+  return [along * nx - flat * ny, along * ny + flat * nx, across * Math.sin(incl)];
+}
+
 // ---------------------------------------------------------------- boundaries
 
 /** Stellar wind momentum flux relative to the Sun: coronal winds scale with surface area; hot stars with L (radiative driving). */

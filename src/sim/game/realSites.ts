@@ -14,10 +14,13 @@ import { ASTRO, PHYS } from '../../content/data/astro';
 import { STATION_TYPES, SITE_SERVICES, Site, Sys } from './galaxy';
 import { periodS } from './astro';
 import { RealDetail, RealGameBody, realDetail, updateRealOrbits } from './realDetail';
+import { SlotFrame, allocSlot, slotFrame, takeSlot } from './orbitSlots';
+import type { Orbit } from './systemGen';
 import { kmToGu } from './scale';
 
 const STATION_COLOR = 0xaaaaaa, DERELICT_COLOR = 0x666b74;
 const logUniform = (r: RNG, [a, b]: readonly number[]) => Math.exp(r.range(Math.log(a), Math.log(b)));
+const between = (r: RNG, [a, b]: readonly number[]) => r.range(a, b);
 const LIVING = ['terran', 'ocean', 'jungle'];
 
 /** The full real-layout detail of a galaxy system: natural bodies plus sites, stations and derelicts. Pure in the system. */
@@ -46,7 +49,8 @@ export function realSystemDetail(sys: Sys): RealDetail {
   const inHz = (b: RealGameBody) => aOf(b) >= hz[0] && aOf(b) <= hz[1];
   // The main world: a living world in the habitable zone, else any living world, else the first landable world that is
   // not molten or toxic, else anything landable. Systems with no landable body have no main world (stations only).
-  const worlds = bodies.filter(landable);
+  // Sub-moons (ISL-147) are left out here and get their wild ground from their own stream below, so no older draw moves.
+  const worlds = bodies.filter(b => landable(b) && !b.subMoon);
   const mainWorld = worlds.find(b => b.kind === 'planet' && LIVING.includes(b.sub) && inHz(b)) ?? worlds.find(b => b.kind === 'planet' && LIVING.includes(b.sub))
     ?? worlds.find(b => b.kind === 'planet' && !b.hot) ?? worlds.find(b => !b.hot) ?? worlds[0] ?? null;
 
@@ -82,30 +86,59 @@ export function realSystemDetail(sys: Sys): RealDetail {
   }
 
   // ---- stations
+  // ISL-147: every structure takes an orbital slot (orbitSlots.ts) so nothing passes through anything else, and is built at a real
+  // size for its class. The draws from `r` are the ones the layout always made, in the same order, so names and the preferred
+  // orbits stay; the slot is the free radius nearest the preferred one. Sizes and fallbacks draw from their own stream.
+  const sr = new RNG(hashStr(`isl147-slots:${sys.seed}`));
+  const frames = new Map<number, SlotFrame>();
+  const frameOf = (idx: number): SlotFrame => { let f = frames.get(idx); if (!f) { f = slotFrame(det, idx); frames.set(idx, f); } return f; };
+  const lTaken = new Set<string>();
+  const hostMass = det.real.binary?.type === 'P' ? det.real.totalMass : det.real.stars[0].mass;
+  /** A free circular star orbit near aAU for a structure of radius sizeKm, or null. */
+  const starSlot = (aAU: number, sizeKm: number) => {
+    const f = frameOf(0), s = allocSlot(f, aAU * PHYS.AU_KM, sizeKm);
+    if (!s) return null;
+    return { slot: s, orbit: { aAU: s.rKm / PHYS.AU_KM, e: 0, inclDeg: 0, w: 0, M0: 0, periodS: periodS(s.rKm / PHYS.AU_KM, hostMass) } };
+  };
+  /** The L4 or L5 point of `host` (lead +1 = L4) if no structure holds it yet, else the other one, else null. */
+  const lagrangeSlot = (host: RealGameBody, lead: number): number | null => {
+    for (const l of [lead, -lead]) { const k = `${host.id}L${l > 0 ? 4 : 5}`; if (!lTaken.has(k)) { lTaken.add(k); return l; } }
+    return null;
+  };
   const nSt = new Map<string, number>();
   const stationAt = (parent: RealGameBody, type: string, faction = sys.faction): RealGameBody => {
     const t = STATION_TYPES[type];
     const k = nSt.get(parent.id) ?? 0; nSt.set(parent.id, k + 1);
     const id = parent.kind === 'star' ? `${sys.id}:st${k}` : `${parent.id}st${k}`;
-    const name = `${makeName(r)} ${t.name}`, radius = type === 'tradehub' || type === 'military' || type === 'shipyard' ? 130 : 90;
-    const common = { id, kind: 'station' as const, sub: type, name, realKind: 'station' as const, radius, radiusKm: radius / kmToGu(1), massE: 0,
+    const name = `${makeName(r)} ${t.name}`;
+    const sizeKm = between(sr, ASTRO.stationSizeKm[ASTRO.stationClass[type] ?? 'standard']) / 2, radius = kmToGu(sizeKm);
+    const common = { id, kind: 'station' as const, sub: type, name, realKind: 'station' as const, radius, radiusKm: sizeKm, massE: 0,
       color: FACTION[faction]?.color ?? STATION_COLOR, faction, res: {}, grav: 0, hot: false, ring: false, desc: t.desc };
-    let st: RealGameBody;
+    let st: RealGameBody | null = null;
     if (parent.kind !== 'star') {
-      // A circular orbit around the planet, period from Kepler III with the planet's mass.
-      const rKm = parent.radiusKm + logUniform(r, ASTRO.stationAltKm);
-      const period = periodS(rKm / PHYS.AU_KM, parent.massE * PHYS.EARTH_MASS_SUN);
-      st = addBody({ ...common, parent: parent.idx, orbitR: kmToGu(rKm), a0: r.range(0, TAU), w: TAU / period, orbit: null });
-    } else {
-      // Star-orbiting stations share a planet's orbit at its L4 or L5 point (60 degrees ahead or behind), else sit in the habitable zone.
+      // A circular orbit around the planet, period from Kepler III with the planet's mass, in the free slot nearest the drawn altitude.
+      const want = parent.radiusKm + logUniform(r, ASTRO.stationAltKm), a0 = r.range(0, TAU);
+      const f = frameOf(parent.idx), slot = allocSlot(f, want, sizeKm, [0], parent.radiusKm + ASTRO.stationAltKm[1]);
+      if (slot) {
+        const period = periodS(slot.rKm / PHYS.AU_KM, parent.massE * PHYS.EARTH_MASS_SUN);
+        st = addBody({ ...common, parent: parent.idx, orbitR: kmToGu(slot.rKm), a0, w: TAU / period, orbit: null, layer: slot.layer });
+        takeSlot(f, id, slot, sizeKm);
+      }
+    }
+    if (!st) {
+      // Star-orbiting stations (and any a crowded planet cannot hold) share a planet's orbit at its L4 or L5 point (60 degrees
+      // ahead or behind), else sit in the habitable zone.
       const host = mainWorld?.kind === 'planet' && mainWorld.orbit ? mainWorld : planets.find(p => p.orbit) ?? null;
-      if (host?.orbit) {
-        const lead = r.chance(0.5) ? 1 : -1;
-        st = addBody({ ...common, parent: 0, orbitR: host.orbitR, a0: 0, w: host.w, orbit: { ...host.orbit, M0: host.orbit.M0 + lead * Math.PI / 3 } });
+      const lead = host?.orbit ? lagrangeSlot(host, r.chance(0.5) ? 1 : -1) : null;
+      if (host?.orbit && lead !== null) {
+        st = addBody({ ...common, parent: 0, orbitR: host.orbitR, a0: 0, w: host.w, orbit: { ...host.orbit, M0: host.orbit.M0 + lead * Math.PI / 3 }, layer: 0 });
       } else {
-        const aAU = hz[0] + (hz[1] - hz[0]) * r.range(ASTRO.stationHzFrac[0], ASTRO.stationHzFrac[1]);
-        const orbit = { aAU, e: 0, inclDeg: 0, w: 0, M0: r.range(0, TAU), periodS: periodS(aAU, det.real.binary?.type === 'P' ? det.real.totalMass : det.real.stars[0].mass) };
-        st = addBody({ ...common, parent: 0, orbitR: 0, a0: 0, w: TAU / orbit.periodS, orbit });
+        const aAU = hz[0] + (hz[1] - hz[0]) * (host?.orbit ? sr : r).range(ASTRO.stationHzFrac[0], ASTRO.stationHzFrac[1]);
+        const M0 = (host?.orbit ? sr : r).range(0, TAU);
+        const free = starSlot(aAU, sizeKm);
+        const orbit = free ? { ...free.orbit, M0 } : { aAU, e: 0, inclDeg: 0, w: 0, M0, periodS: periodS(aAU, hostMass) };
+        st = addBody({ ...common, parent: 0, orbitR: 0, a0: 0, w: TAU / orbit.periodS, orbit, layer: free?.slot.layer ?? 0 });
+        if (free) takeSlot(frameOf(0), id, free.slot, sizeKm);
       }
     }
     const s = site(st, 'station', st.name, t.econ, t.services, t.desc, faction);
@@ -135,18 +168,30 @@ export function realSystemDetail(sys: Sys): RealDetail {
     stationAt(outer, 'pirate', 'redwake');
   }
 
-  // ---- derelicts: at a planet's L4 / L5 point, or on a free circular orbit inside the planetary zone
+  // ---- derelicts: at a planet's L4 / L5 point, or on a free circular orbit inside the planetary zone (in a free slot)
   const nDer = r.chance(sys.danger * 0.7) ? r.int(1, 2) : 0;
-  const host = det.real.binary?.type === 'P' ? det.real.totalMass : det.real.stars[0].mass;
   const innerAU = planets.length ? Math.min(...planets.map(aOf)) : hz[0];
   for (let i = 0; i < nDer; i++) {
+    const id = `${sys.id}:w${i}`, sizeKm = between(sr, ASTRO.derelictSizeKm) / 2;
     const at = planets.length && r.chance(ASTRO.derelictLagrangeShare) ? r.pick(planets) : null;
-    const orbit = at?.orbit ? { ...at.orbit, M0: at.orbit.M0 + (r.chance(0.5) ? 1 : -1) * Math.PI / 3 }
-      : (() => { const aAU = Math.exp(r.range(Math.log(innerAU), Math.log(Math.max(innerAU * 1.01, det.real.bounds.planetaryAU)))); return { aAU, e: 0, inclDeg: 0, w: 0, M0: r.range(0, TAU), periodS: periodS(aAU, host) }; })();
-    addBody({ id: `${sys.id}:w${i}`, kind: 'derelict', sub: r.pick(['freighter', 'warship', 'probe', 'liner']), name: 'Derelict ' + makeName(r), realKind: 'derelict',
-      parent: 0, orbitR: 0, a0: 0, w: TAU / orbit.periodS, orbit, radius: 60, radiusKm: 60 / kmToGu(1), massE: 0, color: DERELICT_COLOR, faction: 'none',
-      res: {}, grav: 0, hot: false, ring: false, desc: 'A dead hull, tumbling slowly. No transponder.' });
+    const lead = at?.orbit ? lagrangeSlot(at, r.chance(0.5) ? 1 : -1) : null;
+    let orbit: Orbit, layer = 0;
+    if (at?.orbit && lead !== null) orbit = { ...at.orbit, M0: at.orbit.M0 + lead * Math.PI / 3 };
+    else {
+      const aAU = Math.exp(r.range(Math.log(innerAU), Math.log(Math.max(innerAU * 1.01, det.real.bounds.planetaryAU)))), M0 = r.range(0, TAU);
+      const free = starSlot(aAU, sizeKm);
+      orbit = free ? { ...free.orbit, M0 } : { aAU, e: 0, inclDeg: 0, w: 0, M0, periodS: periodS(aAU, hostMass) };
+      if (free) { layer = free.slot.layer; takeSlot(frameOf(0), id, free.slot, sizeKm); }
+    }
+    addBody({ id, kind: 'derelict', sub: r.pick(['freighter', 'warship', 'probe', 'liner']), name: 'Derelict ' + makeName(r), realKind: 'derelict',
+      parent: 0, orbitR: 0, a0: 0, w: TAU / orbit.periodS, orbit, radius: kmToGu(sizeKm), radiusKm: sizeKm, massE: 0, color: DERELICT_COLOR, faction: 'none',
+      res: {}, grav: 0, hot: false, ring: false, desc: 'A dead hull, tumbling slowly. No transponder.', layer });
   }
+
+  // Wild ground on sub-moons (ISL-147): one site each, from its own stream.
+  const subR = new RNG(hashStr(`isl147-subsites:${sys.seed}`));
+  for (const b of bodies) if (b.subMoon) site(b, 'wild', subR.pick(['Northern', 'Equatorial', 'Southern', 'Polar']) + ' ' + subR.pick(['Flats', 'Basin', 'Ridge', 'Scarp']),
+    'mining', SITE_SERVICES.wild, 'Unclaimed ground on a moon of a moon. Nobody will stop you digging.', 'none');
 
   // Minor groups hold some of the small settlements (hash of the site id, as on the legacy layout).
   const holders = sys.minors.filter(m => !FACTION[m].pirate);
