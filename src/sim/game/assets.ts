@@ -9,7 +9,7 @@ import { cargoKey, cargoM3, commodityM3, moduleKey, moduleM3, modulesM3, shipKey
 import { GALAXY_SEED } from '../../content/expand';
 import { RNG, clamp, hashStr } from '../../core/util';
 import { bus } from '../../core/events';
-import { securityOf } from './security';
+import { coverageOf } from './patrol';
 import { galaxySize, isFarRoute, isScaled, sampleRoute } from './galaxyScale';
 import { Site, allSites, findSite, galaxy, route, routeJumps, systemDetail } from './galaxy';
 import { P, addCargo, addCredits, cargoUsed, computeStats, installBlock, logLine, paxUsed, removeCargo, localPriceMul, unfitBlock } from './state';
@@ -490,8 +490,8 @@ export function releaseEscort(site: Site, wingId: string): Result {
 
 // ------------------------------------------------------------------ off-screen jobs on day ticks
 
-/** Average danger along a route (systems 0..1): 0 in the safest space, 1 in the worst, from the security status. */
-const laneDanger = (sys: number[]): number => sys.length ? sys.reduce((n, s) => n + (1 - securityOf(s)) / 2, 0) / sys.length : 0;
+/** Average danger along a route (systems 0..1): 0 in the best-patrolled space, 1 in the worst, from the patrol coverage. */
+const laneDanger = (sys: number[]): number => sys.length ? sys.reduce((n, s) => n + (1 - coverageOf(s)), 0) / sys.length : 0;
 
 /** Processes every ship job whose cycle finishes on or before `day`. Deterministic: a cycle's outcome depends only on the seed, the ship id, the day and the state it acts on. */
 export function jobsDay(day: number): void {

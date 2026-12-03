@@ -1,6 +1,6 @@
 // AI decisions: hull choice, destinations and target selection. Pure over plain data and an injected RNG.
 import { FACTION, MODULE, SHIPS, ShipDef } from '../../content/tables';
-import { SECURITY } from '../../content/data/security';
+import { PATROL } from '../../content/data/patrol';
 import { RNG, clamp } from '../../core/util';
 import type { Body } from './galaxy';
 import type { AIRole, Combatant } from './types';
@@ -37,10 +37,10 @@ export function combatStrength(def: ShipDef, mods: readonly string[]): number {
   return off + dfn;
 }
 
-/** What a pirate may be, given the system's security band (0 high, 1 low, 2 null) and the player's combat strength. */
+/** What a pirate may be, given the system's patrol-coverage band (0 Patrolled, 1 Frontier, 2 Lawless) and the player's combat strength. */
 export interface PirateGrade { tier: number; maxSize: number; maxCost: number; group: number; groupMin: number }
 export function pirateGrade(strength: number, band: number): PirateGrade {
-  const S = SECURITY;
+  const S = PATROL;
   const tier = clamp(1 + Math.floor(strength / S.tierStep), 1, S.tierCap[band]);
   const sizeByStrength = 1 + S.sizeSteps.filter(x => strength >= x).length;
   return {

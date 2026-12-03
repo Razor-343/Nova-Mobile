@@ -49,6 +49,8 @@ export interface GalaxyDiff {
   strength: Record<string, number>;   // `${sysId}|${faction}` -> control 0..100 (see living.controlKey)
   destroyed: string[];                // ids of stations that no longer exist
   outposts: { sys: number; body: string; kind: string }[];
+  /** Patrol-coverage drift per system in points (ISL-197, see patrol.ts); optional, absent on saves from before it. */
+  patrol?: Record<string, number>;
 }
 export const emptyDiff = (): GalaxyDiff => ({ owner: {}, strength: {}, destroyed: [], outposts: [] });
 

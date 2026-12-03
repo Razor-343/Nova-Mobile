@@ -6,7 +6,7 @@ from separate random numbers.
 
 ```
 galactic position → stellar population (age, metallicity) → star and system architecture → resources and habitability
-  → settlement history → factions and tech level → economy and prices → security, missions and hazards
+  → settlement history → factions and tech level → economy and prices → patrol coverage, missions and hazards
                         ↘ space weather (flares, CMEs, belts, ion storms, cosmic rays) feeds sensors, shields, drives, crew, mining
 ```
 
@@ -28,7 +28,7 @@ Summary of the current code, by link. The detail is in each link's section below
 | 4 | Settlement history | None | Whole link |
 | 5 | Factions and tech level | Nearest-capital rule and tech formula (`galaxy.ts:167-177`) | Settlement age and trade connectivity as inputs |
 | 6 | Economy and prices | `undisturbedPrice` (`galaxy.ts:493`), `DEPTH`, `EVENTS`, `WAR`, `sectorMood` | Ore mix and tech do not feed prices; no link from links 3 or 4 |
-| 7 | Security, missions, hazards | `securityOf` (`security.ts:14`), danger (`galaxy.ts:172-184`), void storm (`exploration.ts:222`) | Missions do not read hazards; no space weather except the void storm |
+| 7 | Patrol coverage, missions, hazards | `coverageOf` (`patrol.ts`), danger (`galaxy.ts:172-184`), void storm (`exploration.ts:222`) | Missions do not read hazards; no space weather except the void storm |
 | SW | Space weather | Void storm only, gate region, shield drain (`exploration.ts:222-228`, `endgame.ts:129`) | Flares, CMEs, radiation belts, ion storms, cosmic-ray density, dose, sensor noise |
 
 Two layout facts affect every link: the legacy layout (`src/sim/game/layout.ts`, default for saves without a `layout` field)
@@ -128,17 +128,16 @@ Any E4 work must pick one source of truth per layout or retire the legacy path.
 - **Code today:** the price pipeline above. The `undisturbedPrice` path reads the site's econ type, its hash, the sector mood
   and `worldPriceFactor` (`market.ts:50`). It does not read the ore mix (`res`) or `tech`.
 
-## Link 7: Security, missions and hazards
+## Link 7: Patrol coverage, missions and hazards
 
-- **Inputs:** faction, danger, capital flag, space weather (for missions and hazards).
-- **Outputs:** security (−1.0 to 1.0), band, encounter rates, mission hazards.
-- **Formula (`security.ts:14-23`, tuned in `src/content/data/security.ts`):** lawful `1 − danger · 1.7`; capitals at least 0.9;
-  pirate systems near `pirateBase − danger · pirateSlope`; unclaimed `min(nullBase, nullBase − (danger − 0.4) · nullSlope)`.
-  Bands: high ≥ 0.5, low ≥ 0.1, null below (`docs/security.md`). Encounter rates by security are in `docs/security.md`.
-- **Real anchor:** none for security. Encounter rates are FICTION calibrated by `tests/world/encounters.sim.test.ts`.
+- **Inputs:** faction, danger (distance to core worlds and the front), tech (stations), capital flag, galaxy-diff drift, space weather (for missions and hazards).
+- **Outputs:** patrol coverage (0-100%), band, encounter rates, mission hazards.
+- **Formula (`patrol.ts`, tuned in `src/content/data/patrol.ts`):** base from the owner, danger, tech and naval bases, plus a saved
+  drift of at most 15 points. Bands: Patrolled ≥ 60%, Frontier ≥ 25%, Lawless below (`docs/patrol-coverage.md`).
+- **Real anchor:** none for patrol coverage. Encounter rates are FICTION calibrated by `tests/world/encounters.sim.test.ts`.
 - **Missions:** six random contract types today (`src/sim/game/missions.ts`). E5 requires about 40 archetypes, each reading the
   world model for location, complications and hazards (ISL-144).
-- **Code today:** `securityOf` is the only security source; danger drives it. Nothing else reads space weather.
+- **Code today:** `coverageOf` is the only patrol-coverage source; danger drives it. Nothing else reads space weather.
 - **Missing:** hazards in missions and encounter rates from space weather.
 
 ## Space weather
@@ -171,10 +170,10 @@ These are proposals. Nothing below exists in code yet.
 
 1. **One read path.** A world-model module (proposed `src/sim/world/worldModel.ts`) exposes pure functions of
    `(galaxySeed, path, day)`, where `path` is `galaxy/sector/system/body/site`. Return values: `WorldState` for each level
-   (position, population, architecture, resources, history, tech, economy, security, hazards). Results are cached, as in
+   (position, population, architecture, resources, history, tech, economy, patrol coverage, hazards). Results are cached, as in
    `galaxy()` and `realSystem()`.
 2. **Generators read only through that path.** ISL-144 generators take `WorldState` and their own seeded RNG streams. No generator
-   draws a new base random number for a property that the world model already owns (`tech`, `danger`, `security`, `[Fe/H]`,
+   draws a new base random number for a property that the world model already owns (`tech`, `danger`, `coverage`, `[Fe/H]`,
    `age`, space weather).
 3. **Gate count and orientation (ISL-145).** Gate count `n = clamp(round(f(M) · g(age)), 0, 6)` with `M` and `age` from link 2.
    Gate bearing is the galactic bearing to the destination (`galaxy.ts` link lists), projected into the system frame at the

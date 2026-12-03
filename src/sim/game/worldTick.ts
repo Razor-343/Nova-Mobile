@@ -13,7 +13,8 @@ import { crewDay, jobsDay, storageDay } from './assets';
 import { basesDay } from './bases';
 import { gatesDay } from './gateways';
 import { settleJobs } from './jobs';
-import { warDay, warBulletin, applyWarEffort, claimants } from './war';
+import { warDay, warBulletin, applyWarEffort, claimants, contestedSystems, controlOf, systemOwner } from './war';
+import { patrolDay, onShipLost } from './patrol';
 import { eventsDay } from './worldEvents';
 import { pruneDepth } from './market';
 import { commitCrime, decayBounties, legalStatus, valueOfSize } from './law';
@@ -70,6 +71,7 @@ export function summarySkip(first: number, last: number): void {
 function tickDay(day: number): void {
   warDay(day);
   eventsDay(day);
+  patrolDay(day, contestedSystems().keys(), id => controlOf(id, systemOwner(id)));
   if (day % 7 === 0) warBulletin(day);
   payWages(day);
   crewDay(day);
@@ -118,7 +120,7 @@ function onArrive(sysId: number): void {
 /** Subscribes the world's bus handlers (player kills -> war and law, arrivals -> tick, docking and arrival -> codex). Returns the unsubscribe function. */
 export function registerWorldHandlers(): () => void {
   const offs = [
-    bus.on('shipDestroyed', e => { if (e.byPlayer) onPlayerKill(e.faction, e.size); }),
+    bus.on('shipDestroyed', e => { if (e.byPlayer) onPlayerKill(e.faction, e.size); if (P) onShipLost(P.sys, e.faction); }),
     bus.on('jumpArrived', e => onArrive(e.systemId)),
     registerCodexHandlers(),
     registerEndgameHandlers(), // ISL-60: hulls flown
