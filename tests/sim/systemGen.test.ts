@@ -38,9 +38,9 @@ describe('determinism and ids (D5)', () => {
     const round = (_: string, v: unknown) => typeof v === 'number' && Number.isFinite(v) ? Number(v.toPrecision(9)) : v;
     expect(createHash('sha256').update(JSON.stringify(all, round)).digest('hex')).toBe('d7c1d062364ade5a943e520293f5ee29994228d6e08e3bbdde6c1bbcbb344357');
   });
-  it('pins the legacy layout old saves use (AC7). ISL-61 changes legacy mission sites, so this is re-pinned on the rebase; ISL-197 re-pinned: border naval bases now come from a seeded hash', () => {
+  it('pins the legacy layout old saves use (AC7). ISL-61 changes legacy mission sites, so this is re-pinned on the rebase', () => {
     const legacy = galaxy().map(s => { const d = systemDetail(s.id); return [s.id, s.name, s.seed, d.extent, d.bodies.map(b => [b.id, b.kind, b.sub, b.orbitR, b.a0, b.radius, b.sites.map(x => x.id)])]; });
-    expect(createHash('sha256').update(JSON.stringify(legacy)).digest('hex')).toBe('3068ba6abcb316aafde9136c1356d2668ac73d4fd96ef5c253dda0ea80f059e5');
+    expect(createHash('sha256').update(JSON.stringify(legacy)).digest('hex')).toBe('5cfc89b37ee8d84cba8cdb248dfeeb1037c407f0edb7d2acd8fa825e51024b27');
   });
   it('generating real systems does not touch the legacy layout old saves use', () => {
     const before = JSON.stringify(galaxy().slice(0, 20).map(s => systemDetail(s.id).bodies.map(b => [b.id, b.kind, b.orbitR, b.sites.map(x => x.id)])));

@@ -7,6 +7,7 @@ import { galaxy } from '../../src/sim/game/galaxy';
 import { coverageOf, bandOf, bandOfSystem, curveAt, ambushChanceOf, preplacedMeanOf, coverageText, baseCoveragePoints, driftOf, nudgeCoverage, onShipLost, patrolDay } from '../../src/sim/game/patrol';
 import { hasNavalBase, fixedStationCount } from '../../src/sim/game/infrastructure';
 import { systemDetail } from '../../src/sim/game/galaxy';
+import { setLayout } from '../../src/sim/game/layout';
 import { combatStrength, pirateGrade } from '../../src/sim/game/ai';
 import { SHIP } from '../../src/content/tables';
 
@@ -125,6 +126,18 @@ describe('patrol infrastructure matches the generated stations (ISL-197 review)'
       expect(fixed, s.name).toBe(fixedStationCount(s));
     }
     expect(navals).toBeGreaterThan(5);
+  });
+  it('the real layout reports its own generated naval bases, and the legacy answer is kept apart (site ids stay as saved)', () => {
+    const ids = galaxy().slice(0, 60).map(s => s.id);
+    const read = () => ids.map(id => systemDetail(id).bodies.some(b => b.kind === 'station' && b.sub === 'military' && !FACTION[b.faction]?.pirate));
+    const legacy = ids.map(id => hasNavalBase(galaxy()[id]));
+    setLayout('real');
+    try {
+      const real = read();
+      expect(ids.map(id => hasNavalBase(galaxy()[id]))).toEqual(real);
+    } finally { setLayout('legacy'); }
+    expect(ids.map(id => hasNavalBase(galaxy()[id]))).toEqual(legacy);
+    expect(legacy).toEqual(read());
   });
   it('a naval base and a base next door raise the base coverage', () => {
     const lawful = galaxy().filter(s => !s.capital && FACTION[s.faction] && !FACTION[s.faction].pirate && s.faction !== 'none' && s.tech >= 3);
