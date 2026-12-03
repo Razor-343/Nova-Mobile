@@ -201,7 +201,7 @@ export function dockBlock(b: Body): string { const s = b.sites[0]; return b.kind
  *  `arrive`: the full landing (customs, arrival news, deliveries); false when the player is already docked and just walked to another counter. */
 export function openSiteTab(b: Body, tabName: string, arrive: boolean): boolean {
   const s = b.sites[0]; if (b.kind !== 'station' || !s || dockBlock(b)) return false;
-  body = b; if (arrive) land(s, tabName); else { site = s; tab = tabName; msgs = []; open(siteScreen, siteAfter); }
+  body = b; if (arrive) land(s, tabName); else { site = s; dockedAt = s; tab = tabName; msgs = []; open(siteScreen, siteAfter); }
   return true;
 }
 
@@ -290,6 +290,9 @@ acts.land = (id: string) => {
 /** The station the ship is docked at (null in flight); the inventory windows use it for their location rules. */
 let dockedAt: Site | null = null;
 setInvDocked(() => dockedAt);
+/** Walking out of the station interior to the flight view: the ship is no longer docked for the inventory rules. */
+export const dockedSite = (): Site | null => dockedAt;
+export function leaveDock() { dockedAt = null; closeInv(); }
 function land(s: Site, startTab = 'overview') {
   site = s; dockedAt = s; tab = startTab; msgs = [];
   const p = app.world.player; p.vx = p.vz = 0; app.world.refuel();
@@ -332,9 +335,10 @@ function siteAfter() { if (tab === 'shipyard') syncTurntable(yardPreview, site);
 let yardPreview: ShipDef | null = null;
 acts.tab = t => { tab = t; msgs = []; refresh(true); };
 acts.depart = () => {
-  const st = stats(); // dockedAt clears only once the ship really leaves (below)
+  const st = stats(); // dockedAt clears only once the ship really leaves (below); Depart from an interior counter returns to the docked interior
   if (st.powerFree < 0) { msgs = ['Reactor output is below demand. Remove a module or add power before launch.']; return; }
-  save(); disposeTurntable(); dockedAt = null; closeInv();
+  save(); disposeTurntable(); closeInv();
+  if (!document.body.classList.contains('interior')) leaveDock();
   if (chase) { app.world.arena.summonPolice(chase); chase = ''; app.toast('Police are on your tail'); }
   if (body.kind === 'station') close(); else { msgs = []; open(orbitScreen); }
 };

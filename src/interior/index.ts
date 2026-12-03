@@ -6,7 +6,7 @@ import type { World } from '../render/scene';
 import { estimateGpuBytes } from '../render/dispose';
 import { P } from '../sim/game/state';
 import { t } from '../core/i18n';
-import { dockBlock, isOpen, openSiteTab } from '../ui/panels';
+import { dockBlock, isOpen, leaveDock, openSiteTab } from '../ui/panels';
 import type { Body } from '../sim/game/galaxy';
 import { inputOfShip } from './generate';
 import { InteriorView } from './view';
@@ -80,6 +80,7 @@ export function useNearest(): boolean {
 
 export function exitInterior(): void {
   if (!view) return;
+  if (station) leaveDock(); // back to flight: the ship is no longer docked
   controls?.dispose(); controls = null; overlay?.remove(); overlay = null; hudLabel = null; actBtn = noteEl = null; station = null;
   view.dispose(); view = null; if (world) releaseFlightInput(world.input); world?.resize(); world = null; document.body.classList.remove('interior');
 }

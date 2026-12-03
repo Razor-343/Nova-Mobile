@@ -10,7 +10,7 @@ import { formatReal, realMs } from './sim/clock';
 import { loadBest, save, initSaves } from './save/store';
 import { t } from './core/i18n';
 import { initQuality } from './core/quality';
-import { initPanels, titleScreen, deathScreen, isOpen, openHail, openBoarding, pumpInterstellar } from './ui/panels';
+import { initPanels, titleScreen, deathScreen, isOpen, dockedSite, openHail, openBoarding, pumpInterstellar } from './ui/panels';
 import { interstellarActive } from './ui/interstellarPanel';
 import { takeEncounter } from './sim/game/arenaBoarding';
 import { pollRivalHail } from './ui/rivalHail';
@@ -81,7 +81,7 @@ app.startGame = async (name: string | null, skipTutorial = false, size: number =
   const stop = () => { stopped = true; document.documentElement.classList.add('stopped'); stopLayout(); const r = world.renderer; r.dispose(); r.forceContextLoss(); };
   // Background tabs get no animation frames; save when the app is hidden so progress survives.
   document.addEventListener('visibilitychange', () => { if (document.hidden && !isOpen()) save(); });
-  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop, interior: { enter: (target?: 'ship' | 'station') => enterInterior(world, target), enterSpec: (i: StationInput) => enterStationSpec(world, i), use: useNearest, exit: exitInterior, view: interiorView, stats: interiorStats, block: () => interiorBlock(world), stationBlock: () => stationBlock(world) }, plotRoute, extendRoute, routeFull: (a: number, b: number) => isScaled(galaxySize()) ? routeScaled(a, b) : route(a, b) }; // debug handle, dev server only
+  if (import.meta.env.DEV) (window as any).__game = { world, P: () => P, galaxy, systemDetail, route, generatedSectors, syncWorld, stop, dockedSite: () => dockedSite()?.id ?? null, interior: { enter: (target?: 'ship' | 'station') => enterInterior(world, target), enterSpec: (i: StationInput) => enterStationSpec(world, i), use: useNearest, exit: exitInterior, view: interiorView, stats: interiorStats, block: () => interiorBlock(world), stationBlock: () => stationBlock(world) }, plotRoute, extendRoute, routeFull: (a: number, b: number) => isScaled(galaxySize()) ? routeScaled(a, b) : route(a, b) }; // debug handle, dev server only
 };
 
 // Quality tier: the player's stored choice, else a hint from the device. Must be set before the renderer is created.
