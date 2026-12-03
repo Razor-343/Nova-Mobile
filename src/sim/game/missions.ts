@@ -11,10 +11,11 @@ import { applyWarEffort, atWar, claimants, systemOwner } from './war';
 import { syncWorld } from './worldTick';
 import { campaignArrive } from './campaign';
 import { gameDay } from '../clock';
-import { genBoard, genFollowUps, genDock, needsScanner, nearbySystems, finishGen, genAcceptBlock } from './missionGen';
+import { genBoard, genFollowUps, genDock, needsScanner, nearbySystems, finishGen, genPay, genAcceptBlock } from './missionGen';
 
-/** Ceiling on any one contract's reward (ISL-139): under 3x the starter ship's resale value, so a heavy hull's bounty cannot run away. */
-export const REWARD_CEILING = 40000;
+import { REWARD_CEILING } from '../../content/data/missionGen';
+/** Ceiling on any one contract's payout (ISL-139, ISL-199): under 3x the starter ship's resale value, so a heavy hull's bounty cannot run away. Applies to credits awarded, after perks and twists. */
+export { REWARD_CEILING };
 
 export function offers(site: Site): Mission[] {
   const epoch = Math.floor(gameDay() / 4);
@@ -92,7 +93,7 @@ function factionContracts(site: Site, epoch: number, ports: { id: number; jumps:
 /** The perk multiplier each mission type's pay uses. */
 const PAY_FX: Record<Exclude<Mission['type'], 'gen'>, keyof PerkFx> = { delivery: 'deliveryPay', smuggle: 'deliveryPay', passenger: 'paxPay', bounty: 'bounty', mining: 'miningPay', survey: 'surveyPay' };
 /** What mission `m` pays on completion after the player's perks (UI: show this rather than `m.reward`). */
-export function missionPay(m: Mission): number { return Math.round(m.reward * (perkFx(P)[m.gen ? m.gen.fx : PAY_FX[m.type as Exclude<Mission['type'], 'gen'>]] as number)); }
+export function missionPay(m: Mission): number { return m.gen ? genPay(m) : Math.min(REWARD_CEILING, Math.round(m.reward * (perkFx(P)[PAY_FX[m.type as Exclude<Mission['type'], 'gen'>]] as number))); }
 
 /**
  * Faction-war contracts (8.4) from a lawful site whose faction fights in a contested system within three jumps. Drawn
