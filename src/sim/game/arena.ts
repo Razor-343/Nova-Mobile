@@ -24,9 +24,13 @@ import { isHostile, canHit, resolveDamage, reactToHit, damageMul } from './comba
 import { addXp, perkFx } from '../progression';
 import { XP, REP_HOSTILE_MAX } from '../../content/data/progression';
 import { pickHull, pickDestination, acquireTarget, combatStrength, pirateGrade, PirateGrade } from './ai';
-import { securityOf, bandOf, BAND_INDEX, ambushChanceOf, preplacedMeanOf } from './security';
-import { SECURITY } from '../../content/data/security';
+import { coverageOf, bandOf, BAND_INDEX, BAND_LABEL, coverageText, nudgeCoverage, ambushChanceOf, preplacedMeanOf } from './patrol';
+import { PATROL } from '../../content/data/patrol';
 import { nextHop as routeNextHop, jumpLimitFor } from './navigation';
+import { GATE_CAPTURE_GU, GATE_FRAME_GU, arrivalPoint, gatesOf, type SysGate } from './jumpGates';
+import { JUMPGATE } from '../../content/data/jumpgates';
+import { DriveBubble, DriveSpool, type DriveCtx } from './arenaDrive';
+import type { Zone } from './interstellar';
 import { Body, FlightInput, ThrusterSpec } from '../body';
 import { bodyDeltaV, deltaV } from '../flight';
 import { SimWorld } from '../world';
@@ -229,7 +233,13 @@ export class Arena {
   real: RealSpace | null = null;
   /** This step's cruise displacement of the player (gu), applied after physics. */
   private cruiseMove: [number, number] | null = null;
-  context: { label: string; kind: 'body' | 'jump' | 'board' | 'contact' | ''; body?: SysBody; ship?: SimShip; contact?: string; hint?: string } = { label: '', kind: '' };
+  context: { label: string; kind: 'body' | 'jump' | 'board' | 'contact' | 'drive' | ''; body?: SysBody; ship?: SimShip; contact?: string; hint?: string } = { label: '', kind: '' };
+  /** ISL-145: the system's Antecedent gates (jumpGates.ts), placed relative to the star. Jumps to other systems only happen by flying into one. */
+  gates: SysGate[] = [];
+  /** ISL-145: the flown interstellar drive (arenaDrive.ts): its target and spool, and the bubble the ship flies in during transit. */
+  readonly drive = new DriveSpool();
+  readonly bubble = new DriveBubble();
+  private gateToast = -99; private gateNav: SysBody | null = null; private inBubble = false;
   /** ISL-62: the long-range sensor picture (addendum C1). Rules in sensors.ts; the arena only feeds it objects and steps it. */
   readonly sensors = new SensorSuite();
   /** Wrecks left by ships destroyed in this system visit: cold objects, found with a ping. */
@@ -247,7 +257,7 @@ export class Arena {
   /** First detections per observer and sensor (A5 beat 1), oldest dropped past MAX_SENSOR_EVENTS. */
   sensorEvents: SensorEvent[] = [];
   combatStats: ArenaCombatStats = newCombatStats();
-  private nextId = 1; private roidSeq = 0; private spawnT = 4; private ambushT: number = SECURITY.graceS; private sinceArrival = 0;
+  private nextId = 1; private roidSeq = 0; private spawnT = 4; private ambushT: number = PATROL.graceS; private sinceArrival = 0;
   private fullToast = 0; private heatToast = 0; private roidHitT = 0; private stepNo = 0; private beamMining = false; private lastCruise = false; private jumpWasEngaged = false; private tractoring = false;
   private readonly entities = new Map<number, SimShip | SimRoid>();
   private readonly missileById = new Map<number, ArenaMissile>();
@@ -274,8 +284,9 @@ export class Arena {
 
   // ------------------------------------------------------------ loading
 
-  load(sysId: number, from = -1): void {
-    this.det = systemDetail(sysId);
+  /** `via` says how the ship arrives from `from`: through the gate that links back (the default when one does) or by the interstellar drive. */
+  load(sysId: number, from = -1, via?: 'gate' | 'drive'): void {
+    this.det = systemDetail(sysId); this.gates = gatesOf(this.det); this.gateNav = null; this.drive.stop();
     const det = this.det, sys = det.sys;
     this.real = isReal() ? new RealSpace(det as RealDetail) : null;
     if (this.real) this.real.place(galaxyNow()); else updateOrbits(det, P.clock);
@@ -299,19 +310,21 @@ export class Arena {
       const fb = det.bodies[this.real.frame]; p.x = fb.x + P.pos.x; p.z = fb.z + P.pos.z;
     } else if (P.pos && from < 0) { p.x = P.pos.x; p.z = P.pos.z; }
     else {
-      // Arrive on the side of the system facing where we came from.
-      const g = galaxy(); const a = from >= 0 ? Math.atan2(g[from].y - sys.y, g[from].x - sys.x) : this.rng.range(0, TAU);
-      const d = this.jumpLimit() + 600;
-      p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; p.rot = a + Math.PI; p.vx = Math.cos(p.rot) * st.speed; p.vz = Math.sin(p.rot) * st.speed;
+      // Arrive on the side of the system facing where we came from: inside the ring of the gate that links back (ISL-145), or at the
+      // system's edge past the habitable zone after the interstellar drive. A new game with no origin starts at the edge too.
+      const g = galaxy(), star = det.bodies[0];
+      const ap = from >= 0 && g[from] ? arrivalPoint(det, g[from], (via ?? (sys.links.includes(from) ? 'gate' : 'drive')) === 'gate')
+        : arrivalPoint(det, { x: sys.x + Math.cos(this.rng.range(0, TAU)), y: sys.y + Math.sin(this.rng.range(0, TAU)) }, false);
+      p.x = star.x + ap.x; p.z = star.z + ap.z; p.rot = ap.rot; p.vx = Math.cos(p.rot) * st.speed; p.vz = Math.sin(p.rot) * st.speed;
     }
-    if (this.real) { this.real.updateFrame(p.x, p.z); this.real.place(galaxyNow()); this.shiftAll(-p.x, -p.z); }
+    if (this.real) { this.real.updateFrame(p.x, p.z, this.gateFrame(p.x, p.z)); this.real.place(galaxyNow()); this.shiftAll(-p.x, -p.z); }
     this.spawnWingmen();
     spawnStory(this); // first: required campaign ships must not lose their slots to ambient traffic
     this.populate();
     this.spawnLaw();
     this.spawnMissionTargets();
-    this.spawnT = 4; this.ambushT = SECURITY.graceS; this.sinceArrival = 0;
-    if (from >= 0) { const sec = securityOf(sys.id), b = bandOf(sec); this.on.toast(`${b === 'high' ? 'High' : b === 'low' ? 'Low' : 'Null'}-security space: ${sec.toFixed(1)}`); }
+    this.spawnT = 4; this.ambushT = PATROL.graceS; this.sinceArrival = 0;
+    if (from >= 0) { const sec = coverageOf(sys.id), b = bandOf(sec); this.on.toast(`${BAND_LABEL[b]} space: ${coverageText(sec)} patrol coverage`); }
     this.sensors.reset(); this.wrecks = []; this.wreckN = 0; this.navContact = null; this.wp = null; this.senseNow();
     setContactDistance(id => { const o = gatherObjects(this).find(x => x.contactId === id); return o ? Math.hypot(o.x - this.player.x, o.z - this.player.z) : null; });
   }
@@ -441,6 +454,50 @@ export class Arena {
   /** Distance from the primary star (gu). The legacy layout keeps the star at the origin; the real one moves it with the frame. */
   starDist(x: number, z: number): number { const s = this.det.bodies[0]; return Math.hypot(x - s.x, z - s.z); }
 
+  // ------------------------------------------------------------ gates and the interstellar drive (ISL-145)
+
+  /** Where a gate stands in the arena now (it keeps its place relative to the star, which the real layout's frame moves). */
+  gatePos(g: SysGate): { x: number; z: number } { const s = this.det.bodies[0]; return { x: s.x + g.ox, z: s.z + g.oz }; }
+  /** The gate that leads to system `to`, if this system links to it. */
+  gateTo(to: number): SysGate | null { return this.gates.find(g => g.to === to) ?? null; }
+  /** A body the autopilot can fly to: the gate's centre (radius 0, so it flies on into the capture range rather than stopping short). */
+  gateBody(g: SysGate): SysBody {
+    const b = this.gateNav?.id === g.id ? this.gateNav : (this.gateNav = { id: g.id, idx: -1, sysId: this.det.sys.id, kind: 'planet', sub: 'gate', name: g.name, parent: -1, orbitR: 0, a0: g.bearing, w: 0, radius: 0,
+      x: 0, z: 0, sites: [], faction: 'none', seed: 0, color: 0x9fd8ff, res: {}, grav: 0, hot: false, ring: false, desc: '' });
+    const at = this.gatePos(g); b.x = at.x; b.z = at.z; return b;
+  }
+  /** True while the ship is in the drive bubble (a flown supercruise under way, ISL-145). */
+  inTransit(): boolean { return !!P.trip && P.trip.mode === 'supercruise'; }
+  /** The zone of space the ship is in (interstellar.ts), for the drive's quote. */
+  zoneAt(x: number, z: number): Zone { return this.real ? this.real.zoneAt(x, z) : this.starDist(x, z) > this.jumpLimit() ? 'oort' : 'planetary'; }
+  driveCtx(): DriveCtx {
+    const p = this.player, s = this.det.bodies[0];
+    return { det: P.deep ? null : this.det, bodies: this.det.bodies, x: p.x, z: p.z, rot: p.rot, star: { x: s.x, z: s.z }, thermal: p.combat.thermal, zone: P.deep ? 'interstellar' : this.zoneAt(p.x, p.z) };
+  }
+  /** The pilot's DRIVE command: start (or cancel) the spool toward the drive target. Returns the message to show. */
+  engageDrive(): string {
+    const r = this.drive.engage(this.driveCtx());
+    if (r.ok) { this.autopilot = false; this.cruise = false; this.real?.stop(); bus.emit('jumpStart', {}); }
+    return r.msg;
+  }
+  /** Passes into a gate the ship has flown into: the gate opens and the jump runs as before (fuel at the far side). */
+  private enterGate(g: SysGate): void {
+    if (P.fuel < this.jumpCost()) { if (P.clock - this.gateToast > 4) { this.gateToast = P.clock; this.on.toast(`Not enough fuel to pass the ${g.name}`); } return; }
+    bus.emit('jumpStart', {}); this.jumpWasEngaged = false;
+    this.jumpTo = g.to; this.jumping = JUMPGATE.openS; this.autopilot = false; this.cruise = false; this.real?.stop(); this.drive.stop();
+    this.on.toast(`Entering the ${g.name}`);
+  }
+  /** The frame to hold at (x, z): the star (body 0, which the gates stand on) within GATE_FRAME_GU of a gate, else -1 (the nearest body). */
+  private gateFrame(x: number, z: number): number {
+    for (const g of this.gates) { const at = this.gatePos(g); if ((at.x - x) ** 2 + (at.z - z) ** 2 < GATE_FRAME_GU * GATE_FRAME_GU) return 0; }
+    return -1;
+  }
+  /** The gate whose capture range holds (x, z), if any. */
+  private gateAt(x: number, z: number): SysGate | null {
+    for (const g of this.gates) { const at = this.gatePos(g); if ((at.x - x) ** 2 + (at.z - z) ** 2 < GATE_CAPTURE_GU * GATE_CAPTURE_GU) return g; }
+    return null;
+  }
+
   // ------------------------------------------------------------ NPC population
 
   spawn(role: AIRole, faction: string, x: number, z: number, hull?: ShipDef): SimShip {
@@ -448,11 +505,11 @@ export class Arena {
     const grade = role === 'pirate' ? this.pirateGrade() : null;
     const def = hull || pickHull(faction, role, grade ? grade.maxSize : 3, shipValue(), this.rng, grade?.maxCost);
     // Ambient and ambush pirates are graded against the player's fit; scripted hulls keep the band's old tier.
-    const tier = !grade ? sys.tech : hull ? Math.max(1, Math.ceil((1 - securityOf(sys.id)) * 1.5)) : grade.tier;
+    const tier = !grade ? sys.tech : hull ? Math.max(1, Math.ceil((1 - coverageOf(sys.id)) * 3)) : grade.tier;
     const mods = autoFit(def, Math.max(1, Math.min(3, tier)), this.rng.int(1, 1e9), { gunsOnly: !!grade && !hull && grade.tier <= 1 });
     const armour = grade && !hull ? this.gradedArmour(def, mods, grade.tier) : undefined;
     const f = FACTION[faction];
-    const shown = grade && !hull ? { ...def, hull: Math.round(def.hull * (SECURITY.hullScale[tier - 1] ?? 1)) } : def; // graded pirates: structure scales with the tier
+    const shown = grade && !hull ? { ...def, hull: Math.round(def.hull * (PATROL.hullScale[tier - 1] ?? 1)) } : def; // graded pirates: structure scales with the tier
     const s = this.makeShip(shown, mods, faction, `${f.short} ${def.name}`, { role, state: 'travel', tgt: null, dest: null, think: this.rng.next(), leaveA: this.rng.range(0, TAU) }, undefined, { armour });
     s.x = x; s.z = z; s.rot = this.rng.range(0, TAU);
     if (f.pirate) s.bounty = Math.round(def.cost * 0.04 + 300);
@@ -462,17 +519,17 @@ export class Arena {
 
   /** Hull size, module tier, cost ceiling and group size pirates here may have: the band's cap, scaled to what the player flies. */
   private pirateGrade(): PirateGrade {
-    return pirateGrade(combatStrength(SHIP[P.ship], P.mods), BAND_INDEX[bandOf(securityOf(this.det.sys.id))]);
+    return pirateGrade(combatStrength(SHIP[P.ship], P.mods), BAND_INDEX[bandOf(coverageOf(this.det.sys.id))]);
   }
   /** Plating of a graded pirate: thinner (and plain steel at tier 1) the weaker the player's ship, so a starter's guns can hurt it. */
   private gradedArmour(def: ShipDef, mods: string[], tier: number): ArmourSpec {
-    const a = armourFor(def, mods, computeStats(def, mods)), k = SECURITY.armourScale[tier - 1] ?? 1;
+    const a = armourFor(def, mods, computeStats(def, mods)), k = PATROL.armourScale[tier - 1] ?? 1;
     const t = a.thicknessMm as readonly number[];
     return { ...a, slopeDeg: tier <= 1 ? 0 : a.slopeDeg, material: tier <= 1 ? 'steel' : a.material, thicknessMm: [t[0] * k, t[1] * k, t[2] * k, t[3] * k] };
   }
   /** Pushes a spawn point out of weapons range of the player's arrival point (nothing hostile is pre-placed on top of you). */
   private clearOfArrival(x: number, z: number): [number, number] {
-    const p = this.player, R = SECURITY.arrivalClearance; let dx = x - p.x, dz = z - p.z; const d = Math.hypot(dx, dz);
+    const p = this.player, R = PATROL.arrivalClearance; let dx = x - p.x, dz = z - p.z; const d = Math.hypot(dx, dz);
     if (d >= R) return [x, z];
     if (d < 1) { dx = 1; dz = 0; } else { dx /= d; dz /= d; }
     return [p.x + dx * R, p.z + dz * R];
@@ -510,14 +567,14 @@ export class Arena {
     if (f !== 'none' && !pirateSys) {
       const nT = Math.max(1, Math.round((3 + sys.tech + (sys.capital ? 4 : 0)) * (isScaled(galaxySize()) ? 0.4 + 1.2 * sectorTraffic(moodSector(sys.id), gameDay()) : 1)));
       for (let i = 0; i < nT; i++) { const [x, z] = near(r.pick(bodies)); spawn('trader', r.chance(0.7) ? f : r.pick(['independent', 'combine', 'drift']), x, z); }
-      const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (securityOf(sys.id) < SECURITY.extraPatrolBelow ? 1 : 0));
+      const nP = Math.round(sys.tech * 0.6 + (sys.capital ? 3 : 0) + (coverageOf(sys.id) < PATROL.extraPatrolBelow ? 1 : 0));
       for (let i = 0; i < nP; i++) { const [x, z] = near(r.pick(bodies)); spawn('patrol', f, x, z); }
       const fields = bodies.filter(b => b.kind === 'field' && !this.real);
       for (let i = 0; i < Math.min(3, fields.length); i++) { const [x, z] = near(r.pick(fields)); spawn('miner', r.chance(0.5) ? f : 'drift', x, z); }
     }
-    const mean = preplacedMeanOf(sys.id), sec = securityOf(sys.id);
+    const mean = preplacedMeanOf(sys.id), sec = coverageOf(sys.id);
     const nPir = pirateSys ? r.int(5, 8) : Math.floor(mean) + (r.chance(mean - Math.floor(mean)) ? 1 : 0);
-    const pf = pirateSys ? f : sec < -0.4 && r.chance(0.3) ? 'ashen' : 'redwake';
+    const pf = pirateSys ? f : sec < PATROL.ashenPreplacedBelow && r.chance(0.3) ? 'ashen' : 'redwake';
     for (let i = 0; i < nPir; i++) { const [nx, nz] = near(r.pick(bodies)); const [x, z] = this.clearOfArrival(nx, nz); spawn('pirate', pf, x, z); }
     // Border wars: enemy raiders show up next to hostile territory.
     const g = galaxy(); const fe = FACTION[f];
@@ -620,6 +677,14 @@ export class Arena {
 
   /** One fixed step. */
   step(dt: number = SIM_DT): void {
+    if (this.inTransit()) {
+      // In the drive bubble (ISL-145): the system left behind stands still; the ship flies the bubble while the trip runs on the galaxy clock.
+      P.clock += dt; if (!this.inBubble) { this.inBubble = true; this.bubble.reset(this.player.rot); }
+      this.bubble.step(this.input, dt); this.context = { label: '', kind: '' };
+      if (++this.stepNo % 6 === 0) this.emitFlightState();
+      return;
+    }
+    this.inBubble = false;
     P.clock += dt;
     overlayHoldings(this.det); // a claim or a module change while in the system (ISL-120 station bodies); a no-op otherwise
     if (this.real) this.placeReal(); else updateOrbits(this.det, P.clock);
@@ -681,7 +746,7 @@ export class Arena {
       // Formation wingmen cruise with you.
       for (const s of this.ships) if (s.wing && s !== p && !s.dead) { const w = s.body; w.x += dx; w.px += dx; w.y += dz; w.py += dz; s.wing.hx += dx; s.wing.hz += dz; }
     }
-    rs.updateFrame(p.x, p.z);
+    rs.updateFrame(p.x, p.z, this.gateFrame(p.x, p.z));
     if (p.x * p.x + p.z * p.z > REBASE_GU * REBASE_GU) this.shiftAll(-p.x, -p.z);
     for (const s of this.ships) {
       if (s.isPlayer || s.wing || s.dead || s.story || s.missionId || (s.law && s.hunt)) continue;
@@ -791,7 +856,7 @@ export class Arena {
         const pir = !!FACTION[tf].pirate;
         const role = pir ? 'pirate' : r.chance(0.65) ? 'trader' : r.chance(0.6) ? 'patrol' : 'miner';
         const [bx, bz] = this.real ? this.aroundPlayer(5000, 9000) : [Math.cos(a) * d, Math.sin(a) * d];
-        const [sx, sz] = role === 'pirate' && this.sinceArrival < SECURITY.graceS ? this.clearOfArrival(bx, bz) : [bx, bz];
+        const [sx, sz] = role === 'pirate' && this.sinceArrival < PATROL.graceS ? this.clearOfArrival(bx, bz) : [bx, bz];
         const s = this.spawn(role, pir || r.chance(0.75) ? tf : 'independent', sx, sz);
         this.flash(s.x, s.z, 0x9fd0ff, 120);
       }
@@ -802,8 +867,9 @@ export class Arena {
       const lawNear = this.det.bodies.some(b => b.kind === 'station' && b.sub !== 'pirate' && (b.x - p.x) ** 2 + (b.z - p.z) ** 2 < 3000 ** 2);
       if (!lawNear && !this.hostileNear(4000) && r.chance(ambushChanceOf(sys.id)) && rep('redwake') < 25) {
         const g = this.pirateGrade(), n = r.int(g.groupMin, g.group); const a = r.range(0, TAU);
-        const f = tf === 'ashen' || (securityOf(sys.id) < -0.5 && r.chance(0.2)) ? 'ashen' : 'redwake';
-        for (let i = 0; i < n; i++) { if (this.ships.length >= this.budgets.maxShips) break; const s = this.spawn('pirate', f, p.x + Math.cos(a + i * 0.3) * SECURITY.ambushRange, p.z + Math.sin(a + i * 0.3) * SECURITY.ambushRange); this.flash(s.x, s.z, 0xff8080, 120); }
+        const f = tf === 'ashen' || (coverageOf(sys.id) < PATROL.ashenBelow && r.chance(0.2)) ? 'ashen' : 'redwake';
+        for (let i = 0; i < n; i++) { if (this.ships.length >= this.budgets.maxShips) break; const s = this.spawn('pirate', f, p.x + Math.cos(a + i * 0.3) * PATROL.ambushRange, p.z + Math.sin(a + i * 0.3) * PATROL.ambushRange); this.flash(s.x, s.z, 0xff8080, 120); }
+        nudgeCoverage(sys.id, PATROL.drift.piracyLoss);
         this.on.toast('Contacts dropping out of cruise nearby');
       }
     }
@@ -883,6 +949,9 @@ export class Arena {
       if (P.clock - this.heatToast > 4) { this.heatToast = P.clock; this.on.toast('Hull temperature critical: too close to the star'); }
     }
     if (this.jumping > 0) { this.updateJump(dt); return; }
+    if (this.drive.spooling) { const ev = this.drive.step(this.driveCtx(), dt); if (ev) this.on.toast(ev.msg); if (ev?.event === 'engaged') return; }
+    else { const g = this.gateAt(p.x, p.z); if (g) { this.enterGate(g); if (this.jumping > 0) return; } }
+    if (this.nav && this.nav === this.gateNav) { const g = this.gates.find(q => q.id === this.nav!.id); if (g) this.gateBody(g); }
 
     const manual = inp.jmag > 0.15 || inp.left || inp.right || inp.up;
     if (manual && this.autopilot) { this.autopilot = false; }
@@ -1998,11 +2067,17 @@ export class Arena {
       const label = best.kind === 'station' ? 'DOCK' : best.kind === 'field' ? 'ANCHOR' : best.kind === 'derelict' ? 'BOARD' : 'ORBIT';
       this.context = { label, kind: 'body', body: best }; return;
     }
+    if (this.drive.target && this.jumping <= 0) {
+      // The flown interstellar drive (ISL-145): what stops it is shown on the button, and pressing it starts or cancels the spool.
+      const block = this.drive.spooling ? '' : this.drive.block(this.driveCtx());
+      const hint = this.drive.spooling ? `${Math.round(this.drive.charge * 100)}%${this.drive.aligned(p.rot) ? '' : ': turn to the target'}` : block || this.drive.targetName();
+      this.context = { label: this.drive.spooling ? 'SPOOLING' : 'DRIVE', kind: block ? '' : 'drive', hint }; return;
+    }
     const hop = this.nextHop();
     if (hop >= 0 && this.jumping <= 0) {
-      const far = this.starDist(p.x, p.z) > this.jumpLimit();
-      const fuel = P.fuel >= this.jumpCost();
-      this.context = { label: 'JUMP', kind: far && fuel ? 'jump' : '', hint: !fuel ? 'No fuel: menu > Ship > Distress call' : !far ? 'Too close to star' : galaxy()[hop].name };
+      // Jumps leave from gates (ISL-145): the button sets a course for the gate to the next system; flying into it makes the jump.
+      const g = this.gateTo(hop), fuel = P.fuel >= this.jumpCost();
+      this.context = { label: 'GATE', kind: g && fuel ? 'jump' : '', hint: !fuel ? 'No fuel: menu > Ship > Distress call' : g ? g.name : `No gate to ${galaxy()[hop].name}` };
       return;
     }
     this.context = { label: '', kind: '' };
@@ -2072,12 +2147,17 @@ export class Arena {
     return null;
   }
 
+  /**
+   * The JUMP command (ISL-145: jumps only happen at gates). Inside the gate's capture range it passes the gate; anywhere else it sets the
+   * autopilot on the gate that leads to the next system of the route, and flying into the gate makes the jump.
+   */
   startJump(): void {
     const hop = this.nextHop(); if (hop < 0 || this.jumping > 0) return;
-    if (this.hostileNear(1200)) { this.on.toast('Cannot spool the jump drive under fire'); return; }
-    bus.emit('jumpStart', {}); this.jumpWasEngaged = false;
-    this.jumpTo = hop; this.jumping = 3.2 * (1 - this.player.st.jump * 0.6); this.autopilot = false; this.cruise = false; this.real?.stop();
-    this.on.toast(`Jump drive spooling: ${galaxy()[hop].name}`);
+    const g = this.gateTo(hop); if (!g) { this.on.toast(`No gate here leads to ${galaxy()[hop].name}`); return; }
+    const p = this.player, at = this.gatePos(g);
+    if (Math.hypot(at.x - p.x, at.z - p.z) < GATE_CAPTURE_GU) { this.enterGate(g); return; }
+    this.nav = this.gateBody(g); this.autopilot = true; this.target = null;
+    this.on.toast(`Course set for the ${g.name}`);
   }
   private updateJump(dt: number): void {
     const p = this.player, g = galaxy(); const sys = this.det.sys, to = g[this.jumpTo];

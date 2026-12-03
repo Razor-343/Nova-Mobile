@@ -41,7 +41,9 @@ export interface Archetype {
 /** Reward curve (docs/generators.md "Reward curve"). reward = clamp(base * dist * tier * comps, min, cap).
  *  `dist` grows with the square root of total jumps, so a 40-jump haul does not pay 40 times a 1-jump one, and it
  *  never reads body radius, orbital distance or light-years: the ISL-139 survey bug (radius * 1.2) cannot recur here. */
-export const REWARD = { min: 300, cap: 40000, hullShare: 0.04, hullBonusCap: 6000, distPerRootJump: 0.45, techPerLevel: 0.06, arcFinaleMul: 1.6, arcStepMul: 1.1 };
+/** Ceiling on the credits any one contract awards, after perks, twists and arc multipliers (ISL-139, ISL-199). The one source of truth. */
+export const REWARD_CEILING = 40000;
+export const REWARD = { min: 300, cap: REWARD_CEILING, hullShare: 0.04, hullBonusCap: 6000, distPerRootJump: 0.45, techPerLevel: 0.06, arcFinaleMul: 1.6, arcStepMul: 1.1 };
 /** Mission length: days = archetype days + per-jump days, times the complication time factors. */
 export const TIME = { perJump: 4, min: 6, max: 90 };
 

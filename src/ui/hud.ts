@@ -1,6 +1,7 @@
 // Flight HUD: touch stick, action buttons, status bars, radar, on-screen markers, keyboard.
 import { createInteriorButton } from '../interior';
 import { app } from './app';
+import { drawBubble } from './driveBubble';
 import { World, isShip, Ship, Roid } from '../render/scene';
 import { FACTION } from '../content/tables';
 import { Body, galaxy } from '../sim/game/galaxy';
@@ -175,9 +176,10 @@ function contextAction() {
   const c = w.context;
   if (c.kind === 'body' && c.body) { w.autopilot = false; w.cruise = false; approach(c.body); }
   else if (c.kind === 'jump') w.startJump();
+  else if (c.kind === 'drive') app.toast(w.engageDrive());   // ISL-145: spool (or cancel) the flown interstellar drive
   else if (c.kind === 'board') { const why = beginBoarding(w.arena); if (why) app.toast(why); }
   else if (c.kind === 'contact' && c.contact) investigateContact(c.contact);
-  else if (c.hint) app.toast(c.label === 'JUMP' ? i18n('hud.cannotJump', { reason: c.hint }) : c.hint);
+  else if (c.hint) app.toast(c.label === 'GATE' ? i18n('hud.cannotJump', { reason: c.hint }) : c.hint);
 }
 
 /** The context button next to an anomaly, drifting derelict or scan site: investigate it (the Frontier tab's action, from the cockpit). */
@@ -272,6 +274,7 @@ export function updateHud() {
   const setW = (id: string, v: number) => css($(id), 'width', clamp(v * 100, 0, 100).toFixed(1) + '%');
   setW('b-sh', st.shieldMax ? p.shield / st.shieldMax : 0); setW('b-hu', p.hull / st.hullMax); setW('b-en', p.energy / st.ecap); setW('b-fu', P.fuel / st.fuelMax); setW('b-dv', w.deltaV() / w.deltaVFull());
   const now = performance.now();
+  if (drawBubble(w)) return;   // ISL-145: in the drive bubble the system left behind is not shown
   if (now - lastSlow >= SLOW_MS) { lastSlow = now; slowUpdate(); }
   drawRadar(); drawMarkers(); updateContactsHud(insetCache); drawArcs(); drawPopups();
 }

@@ -26,6 +26,11 @@ const emptySpace = (page: Page) => page.evaluate(() => {
   w.ships.filter((s: any) => !s.isPlayer).forEach((s: any) => { s.dead = true; });
   pl.x = 0; pl.z = w.det.extent * 1.1; pl.vx = pl.vz = 0; pl.rot = 0;
 });
+/** Route to the first linked system and start the jump from inside the gate that leads there (ISL-145: jumps only happen at gates). Returns the system left. */
+const jumpAtGate = (page: Page) => page.evaluate(() => {
+  const g = (window as any).__game, w = g.world, a = w.arena, P = g.P(), to = g.galaxy()[P.sys].links[0], pl = w.player;
+  P.routeTo = to; const at = a.gatePos(a.gateTo(to)); pl.x = at.x; pl.z = at.z; pl.vx = pl.vz = 0; w.startJump(); return P.sys as number;
+});
 const settle = async (page: Page, ms = 1200) => { await page.waitForTimeout(ms); };
 const shot = async (page: Page, name: string) => { mkdirSync(OUT, { recursive: true }); await page.screenshot({ path: `${OUT}/${name}.png` }); };
 
@@ -60,9 +65,10 @@ test('M2 screenshots: flight, orbit, gas skim, combat, jump, planets, HUD', asyn
   // jump: charge-up and tunnel, scripted to fixed phases (the countdown is held while we look)
   await emptySpace(page);
   await ev(page, () => {
-    const g = (window as any).__game, w = g.world, P = g.P(), gal = g.galaxy(); w.arena.ships.forEach((s: any) => { if (!s.isPlayer) s.dead = true; });
-    P.routeTo = gal[P.sys].links[0]; w.startJump(); w.jump.total = 100; w.arena.jumping = 62; // progress 0.38: charge-up
+    const w = (window as any).__game.world; w.arena.ships.forEach((s: any) => { if (!s.isPlayer) s.dead = true; });
   });
+  await jumpAtGate(page);
+  await ev(page, () => { const w = (window as any).__game.world; w.jump.total = 100; w.arena.jumping = 62; }); // progress 0.38: charge-up
   await settle(page, 1500); await shot(page, 'jump-charge');
   await ev(page, () => { (window as any).__game.world.arena.jumping = 12; }); // progress 0.88: streak tunnel
   await settle(page, 1500); await shot(page, 'jump-tunnel');
@@ -148,9 +154,7 @@ test('jump: tunnel strengthens through the countdown, hides the load and the arr
   test.setTimeout(200_000);
   const errors = await boot(page, 'medium');
   await emptySpace(page);
-  const sys0 = await page.evaluate(() => {
-    const g = (window as any).__game, w = g.world, P = g.P(), gal = g.galaxy(); P.routeTo = gal[P.sys].links[0]; w.startJump(); return P.sys;
-  });
+  const sys0 = await jumpAtGate(page);
   const phases: { charge: number; tunnel: number }[] = [];
   for (let i = 0; i < 480; i++) { // bounded by sim progress, not a short wall-clock window: a slow CI runner steps the sim slower than real time
     await page.waitForTimeout(250);

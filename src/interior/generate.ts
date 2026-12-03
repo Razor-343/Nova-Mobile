@@ -5,7 +5,7 @@
 import { Rng } from '../core/rng';
 import { MODULE, SHIP } from '../data';
 import { SIZE_CLASSES, type SizeClass } from '../content/schema';
-import { ROOMS, roomForModule, type RoomType } from './rooms';
+import { ROOMS, roomForModule, type PanelTab, type RoomType } from './rooms';
 
 export interface InteriorInput {
   /** Hull id (ShipDef) or any stable id; salts the seed. */
@@ -15,7 +15,19 @@ export interface InteriorInput {
   /** Fitted module ids (ModuleDef). Unknown ids are ignored. */
   mods: readonly string[];
 }
-export interface PlacedRoom { id: string; type: RoomType; x: number; y: number; w: number; h: number; /** Door cell, on the wall row beside the spine. */ door: { x: number; y: number }; }
+export interface PlacedRoom {
+  id: string; type: RoomType; x: number; y: number; w: number; h: number; /** Door cell, on the wall row beside the spine. */ door: { x: number; y: number };
+  /** Station modules still being built: the room is sealed behind a scaffold (stations.ts applyLocks). */
+  status?: 'building';
+  /** Standing needed with `faction` to pass the door (stations.ts applyLocks). */
+  access?: { faction: string; minRep: number };
+}
+/** An interactive point (stations): a counter or board at cell (x, y) of a room that opens `tab` of the station screen. */
+export interface InteractivePoint { id: string; roomId: string; tab: PanelTab; label: string; colour: number; x: number; y: number }
+/** An ambient figure: standing in a room at cell coordinates (fractions allowed). */
+export interface Npc { id: string; roomId: string; x: number; y: number; tint: number; phase: number }
+/** A closed door: `door` is not walkable in the layout that carries the lock. */
+export interface RoomLock { roomId: string; kind: 'building' | 'restricted'; reason: string; door: { x: number; y: number } }
 export interface InteriorLayout {
   seed: string; sizeClass: SizeClass;
   /** Grid size in cells and the walkable mask, row-major (y * w + x). */
@@ -26,6 +38,8 @@ export interface InteriorLayout {
   /** Index into `mods` order -> room id hosting that module. */
   hostOf: string[];
   spawn: { x: number; y: number };
+  /** Stations: points that open panels, ambient figures, closed doors, and the style tint. Empty for ship interiors. */
+  kind: 'ship' | 'station'; points: InteractivePoint[]; npcs: Npc[]; locks: RoomLock[]; accent?: number;
 }
 
 const MAX_ROOMS: Record<SizeClass, number> = { 1: 3, 2: 4, 3: 6, 4: 8, 5: 10, 6: 12 };
@@ -34,7 +48,7 @@ const SPINE_GAP = 2; // rows between the spine row and a room's near edge: one w
 export const clampClass = (n: number): SizeClass => (SIZE_CLASSES.includes(n as SizeClass) ? n : n < 1 ? 1 : 6) as SizeClass;
 export function inputOfShip(shipId: string, mods: readonly string[]): InteriorInput { return { id: shipId, sizeClass: SHIP[shipId]?.sizeClass ?? 1, mods }; }
 export function seedOf(i: InteriorInput): string { return `${i.id}|${i.sizeClass}|${[...i.mods].sort().join(',')}`; }
-function hash32(s: string): number { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+export function hash32(s: string): number { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
 interface Want { type: RoomType; n: number; }
 /** Which rooms this fit asks for, in priority order: bridge and engineering always, the rest by the modules aboard. */
@@ -60,12 +74,28 @@ export function generateInterior(input: InteriorInput): InteriorLayout {
   // Expand to individual rooms; cap by hull. Types beyond the cap fold into the systems bay (or the first surviving room) so every module keeps a host.
   const list: RoomType[] = []; for (const w of want) for (let k = 0; k < w.n; k++) list.push(w.type);
   const cap = MAX_ROOMS[cls]; const kept = list.slice(0, cap);
+  const bow = kept.indexOf('bridge'), stern = kept.indexOf('engineering');
+  const sides = kept.filter((_, k) => k !== bow && k !== stern);
+  const sp = layoutSpine(seed, cls, rng, 'bridge', 'engineering', sides);
+  const { rooms } = sp;
+  // Module -> hosting room. A dropped type goes to the systems bay, else the engineering room.
+  const first = (t: RoomType) => rooms.find(r => r.type === t)?.id;
+  const hostOf = hostType.map((t, k) => {
+    if (!t) return '';
+    const id = first(t) ?? first('systems') ?? first('engineering')!;
+    if (t !== 'cargo') return id;
+    const bays = rooms.filter(r => r.type === 'cargo'); return bays.length ? bays[k % bays.length].id : id; // cargo modules spread over the bays
+  });
+  return { ...sp, hostOf };
+}
+
+/** The spine grammar shared by ships and stations. `bow` caps the near end, `stern` the far end, `sides` hang off the spine on alternating sides, in order.
+ *  Returns rooms as [bow, stern, ...sides]; rng use is size(bow), size(stern), size(side)... so ship layouts keep their seeds' shapes. */
+export function layoutSpine(seed: string, cls: SizeClass, rng: Rng, bowType: RoomType, sternType: RoomType, sideTypes: readonly RoomType[]): Omit<InteriorLayout, 'hostOf'> {
   const size = (t: RoomType) => { const d = ROOMS[t], g = cls - 1; return { w: d.w + Math.floor(d.grow * g), h: d.h + Math.floor(d.grow * g) + (rng.next() < 0.5 ? 0 : 1) }; };
 
-  // Bridge and engineering cap the spine; the rest go to the sides.
-  const bow = kept.indexOf('bridge'), stern = kept.indexOf('engineering');
-  const caps = { bow: size('bridge'), stern: size('engineering') };
-  const sides = kept.filter((_, k) => k !== bow && k !== stern).map(t => ({ t, ...size(t) }));
+  const caps = { bow: size(bowType), stern: size(sternType) };
+  const sides = sideTypes.map(t => ({ t, ...size(t) }));
   // Columns along the spine: each takes one room above and one below (the pair shares the column's width).
   const cols: { top?: typeof sides[number]; bot?: typeof sides[number]; w: number }[] = [];
   sides.forEach((s, k) => { if (k % 2 === 0) cols.push({ top: s, w: s.w }); else { const c = cols[cols.length - 1]; c.bot = s; c.w = Math.max(c.w, s.w); } });
@@ -84,11 +114,11 @@ export function generateInterior(input: InteriorInput): InteriorLayout {
   // Spine and caps.
   const x0 = 1 + caps.bow.w + 1; const x1 = x0 + spineLen - 1;
   carve(1, sy - Math.floor(caps.bow.h / 2), caps.bow.w, caps.bow.h);
-  rooms.push({ id: 'bridge1', type: 'bridge', x: 1, y: sy - Math.floor(caps.bow.h / 2), w: caps.bow.w, h: caps.bow.h, door: { x: 1 + caps.bow.w, y: sy } }); counts.bridge = 1;
+  counts[bowType] = 1; rooms.push({ id: `${bowType}1`, type: bowType, x: 1, y: sy - Math.floor(caps.bow.h / 2), w: caps.bow.w, h: caps.bow.h, door: { x: 1 + caps.bow.w, y: sy } });
   carve(x0, sy, spineLen, 1); walk[sy * W + x0 - 1] = 1;
   const sx = x1 + 1; walk[sy * W + sx] = 1;
   const sy0 = sy - Math.floor(caps.stern.h / 2); carve(sx + 1, sy0, caps.stern.w, caps.stern.h);
-  rooms.push({ id: 'engineering1', type: 'engineering', x: sx + 1, y: sy0, w: caps.stern.w, h: caps.stern.h, door: { x: sx, y: sy } }); counts.engineering = 1;
+  counts[sternType] = (counts[sternType] ?? 0) + 1; rooms.push({ id: `${sternType}${counts[sternType]}`, type: sternType, x: sx + 1, y: sy0, w: caps.stern.w, h: caps.stern.h, door: { x: sx, y: sy } });
   // Side rooms: door at the middle column of the room, on the wall row next to the spine.
   let cx = x0 + cw;
   for (const c of cols) {
@@ -96,21 +126,15 @@ export function generateInterior(input: InteriorInput): InteriorLayout {
     if (c.bot) { const dx = cx + Math.floor(c.bot.w / 2); place(c.bot.t, cx, sy + SPINE_GAP, c.bot.w, c.bot.h, { x: dx, y: sy + 1 }); for (let y = sy + 1; y < sy + SPINE_GAP; y++) walk[y * W + dx] = 1; }
     cx += c.w + cw;
   }
-  // Module -> hosting room. A dropped type goes to the systems bay, else the engineering room.
-  const first = (t: RoomType) => rooms.find(r => r.type === t)?.id;
-  const hostOf = hostType.map((t, k) => {
-    if (!t) return '';
-    const id = first(t) ?? first('systems') ?? first('engineering')!;
-    if (t !== 'cargo') return id;
-    const bays = rooms.filter(r => r.type === 'cargo'); return bays.length ? bays[k % bays.length].id : id; // cargo modules spread over the bays
-  });
-  return { seed, sizeClass: cls, w: W, h: H, walk, rooms, spine: { x0, x1, y: sy }, hostOf, spawn: { x: x0 + Math.floor(spineLen / 2), y: sy } };
+  return { seed, sizeClass: cls, w: W, h: H, walk, rooms, spine: { x0, x1, y: sy }, spawn: { x: x0 + Math.floor(spineLen / 2), y: sy }, kind: 'ship', points: [], npcs: [], locks: [] };
 }
 
 /** True when every walkable cell can be reached from the spawn cell by 4-connected steps. */
 export function isConnected(l: InteriorLayout): boolean {
   const seen = new Uint8Array(l.w * l.h); const stack = [l.spawn.y * l.w + l.spawn.x]; let n = 0, total = 0;
   for (const v of l.walk) total += v;
+  // Rooms behind a closed door (stations: under construction, or restricted) are not part of the walkable space.
+  for (const k of l.locks) { const r = l.rooms.find(q => q.id === k.roomId); if (r) for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) total -= l.walk[y * l.w + x]; }
   if (!l.walk[stack[0]]) return false;
   seen[stack[0]] = 1;
   while (stack.length) {

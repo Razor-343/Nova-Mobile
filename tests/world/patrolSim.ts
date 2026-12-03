@@ -3,7 +3,7 @@ import { newPlayer, P } from '../../src/sim/game/state';
 import { Arena, DEFAULT_BUDGETS, SimShip } from '../../src/sim/game/arena';
 import { galaxy } from '../../src/sim/game/galaxy';
 import { FACTION } from '../../src/content/tables';
-import { securityOf, bandOf, SecBand, BAND_INDEX } from '../../src/sim/game/security';
+import { coverageOf, bandOf, CoverageBand, BAND_INDEX } from '../../src/sim/game/patrol';
 import { combatStrength, pirateGrade } from '../../src/sim/game/ai';
 import { SHIP } from '../../src/content/tables';
 import { SIM_DT } from '../../src/sim/units';
@@ -11,8 +11,8 @@ import { SIM_DT } from '../../src/sim/units';
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 
 /** First `n` systems of a band that have at least one lane (and a station-free, non-pirate-held neighbourhood is not needed). */
-export function systemsOfBand(band: SecBand, n: number): number[] {
-  return galaxy().filter(s => bandOf(securityOf(s.id)) === band && s.links.length).slice(0, n).map(s => s.id);
+export function systemsOfBand(band: CoverageBand, n: number): number[] {
+  return galaxy().filter(s => bandOf(coverageOf(s.id)) === band && s.links.length).slice(0, n).map(s => s.id);
 }
 
 export function freshArena(sys: number, seed: number, from = 0): Arena {
@@ -41,13 +41,16 @@ export function installBrawler(a: Arena): void {
     orig(dt);
   };
 }
-/** Scripted runner: away from the pack at full burn, spools the jump drive as soon as the drive allows it. */
+/**
+ * Scripted runner: away from the pack at full burn, and into cruise as soon as the pack is far enough to allow it. ISL-145: jumps
+ * only happen at gates (far out past the habitable zone), so breaking contact on the cruise drive is how a ship escapes an ambush.
+ */
 function flee(a: Arena): void {
   const p = a.player, hs = hostiles(a); const inp = a.input; inp.fire = false; inp.up = false; inp.left = inp.right = false;
   if (!hs.length) { inp.jmag = 0; return; }
   let cx = 0, cz = 0; for (const s of hs) { cx += s.x; cz += s.z; } cx /= hs.length; cz /= hs.length;
   const th = ang(p, { x: cx, z: cz }) + Math.PI; inp.jx = Math.cos(th); inp.jy = Math.sin(th); inp.jmag = 1;
-  if (a.jumping <= 0 && !a.hostileNear(1200)) a.startJump();
+  if (!a.hostileNear(2200)) a.cruise = true;
 }
 
 export type Outcome = 'win' | 'loss' | 'timeout' | 'escaped';
@@ -57,7 +60,7 @@ export function duel(sys: number, seed: number, n: number | 'graded', mode: 'fig
   const a = freshArena(sys, seed); a.ambient = false;
   for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.step(SIM_DT);
   const p = a.player, base = a.rng.range(0, 6.283), pirates: SimShip[] = [];
-  const count = n === 'graded' ? pirateGrade(combatStrength(SHIP[P.ship], P.mods), BAND_INDEX[bandOf(securityOf(sys))]).group : n;
+  const count = n === 'graded' ? pirateGrade(combatStrength(SHIP[P.ship], P.mods), BAND_INDEX[bandOf(coverageOf(sys))]).group : n;
   for (let i = 0; i < count; i++) pirates.push(a.spawn('pirate', 'redwake', p.x + Math.cos(base + i * 0.3) * range, p.z + Math.sin(base + i * 0.3) * range));
   for (const q of pirates) q.hunt = true; // an ambush has found you: every pirate commits
   const names = pirates.map(s => `${s.def.name}:${s.mods.length}`);
@@ -67,15 +70,15 @@ export function duel(sys: number, seed: number, n: number | 'graded', mode: 'fig
     a.step(SIM_DT);
     const r = (outcome: Outcome) => ({ outcome, pirates: names, t: i * SIM_DT, php: Math.round(p.hull), hp: Math.round(pirates.reduce((n, s) => n + Math.max(0, s.hull), 0)) });
     if (p.hull <= 0 || p.dead) return r('loss');
-    if (P.sys !== start) return r('escaped');
+    if (P.sys !== start || (mode === 'flee' && p.cruiseF > 0.9 && !a.hostileNear(2200))) return r('escaped');   // jumped out, or broke contact in cruise
     if (mode === 'fight' && !pirates.some(s => !s.dead && s.ai!.state !== 'flee' && s.ai!.state !== 'leave')) return r('win'); // dead or driven off
   }
   return { outcome: 'timeout', pirates: names, t: maxS, php: Math.round(p.hull), hp: Math.round(pirates.reduce((n, s) => n + Math.max(0, s.hull), 0)) };
 }
 
 /** Non-pirate systems of a band (pirate-held space keeps its own, fixed pirate presence and is tested separately). */
-export function openSystemsOfBand(band: SecBand, n: number): number[] {
-  return galaxy().filter(s => bandOf(securityOf(s.id)) === band && s.links.length && !FACTION[s.faction]?.pirate).slice(0, n).map(s => s.id);
+export function openSystemsOfBand(band: CoverageBand, n: number): number[] {
+  return galaxy().filter(s => bandOf(coverageOf(s.id)) === band && s.links.length && !FACTION[s.faction]?.pirate).slice(0, n).map(s => s.id);
 }
 
 export interface FlightLog { preplaced: number; nearArrival: number; ambushes: number[]; ambushShips: number }
@@ -99,7 +102,7 @@ export function flyIn(sys: number, seed: number, minutes: number, clearance: num
 
 /** Time to kill between two AI-flown hulls of the same class (one pirate, one lawful patrol) in a low-sec system: the first death, in seconds. */
 export function aiTtk(hull: string, seed: number, maxS = 300): { t: number; dead: 'pirate' | 'patrol' | null } {
-  const sys = systemsOfBand('low', 1)[0], a = freshArena(sys, seed); a.ambient = false;
+  const sys = systemsOfBand('frontier', 1)[0], a = freshArena(sys, seed); a.ambient = false;
   for (const s of [...a.ships]) if (!s.isPlayer) s.dead = true; a.step(SIM_DT);
   const p = a.player; p.x = 1e5; p.z = 1e5; // the player is parked well out of the fight
   const pir = a.spawn('pirate', 'redwake', 0, 0, SHIP[hull]), pat = a.spawn('patrol', 'concord', 600, 0, SHIP[hull]);

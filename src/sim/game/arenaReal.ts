@@ -83,8 +83,9 @@ export class RealSpace {
     return best;
   }
 
-  /** Re-picks the frame body for a player at (x, z). Positions stay continuous; only velocities change reference. */
-  updateFrame(x: number, z: number): boolean {
+  /** Re-picks the frame body for a player at (x, z), or holds body `pin` when one is given (a gate's star, ISL-145). Positions stay continuous; only velocities change reference. */
+  updateFrame(x: number, z: number, pin = -1): boolean {
+    if (pin >= 0) { if (pin === this.frame) return false; this.setFrame(pin); return true; }
     const n = this.nearest(x, z); if (n === this.frame) return false;
     const cur = this.det.bodies[this.frame], nb = this.det.bodies[n];
     if (surfaceGu(nb, x, z) > surfaceGu(cur, x, z) * FRAME_HYSTERESIS && surfaceGu(cur, x, z) > 0) return false;

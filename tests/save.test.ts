@@ -34,6 +34,12 @@ describe('migrations', () => {
 
 describe('tutorial progress field', () => {
   it('a new player has a finished tutorial unless the game starts it', () => { expect(P.tut).toMatchObject({ step: 'done', skipped: true, tips: true }); });
+  it('patrol drift (ISL-197, optional field, no version bump): a current save without it loads, drift is kept and clamped', () => {
+    const cur = JSON.parse(JSON.stringify(P)); delete cur.diff.patrol;
+    const p0 = migrateSave(cur)!; expect(p0.v).toBe(SAVE_VERSION); expect(p0.diff.patrol).toBeUndefined();
+    const p = migrateSave({ ...cur, diff: { ...cur.diff, patrol: { '3': -7.5, '4': 99, '5': 'x', '6': 0 } } })!;
+    expect(p.diff.patrol).toEqual({ '3': -7.5, '4': 15 });
+  });
   it('v3 saves get a finished tutorial', () => { const p = migrateSave({ ...JSON.parse(JSON.stringify(P)), v: 3, tut: undefined })!; expect(p.tut.step).toBe('done'); expect(p.tut.skipped).toBe(true); });
   it('sanitises a hostile tutorial block', () => {
     const p = migrateSave({ ...JSON.parse(JSON.stringify(P)), tut: { step: 7, skipped: 'x', tips: false, seen: ['a', 4], mentor: { name: '<b>Ann</b>', sys: 9999, site: 's' }, intro: [{ id: 'x' }], loan: { ship: 'nope', mods: [], missionId: 'm' } } })!;

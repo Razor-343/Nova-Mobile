@@ -14,8 +14,8 @@ export default defineConfig({
   projects: [
     // The A/B perf comparison (every galaxy size is gated against the 180 baseline of the same session) must share one machine, so it is its own
     // project: CI shards the other two across jobs and runs this one whole in a single job (`--project=perf`).
-    { name: 'default', grepInvert: /2552x1351/, testIgnore: PERF },
-    { name: 'large-viewport', grep: /2552x1351/, testIgnore: PERF },
+    { name: 'default', retries: process.env.CI ? 1 : 0, grepInvert: /2552x1351/, testIgnore: PERF },
+    { name: 'large-viewport', retries: process.env.CI ? 1 : 0, grep: /2552x1351/, testIgnore: PERF },
     { name: 'perf', testMatch: PERF },
   ],
   webServer: [

@@ -32,8 +32,13 @@ export const STRATEGIES: Strategy[] = ['trader', 'miner', 'fighter'];
 
 /** Bounty the arena puts on a pirate it spawns (arena.ts spawn(); tests/world/balance.sim.test.ts checks they agree). */
 export const pirateBounty = (def: ShipDef) => Math.round(def.cost * 0.04 + 300);
-/** Jump time in days between linked systems (arena.ts updateJump). */
-export const jumpDays = (a: number, b: number) => { const g = galaxy(); return 1 + Math.round(Math.hypot(g[b].x - g[a].x, g[b].y - g[a].y) / 90); };
+/**
+ * Time in days a jump costs between linked systems. A gate jump is instant whatever the lane's length (Addendum E2, ISL-145): what
+ * takes time is the cruise out to the gate and in from the far one, about the same in every system, so every jump costs the same.
+ * The old distance-scaled lanes charged 2 days on average (1 + length / 90 over lanes averaging 114 units) for a jump made anywhere
+ * clear of the star; a gate stands further out, past 1.5 times the habitable zone, so the cruise to it is longer: 2.5 days.
+ */
+export const jumpDays = (_a: number, _b: number) => 2.5;
 
 export interface Sample { h: number; day: number; credits: number; wealth: number; ship: string; tier: string }
 export interface Run {
@@ -44,15 +49,19 @@ export interface Run {
 
 /** Days of jumping along the shortest route. */
 export const travelDays = (from: number, to: number) => route(from, to).reduce((n, s, i, a) => n + jumpDays(i ? a[i - 1] : from, s), 0);
-/** Systems within `n` jumps of `sys` (including it). */
-export function within(sys: number, n: number): number[] {
-  const g = galaxy(); const seen = new Set([sys]); let f = [sys];
-  for (let j = 0; j < n; j++) { const nx: number[] = []; for (const s of f) for (const l of g[s].links) if (!seen.has(l)) { seen.add(l); nx.push(l); } f = nx; }
-  return [...seen];
+/** Systems within `n` jumps of `sys` (including it), with the jumps to each: the length of the shortest route, found once by the walk. */
+export function hopsWithin(sys: number, n: number): Map<number, number> {
+  const g = galaxy(); const seen = new Map([[sys, 0]]); let f = [sys];
+  for (let j = 0; j < n; j++) { const nx: number[] = []; for (const s of f) for (const l of g[s].links) if (!seen.has(l)) { seen.set(l, j + 1); nx.push(l); } f = nx; }
+  return seen;
 }
+/** Systems within `n` jumps of `sys` (including it). */
+export const within = (sys: number, n: number): number[] => [...hopsWithin(sys, n).keys()];
 export const markets = (sys: number) => allSites(sys).filter(s => s.services.includes('market') && !s.services.includes('black'));
 const legalStock = (s: Site) => stock(s).filter(c => c !== 'relics');
 const ORES = ['ferrous', 'rareearth', 'ice', 'crystal'];
+
+interface Trip { o: Site; d: Site; plan: { c: string; q: number }[]; profit: number; rate: number }
 
 export class Agent {
   clock = 0; site: Site; rng: RNG; v0: number; nextSample = 0;
@@ -152,27 +161,27 @@ export class Agent {
   /** Reward of carried contracts that complete on docking at `d`. */
   contractsAt(d: Site) { return P.missions.reduce((n, m) => n + (m.destSite === d.id && m.deadline >= gameDay() ? m.reward : 0), 0); }
 
-  trade() {
-    // A contract about to run out sets the destination (trading on the way): a missed deadline costs standing (-4), and
-    // with M3's reputation tiers (9.2) a Wary or Hostile faction marks up every price at its markets.
-    const due = P.missions.map(m => (m.destSite ? findSite(m.destSite)?.site : null) && m.deadline >= gameDay() ? { m, d: findSite(m.destSite!)!.site } : null)
-      .find(x => x && x.m.deadline - gameDay() <= travelDays(P.sys, x.d.sysId) + 2 * BALANCE.dockDays + 1)?.d;
-    if (!due) this.takeContracts();
-    const cap = cargoFree(); const origins = due ? [this.site] : markets(P.sys);
+  /** Recent rate (credits a day) of the trips the trader chose: the yardstick for "trade here has thinned". */
+  rate = 0;
+  /** Best trip loading at one of `origins` and selling within two jumps (or at `due`, a contract about to run out), with carried contracts. */
+  bestTrip(origins: Site[], due: Site | undefined): Trip | null {
+    const cap = cargoFree();
     const dests = due ? [due] : within(P.sys, 2).flatMap(markets);
     const cands: { o: Site; d: Site; c: string; m: number }[] = [];
-    const sells = dests.map(d => { const st = new Set(stock(d)); const m = new Map<string, number>(); return { d, st, m, days: 1 + travelDays(P.sys, d.sysId) }; });
+    const sells = dests.map(d => { const st = new Set(stock(d)); const m = new Map<string, number>(); return { d, st, m }; });
     const sellAt = (x: typeof sells[number], c: string) => { let v = x.m.get(c); if (v === undefined) x.m.set(c, v = sellUnit(x.d, c, depthValue(x.d, c, gameDay()))); return v; };
+    /** Days from here to load at o and sell at d. */
+    const tripDays = (o: Site, d: Site) => (o === this.site ? 0 : BALANCE.dockDays + travelDays(P.sys, o.sysId)) + BALANCE.dockDays + travelDays(o.sysId, d.sysId);
     for (const o of origins) for (const c of legalStock(o)) {
       const pb = buyUnit(o, c, depthValue(o, c, gameDay())); const w = Math.min(cap, depthScale(o, c));
       for (const x of sells) {
         if (x.d === o) continue;
         const ps = sellAt(x, c);
-        if (ps > pb) cands.push({ o, d: x.d, c, m: (ps - pb) * w / x.days });
+        if (ps > pb) cands.push({ o, d: x.d, c, m: (ps - pb) * w / tripDays(o, x.d) });
       }
     }
     cands.sort((a, b) => b.m - a.m);
-    let best: { o: Site; d: Site; plan: { c: string; q: number }[]; profit: number; rate: number } | null = null;
+    let best: Trip | null = null;
     for (const k of cands.slice(0, 10)) {
       const pick = this.bestQty(k.o, k.d, k.c, cap, P.credits); if (!pick) continue;
       const plan = [{ c: k.c, q: pick.q }]; let left = cap - pick.q, cash = P.credits - pick.buy, profit = pick.profit;
@@ -182,7 +191,7 @@ export class Agent {
         const more = this.bestQty(x.o, x.d, x.c, left, cash); if (!more) continue;
         plan.push({ c: x.c, q: more.q }); left -= more.q; cash -= more.buy; profit += more.profit;
       }
-      const days = (k.o === this.site ? 0 : BALANCE.dockDays) + BALANCE.dockDays + travelDays(P.sys, k.d.sysId);
+      const days = tripDays(k.o, k.d);
       profit += this.contractsAt(k.d);
       const rate = profit / days;
       if (!best || rate > best.rate) best = { o: k.o, d: k.d, plan, profit, rate };
@@ -194,6 +203,19 @@ export class Agent {
       const rate = this.contractsAt(d) / days;
       if (!best || rate > best.rate) best = { o: this.site, d, plan: [], profit: this.contractsAt(d), rate };
     }
+    return best;
+  }
+  trade() {
+    // A contract about to run out sets the destination (trading on the way): a missed deadline costs standing (-4), and
+    // with M3's reputation tiers (9.2) a Wary or Hostile faction marks up every price at its markets.
+    const due = P.missions.map(m => (m.destSite ? findSite(m.destSite)?.site : null) && m.deadline >= gameDay() ? { m, d: findSite(m.destSite!)!.site } : null)
+      .find(x => x && x.m.deadline - gameDay() <= travelDays(P.sys, x.d.sysId) + 2 * BALANCE.dockDays + 1)?.d;
+    if (!due) this.takeContracts();
+    // ISL-145: gate jumps are a flat cost, so a trader that only ever bought where it stood circled the few systems near it once
+    // their markets thinned. When the best trip from here pays under half its recent rate, it looks one gate over for the cargo too.
+    let best = this.bestTrip(due ? [this.site] : markets(P.sys), due);
+    if (!due && (!best || best.rate < 0.5 * this.rate)) { const wide = this.bestTrip(within(P.sys, 1).flatMap(markets), due); if (wide && (!best || wide.rate > best.rate)) best = wide; }
+    if (best && !due) this.rate = this.rate ? 0.8 * this.rate + 0.2 * best.rate : best.rate;
     if (due && (!best || best.d !== due)) best = { o: this.site, d: due, plan: [], profit: this.contractsAt(due), rate: 0 };
     if (!best || best.profit <= 0) { this.wander(); return; }
     if (best.o !== this.site) this.dock(best.o);
@@ -313,9 +335,14 @@ export class Agent {
       return;
     }
     // No contract: sweep the most dangerous system in reach. A hunter moves to the frontier once and works it, so the
-    // trip is amortised over `huntStay` sweeps; it needs a market within a jump to rearm and repair.
-    const g = galaxy(); const score = (s: number) => g[s].danger / (BALANCE.fighter.huntDays + travelDays(P.sys, s) / BALANCE.fighter.huntStay);
-    const to = within(P.sys, BALANCE.fighter.huntRange).filter(s => within(s, 1).some(x => markets(x).length)).sort((a, b) => score(b) - score(a) || a - b)[0] ?? P.sys;
+    // trip is amortised over `huntStay` sweeps; it needs a market within a jump to rearm and repair, and when that market is
+    // in the next system every sweep pays the jump there and back (ISL-145: on the gate network that is the common case).
+    // Every gate jump takes the same time, so the trip to a system is its jumps from the walk (no route search per candidate: on the gate
+    // network ten jumps reach thousands of systems).
+    const g = galaxy(); const rearm = (s: number) => (markets(s).length ? 0 : 2 * jumpDays(s, s)); const hops = hopsWithin(P.sys, BALANCE.fighter.huntRange);
+    const score = new Map<number, number>();
+    for (const [s, h] of hops) if (within(s, 1).some(x => markets(x).length)) score.set(s, g[s].danger / (BALANCE.fighter.huntDays + h * jumpDays(P.sys, s) / BALANCE.fighter.huntStay + rearm(s)));
+    const to = [...score.keys()].sort((a, b) => score.get(b)! - score.get(a)! || a - b)[0] ?? P.sys;
     if (to !== P.sys) this.travel(to);
     const n = Math.round(BALANCE.fighter.huntKillsPerDanger * g[to].danger * BALANCE.fighter.huntDays / 3);
     this.advance(Math.max(0, BALANCE.fighter.huntDays - n * BALANCE.fighter.killDays));

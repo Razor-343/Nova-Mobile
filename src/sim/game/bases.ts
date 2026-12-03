@@ -13,20 +13,21 @@
 // with the code that already exists for stations.
 import { COMMODITY, FACTION, SHIP } from '../../content/tables';
 import { JOB_ITEM } from '../../content/jobs';
-import { BASE_LIMITS, BASE_MODULE, BASE_RULES, BaseModuleDef, BaseModuleId, BaseRole, RAID, STATION_NAMES } from '../../content/data/bases';
+import { BASE_LIMITS, BASE_MODULE, BASE_RULES, BaseModuleDef, BaseModuleId, BaseRole, RAID } from '../../content/data/bases';
 import { GALAXY_SEED } from '../../content/expand';
-import { RNG, clamp, hashStr } from '../../core/util';
+import { RNG, clamp, esc, hashStr } from '../../core/util';
 import { Body, Site, SysDetail, bodyIn, findBody, findSite, galaxy, undisturbedPrice } from './galaxy';
 import { isReal } from './layout';
 import { PLAYER_STATION_DESC, syncStationBodies } from './playerStations';
 import { gameDay } from '../clock';
 import { P, addCredits, computeStats, logLine } from './state';
 import { pushNews } from './news';
-import { Holding, BaseModuleState } from './baseTypes';
+import { HOLDING_NAME_MAX, Holding, BaseModuleState } from './baseTypes';
 import { applyWarEffort, claimants, systemOwner } from './war';
 import { storageCapOf, storageUsed, storeAt } from './assets';
 import { isGateModule, GATE } from '../../content/data/gateways';
 import { gateModule, siteCheck, unlicensed } from './gateSite';
+import { uniqueBaseName } from './galaxyNames';
 
 export type Result = { ok: boolean; msg: string };
 /** Why a credit price cannot be paid: how much is missing and what the price is, or '' when `credits` covers it (ISL-119). */
@@ -182,18 +183,46 @@ export function claimBlock(b: Body, mode: 'ground' | 'orbit'): string {
   const cost = claimCost(b); if (!kitOf(mode)) { const short = shortfallText(cost, P.credits); if (short) return short; }
   return '';
 }
-const holdingName = (b: Body, n: number, kind: Holding['kind']): string => `${STATION_NAMES[(hashStr(b.id) + n) % STATION_NAMES.length]} ${kind === 'station' ? 'Station' : 'Outpost'}`;
-/** Buys a claim. Ground claims start as an outpost, orbit claims as a station that still needs its core. */
-export function claim(b: Body, mode: 'ground' | 'orbit'): Result {
+export { HOLDING_NAME_MAX };
+const nameKey = (n: string): string => n.trim().toLowerCase();
+/** Plain-text holding name: control characters dropped, whitespace collapsed, trimmed. Returns the name or an error. Angle brackets are refused; the rest is plain text, escaped on render. */
+export function checkHoldingName(raw: unknown, except?: Holding): { ok: true; name: string } | { ok: false; msg: string } {
+  if (typeof raw === 'string' && /[<>]/.test(raw)) return { ok: false, msg: 'Names cannot contain < or >.' };
+  const name = typeof raw === 'string' ? raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+  if (!name) return { ok: false, msg: 'Give it a name.' };
+  if (name.length > HOLDING_NAME_MAX) return { ok: false, msg: `Names run to ${HOLDING_NAME_MAX} characters at most.` };
+  if (P.bases.list.some(h => h !== except && nameKey(h.name) === nameKey(name))) return { ok: false, msg: `You already hold a place called ${esc(name)}.` };
+  return { ok: true, name };
+}
+/** A generated name for a new holding on `b` (the system-name generator, so a wide pool), never one the player already uses. */
+export function suggestHoldingName(b: Body, kind: Holding['kind']): string {
+  const suffix = kind === 'station' ? 'Station' : 'Outpost', stem = (n: string): string => nameKey(n).replace(/ (station|outpost)$/, ''), used = new Set(P.bases.list.map(h => stem(h.name)));
+  const start = hashStr(b.id) + P.bases.nextId * 7919;
+  for (let i = 0; ; i++) {
+    const name = `${uniqueBaseName('holding', start + i)} ${suffix}`;
+    if (!used.has(stem(name))) return name;
+  }
+}
+/** Buys a claim. Ground claims start as an outpost, orbit claims as a station that still needs its core. `name` is the player's choice (a suggestion if omitted). */
+export function claim(b: Body, mode: 'ground' | 'orbit', name?: string): Result {
   const why = claimBlock(b, mode); if (why) return fail(why);
+  const kind: Holding['kind'] = mode === 'ground' ? 'outpost' : 'station';
+  let title = suggestHoldingName(b, kind);
+  if (name !== undefined) { const v = checkHoldingName(name); if (!v.ok) return fail(v.msg); title = v.name; }
   const kit = kitOf(mode), cost = kit ? 0 : claimCost(b); if (kit) takeKit(kit); else spend(cost);
-  const id = `h${P.bases.nextId++}`, kind: Holding['kind'] = mode === 'ground' ? 'outpost' : 'station';
-  const h: Holding = { id, name: holdingName(b, P.bases.nextId, kind), sys: b.sysId, body: b.id, mode, kind, since: gameDay(), modules: [], sell: true, besiegedUntil: 0, raidsHeld: 0, raidsLost: 0, last: 'Claim staked.' };
+  const id = `h${P.bases.nextId++}`;
+  const h: Holding = { id, name: title, sys: b.sysId, body: b.id, mode, kind, since: gameDay(), modules: [], sell: true, besiegedUntil: 0, raidsHeld: 0, raidsLost: 0, last: 'Claim staked.' };
   P.bases.list.push(h); syncDiff(); touchBases();
   logLine(`Claimed ${b.name}: ${h.name}`);
   pushNews({ day: gameDay(), kind: 'player', text: `${P.name} stakes a claim on ${b.name}: ${h.name}.`, sys: b.sysId });
   const where = mode === 'orbit' ? ' Its beacon is in orbit now: dock there to order the core.' : '';
-  return ok((kit ? `${h.name} claimed with a ${JOB_ITEM[kit].name.toLowerCase()}.` : `${h.name} claimed for ${cost.toLocaleString()} cr.`) + where);
+  return ok((kit ? `${esc(h.name)} claimed with a ${JOB_ITEM[kit].name.toLowerCase()}.` : `${esc(h.name)} claimed for ${cost.toLocaleString()} cr.`) + where);
+}
+/** Renames a holding. The station body and every list read `h.name`, so they follow on the next overlay rebuild. */
+export function renameHolding(h: Holding, raw: unknown): Result {
+  const v = checkHoldingName(raw, h); if (!v.ok) return fail(v.msg);
+  h.name = v.name; touchBases();
+  return ok(`Renamed to ${esc(h.name)}.`);
 }
 const spend = (n: number): void => { addCredits(-n); P.bases.ledger.spent += n; };
 
@@ -222,7 +251,7 @@ export function orderModule(h: Holding, id: BaseModuleId): Result {
   const d = BASE_MODULE[id]; spend(d.cost);
   h.modules.push({ id, level: 1, state: 'building', need: { ...d.materials }, days: d.days, downUntil: 0 });
   touchBases();
-  return ok(`${d.name} ordered. Haul ${Object.keys(d.materials).map(k => `${d.materials[k]} t ${COMMODITY[k].name}`).join(', ')} to ${h.name}.`);
+  return ok(`${d.name} ordered. Haul ${Object.keys(d.materials).map(k => `${d.materials[k]} t ${COMMODITY[k].name}`).join(', ')} to ${esc(h.name)}.`);
 }
 export const upgradeCostOf = (m: BaseModuleState): number => Math.round(def(m).cost * BASE_RULES.upgradeCost * (m.level + 1));
 export function upgradeBlock(h: Holding, idx: number): string {
@@ -247,7 +276,7 @@ export function convertToStation(h: Holding): Result {
   const why = convertBlock(h); if (why) return fail(why);
   if (kitOf('orbit')) takeKit('station-kit'); else spend(BASE_RULES.upgradeCost2);
   h.kind = 'station'; h.name = h.name.replace(/Outpost$/, 'Station'); syncDiff(); touchBases();
-  return ok(`${h.name} is now a station. Order its core to bring the station modules online.`);
+  return ok(`${esc(h.name)} is now a station. Order its core to bring the station modules online.`);
 }
 /** The commodities a holding still needs delivered for construction, summed over modules. */
 export function materialsNeeded(h: Holding): Record<string, number> {

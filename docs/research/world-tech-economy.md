@@ -39,6 +39,10 @@ anchors. Everything not anchored to a real source is marked **FICTION**.
 
 - Price (current code, `src/sim/game/galaxy.ts:485-493`): `undisturbedPrice = base × spread × daily sine × sectorMood.price
   × worldPriceFactor`. `ECON_SPREAD = { out: 0.8, in: 1.4 }` (`src/content/data/commodities.ts`).
+- In-system margin: `IN_SYSTEM_MARGIN = { share: 1 }` (`src/content/data/commodities.ts`, ISL-145). Where one market of a system
+  makes a good and another market of the same system needs it, both ends keep `share` of their spread. Real anchor: none
+  numerically. **FICTION**, after the plain arbitrage argument that markets a few hours apart cannot hold the gap that markets
+  jumps apart can. Ships at 1 (off); the tuning record is in `docs/balance-sim.md`.
 - Market depth: `DEPTH` (`src/content/data/world.ts:45`), with `scale 180`, `refBase 160`, `valueExp 1.2` and site scales for
   city, station, colony, outpost and dig sites.
 - World events: `EVENTS` (`src/content/data/world.ts:28`), a 22% daily chance, at most 8 active, each with a price effect per
@@ -48,14 +52,13 @@ anchors. Everything not anchored to a real source is marked **FICTION**.
 - Real anchor: none for the price curve. **FICTION.** The spread (`0.8` out and `1.4` in) is a game convention that sets
   the station margin; it is not calibrated to market data.
 
-## 5. Security and encounters
+## 5. Patrol coverage and encounters
 
-- Security is `securityOf(sysId)` (`src/sim/game/security.ts:14-23`), derived from danger, faction and capital. The formulas are in
-  `docs/security.md`. The lawful value is `1 − danger · 1.7`, the capital floor is 0.9, pirate systems sit near −0.7, and
-  unclaimed space is null-sec. The band thresholds are 0.5 (high) and 0.1 (low).
+- Patrol coverage is derived per system (`src/sim/game/patrol.ts`) from who patrols it, and shown as 0-100%. The formulas are in
+  `docs/patrol-coverage.md`. Bands: Patrolled (60-100%), Frontier (25-59%), Lawless (0-24%); unclaimed space is Lawless.
 - Danger (`galaxy.ts:172, 177, 184`): pirate 0.85; lawful `0.08 + 0.3 · d_norm`; unclaimed `U(0.4, 0.8)`; an enemy neighbour
   adds 0.25.
-- Encounter curve: `docs/security.md` lists it, with the measured per-band ambush rates. **Real anchor:** none. The rates are
+- Encounter curve: `docs/patrol-coverage.md` lists it, with the measured per-band ambush rates. **Real anchor:** none. The rates are
   FICTION calibrated by the test in `tests/world/encounters.sim.test.ts`.
 
 ## 6. Missions and hazards

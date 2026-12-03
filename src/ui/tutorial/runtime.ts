@@ -170,13 +170,15 @@ function driftTick(dt: number): void {
   if (coastT >= DRIFT_HOLD && v >= coastV * 0.9) event('drifted');
 }
 
-/** The forced escape: the station's guns clear the raiders and the ship is carried out to the jump point, clear of the star, so the drive can spool. */
+/** The forced escape: the station's guns clear the raiders and the ship is carried out to the gate for the next system (ISL-145), so the jump can start. */
 function driveOff(): void {
   for (const r of raiders as { dead: boolean }[]) if (!r.dead) arena().damage(r as never, 1e9, null, null);
   const hop = arena().nextHop(), g = galaxy(), p = player();
   if (hop >= 0) { // the jump runs the ship at the next system, so it must start outside the star and facing away from it
-    const a = Math.atan2(g[hop].y - g[P.sys].y, g[hop].x - g[P.sys].x), d = arena().jumpLimit() + 400;
-    p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; p.vx = p.vz = 0; p.rot = a;
+    const a = Math.atan2(g[hop].y - g[P.sys].y, g[hop].x - g[P.sys].x), gate = arena().gateTo(hop);
+    if (gate) { const at = arena().gatePos(gate); p.x = at.x; p.z = at.z; } // jumps leave from gates: into the gate's mouth
+    else { const d = arena().jumpLimit() + 400; p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; }
+    p.vx = p.vz = 0; p.rot = a;
   }
   app.toast(t('tut.driven')); app.toast(t('tut.jumpNow'));
 }
