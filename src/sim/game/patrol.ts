@@ -1,15 +1,24 @@
 // Patrol coverage (ISL-70, reworked ISL-197): how much of a system's space a faction actually patrols, 0..1 and shown as a whole
 // percentage. Every encounter, law and AI decision reads it through coverageOf(); the generators feed it. It has two parts: a base
 // derived from the galaxy seed (who owns the system, how far it lies from its owner's core worlds and the war front, its stations and
-// naval bases; never saved) and a drift in P.diff.patrol (world state, saved: piracy and destroyed patrols lower it, bounty work and
+// real naval bases and fixed-rule stations from infrastructure.ts; never saved) and a drift in P.diff.patrol (world state, saved: piracy and destroyed patrols lower it, bounty work and
 // faction control raise it, always within +-PATROL.drift.driftMax points of the base). The UI only ever reads the result.
 import { FACTION } from '../../content/tables';
 import { PATROL, CoverageCurve } from '../../content/data/patrol';
-import { clamp, hashStr } from '../../core/util';
+import { clamp } from '../../core/util';
+import { hasNavalBase, fixedStationCount } from './infrastructure';
 import { galaxy } from './galaxy';
 import { P } from './state';
 
 export type CoverageBand = 'patrolled' | 'frontier' | 'lawless';
+
+/** Coverage a system borrows from a same-faction naval base one or two jumps away (its own base is worth more: navalBonus). */
+function navalReach(s: { id: number; faction: string; links: number[] }): number {
+  const G = galaxy(), B = PATROL.base;
+  const near = (id: number) => G[id] && G[id].faction === s.faction && hasNavalBase(G[id]);
+  if (s.links.some(near)) return B.navalNear[0];
+  return s.links.some(l => G[l]?.links.some(l2 => l2 !== s.id && near(l2))) ? B.navalNear[1] : 0;
+}
 
 /** Generated base coverage of a system in whole points (0..100): the seed's side of the story, before any drift. */
 export function baseCoveragePoints(sysId: number): number {
@@ -19,8 +28,7 @@ export function baseCoveragePoints(sysId: number): number {
   if (f?.pirate) v = B.pirateBase - s.danger * B.pirateSlope;
   else if (s.faction === 'none') v = Math.min(B.lawlessBase, B.lawlessBase - (s.danger - 0.4) * B.lawlessSlope);
   else {
-    const naval = s.capital || ((hashStr(`navy|${s.id}`) >>> 0) % 1000) / 1000 < B.navalChance;
-    v = 100 - s.danger * B.dangerSlope + B.stationBonus * (s.tech - 2) + (naval ? B.navalBonus : 0);
+    v = 100 - s.danger * B.dangerSlope + B.stationBonus * (fixedStationCount(s) - 1) + (hasNavalBase(s) ? B.navalBonus : navalReach(s));
     if (s.capital) v = Math.max(v, B.capitalMin);
   }
   return Math.round(clamp(v, 0, 100));
@@ -85,8 +93,8 @@ export function onShipLost(sysId: number, faction: string): void {
 export function patrolDay(_day: number, contested: Iterable<number>, controlOfOwner: (sysId: number) => number): void {
   if (!P?.diff) return;
   const D = PATROL.drift, seen = new Set<string>(Object.keys(P.diff.patrol ?? {}));
-  for (const id of contested) seen.add(String(id));
-  const isContested = new Set([...contested].map(String));
+  const isContested = new Set([...contested].map(String));   // the caller may pass a single-use iterator (Map.keys()): read it exactly once
+  for (const k of isContested) seen.add(k);
   for (const k of seen) {
     const id = +k, target = isContested.has(k) ? ((controlOfOwner(id) / 100) - 0.5) * 2 * D.controlMax : 0;
     const d = driftOf(id); setDrift(id, d + (target - d) * D.relax);

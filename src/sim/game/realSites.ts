@@ -15,6 +15,7 @@ import { STATION_TYPES, SITE_SERVICES, Site, Sys } from './galaxy';
 import { periodS } from './astro';
 import { RealDetail, RealGameBody, realDetail, updateRealOrbits } from './realDetail';
 import { kmToGu } from './scale';
+import { hasNavalBase } from './infrastructure';
 
 const STATION_COLOR = 0xaaaaaa, DERELICT_COLOR = 0x666b74;
 const logUniform = (r: RNG, [a, b]: readonly number[]) => Math.exp(r.range(Math.log(a), Math.log(b)));
@@ -124,7 +125,7 @@ export function realSystemDetail(sys: Sys): RealDetail {
     if (sys.tech >= 2) stationAt(main, 'tradehub');
     if (sys.tech >= 3 && r.chance(0.7)) stationAt(main, 'shipyard');
     if (sys.tech >= 4 || sys.capital) stationAt(anyPlanet(), 'research');
-    if (sys.capital || (sys.danger > 0.3 && sys.tech >= 3 && r.chance(0.6))) stationAt(anyPlanet(), 'military');
+    if (hasNavalBase(sys)) stationAt(anyPlanet(), 'military');
     if (sys.tech >= 3 && r.chance(0.5)) stationAt(main, 'habitat');
     if (giants.length && r.chance(0.75)) stationAt(r.pick(giants), r.chance(0.6) ? 'fueldepot' : 'refinery');
     if (fields.length && r.chance(0.7)) stationAt(anyPlanet(), 'miningstation');

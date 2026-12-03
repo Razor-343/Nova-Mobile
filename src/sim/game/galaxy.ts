@@ -11,6 +11,7 @@ import { realSystemDetail } from './realSites';
 import { galaxySize, isFarRoute, estimateJumps, isScaled, lazyGalaxy, onGalaxyReset, routeScaled, sectorMood, sectorOf, setExtraSystems } from './galaxyScale';
 import { DARK } from '../../content/data/interstellar';
 import { darkSystem, moodSector } from './darkSystems';
+import { hasNavalBase } from './infrastructure';
 
 export { GALAXY_SEED };
 
@@ -394,7 +395,7 @@ function generateDetail(id: number): SysDetail {
     if (sys.tech >= 2) stationAt(main, 'tradehub');
     if (sys.tech >= 3 && r.chance(0.7)) stationAt(main, 'shipyard');
     if (sys.tech >= 4 || sys.capital) stationAt(r.pick(planets), 'research');
-    if (sys.capital || (sys.danger > 0.3 && sys.tech >= 3 && r.chance(0.6))) stationAt(r.pick(planets), 'military');
+    if (hasNavalBase(sys)) stationAt(r.pick(planets), 'military');
     if (sys.tech >= 3 && r.chance(0.5)) stationAt(main, 'habitat');
     if (giants.length && r.chance(0.75)) stationAt(r.pick(giants), r.chance(0.6) ? 'fueldepot' : 'refinery');
     if (fields.length && r.chance(0.7)) stationAt(r.pick(planets), 'miningstation');

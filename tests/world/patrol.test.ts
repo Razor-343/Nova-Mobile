@@ -5,6 +5,8 @@ import { FACTION } from '../../src/content/tables';
 import { PATROL } from '../../src/content/data/patrol';
 import { galaxy } from '../../src/sim/game/galaxy';
 import { coverageOf, bandOf, bandOfSystem, curveAt, ambushChanceOf, preplacedMeanOf, coverageText, baseCoveragePoints, driftOf, nudgeCoverage, onShipLost, patrolDay } from '../../src/sim/game/patrol';
+import { hasNavalBase, fixedStationCount } from '../../src/sim/game/infrastructure';
+import { systemDetail } from '../../src/sim/game/galaxy';
 import { combatStrength, pirateGrade } from '../../src/sim/game/ai';
 import { SHIP } from '../../src/content/tables';
 
@@ -109,5 +111,36 @@ describe('pirate grade scales with the player and is capped by the band', () => 
   });
   it('strength never lowers the grade', () => {
     let last = pirateGrade(0, 2); for (const s of [2, 5, 10, 20, 40, 80, 200]) { const g = pirateGrade(s, 2); expect(g.tier).toBeGreaterThanOrEqual(last.tier); expect(g.group).toBeGreaterThanOrEqual(last.group); last = g; }
+  });
+});
+
+describe('patrol infrastructure matches the generated stations (ISL-197 review)', () => {
+  const stationsOf = (id: number) => systemDetail(id).bodies.filter(b => b.kind === 'station' && !FACTION[b.faction]?.pirate);
+  it('a system has a naval base exactly when hasNavalBase says so, and its fixed-rule stations are all there', () => {
+    let navals = 0;
+    for (const s of galaxy().slice(0, 90)) {
+      const st = stationsOf(s.id), has = st.some(b => b.sub === 'military');
+      expect(has, s.name).toBe(hasNavalBase(s)); if (has) navals++;
+      const fixed = st.filter(b => ['tradehub', 'research', 'military'].includes(b.sub)).length;
+      expect(fixed, s.name).toBe(fixedStationCount(s));
+    }
+    expect(navals).toBeGreaterThan(5);
+  });
+  it('a naval base and a base next door raise the base coverage', () => {
+    const lawful = galaxy().filter(s => !s.capital && FACTION[s.faction] && !FACTION[s.faction].pirate && s.faction !== 'none' && s.tech >= 3);
+    const withBase = lawful.filter(hasNavalBase), without = lawful.filter(s => !hasNavalBase(s) && s.danger > 0.3);
+    expect(withBase.length).toBeGreaterThan(0); expect(without.length).toBeGreaterThan(0);
+    const mean = (l: typeof lawful) => l.reduce((n, s) => n + baseCoveragePoints(s.id), 0) / l.length;
+    expect(mean(withBase)).toBeGreaterThan(mean(without));
+  });
+});
+
+describe('patrolDay with the world tick\'s single-use iterator', () => {
+  beforeEach(() => { newPlayer('Tester', 0); });
+  it('drifts contested systems and calls the control callback when given Map.keys()', () => {
+    const id = galaxy().find(s => !s.capital && FACTION[s.faction] && !FACTION[s.faction].pirate)!.id;
+    const m = new Map([[id, true]]); let calls = 0;
+    for (let d = 0; d < 20; d++) patrolDay(d, m.keys(), () => { calls++; return 100; });
+    expect(calls).toBeGreaterThan(0); expect(driftOf(id)).toBeGreaterThan(0);
   });
 });

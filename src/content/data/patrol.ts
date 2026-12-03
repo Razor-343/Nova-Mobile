@@ -8,9 +8,9 @@ export const PATROL = {
   /** Band edges on the displayed whole percentage: Patrolled >= patrolledMin, Frontier >= frontierMin, Lawless below. */
   patrolledMin: 60, frontierMin: 25,
   /** The generated base coverage (points 0..100). Distance to the owner's core worlds and the faction front arrive through the generator's
-   *  `danger`; stations (tech level) and a naval base add to it. Lawful owners: 100 - danger * dangerSlope + stationBonus * (tech - 2) + navalBonus. */
+   *  `danger`; the owner's real stations (trade hub, research station, naval base: infrastructure.ts) add to it, and so does a naval base in the system (navalBonus) or one or two jumps away (navalNear). Lawful owners: 100 - danger * dangerSlope + stationBonus * (stations - 1) + naval. */
   base: {
-    dangerSlope: 135, stationBonus: 2, navalBonus: 8, navalChance: 0.15, capitalMin: 92,
+    dangerSlope: 135, stationBonus: 2, navalBonus: 8, navalNear: [4, 2] as readonly number[], capitalMin: 92,
     /** Unclaimed space: lawlessBase - danger * lawlessSlope (never above lawlessBase). Pirate-held space: pirateBase - danger * pirateSlope. */
     lawlessBase: 20, lawlessSlope: 12, pirateBase: 14, pirateSlope: 12,
   },

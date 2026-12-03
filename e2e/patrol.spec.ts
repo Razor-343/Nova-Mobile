@@ -32,11 +32,13 @@ test('Patrolled: jump in, fly two minutes, no hostile contacts; the map shows th
   await expect(info1).toBeVisible();
   await expect(info1.locator('.cov')).toHaveText(`${Math.round(run.sec * 100)}%`);
   await expect(info1).not.toContainText('Threat'); await expect(info1).not.toContainText('threat');
-  await page.screenshot({ path: info.outputPath('map-coverage.png') });
+  await page.setViewportSize({ width: 390, height: 844 }); // phone portrait, for the PR evidence
+  await info.attach('map-legend-and-system-panel', { body: await page.screenshot({ path: info.outputPath('map-coverage.png') }), contentType: 'image/png' });
+  await info.attach('system-panel', { body: await info1.screenshot({ path: info.outputPath('system-panel.png') }), contentType: 'image/png' });
   expect(errors).toEqual([]);
 });
 
-test('the route planner warns before a route leaves Patrolled space, and not for a Patrolled route', async ({ page }) => {
+test('the route planner warns before a route leaves Patrolled space, and not for a Patrolled route', async ({ page }, info) => {
   await start(page);
   // Fixture: the galaxy is seeded, so pick a system that has both a Frontier/Lawless and a Patrolled neighbour and stand the player there.
   const picks = await page.evaluate(async () => {
@@ -54,6 +56,8 @@ test('the route planner warns before a route leaves Patrolled space, and not for
     await page.keyboard.press('KeyM');
     const panel = page.locator('#overlay .ginfo');
     await expect(panel).toBeVisible();
+    if (warn) await page.setViewportSize({ width: 390, height: 844 });
+    if (warn) await info.attach('route-warning', { body: await page.screenshot({ path: info.outputPath('route-warning.png') }), contentType: 'image/png' });
     if (warn) await expect(panel.locator('.warn', { hasText: /Route enters/ })).toHaveCount(1); // present in the panel (this box has no fonts, so text boxes have no height)
     else await expect(panel.locator('.warn', { hasText: /Route enters/ })).toHaveCount(0);
     await page.locator('#overlay button[data-a="close"]').click({ force: true }); await expect(page.locator('#overlay .ginfo')).toHaveCount(0); // closed, so the next target re-selects

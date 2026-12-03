@@ -11,9 +11,11 @@ Every system has a patrol coverage: how much of its space a faction actually pat
 
 Coverage = **base** (from the galaxy seed, never saved) + **drift** (world state, saved in `P.diff.patrol`, points per system).
 
-**Base** (`baseCoveragePoints`): lawful owners start at `100 - danger x 135`, plus 2 points per tech level above 2 (stations) and 8
-for a naval base (every capital, and about 15% of other systems by a seeded hash); capitals are at least 92%. The generator's `danger`
-already carries the distance to the owner's core worlds and the faction front (border friction). Unclaimed space is at most 20%, and
+**Base** (`baseCoveragePoints`): lawful owners start at `100 - danger x 135`, plus 2 points per fixed-rule station beyond the first
+(trade hub, research station, naval base; `fixedStationCount` in `infrastructure.ts`), plus 8 for a naval base in the system, or 4 / 2 for
+a same-faction naval base one / two jumps away. Naval bases are the real ones: `hasNavalBase` (every lawful capital, and border systems
+with tech >= 3 on a seeded roll) is what both site generators use to place the station, so coverage and the stations a player sees agree.
+Capitals are at least 92%. The generator's `danger` already carries the distance to the owner's core worlds and the faction front. Unclaimed space is at most 20%, and
 pirate-held space is about 3-14%.
 
 **Drift** (`nudgeCoverage`, `onShipLost`, `patrolDay`), always within +-15 points of the base:
