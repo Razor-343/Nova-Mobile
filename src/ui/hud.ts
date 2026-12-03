@@ -1,6 +1,7 @@
 // Flight HUD: touch stick, action buttons, status bars, radar, on-screen markers, keyboard.
 import { createInteriorButton } from '../interior';
 import { app } from './app';
+import { drawBubble } from './driveBubble';
 import { World, isShip, Ship, Roid } from '../render/scene';
 import { FACTION } from '../content/tables';
 import { Body, galaxy } from '../sim/game/galaxy';
@@ -22,7 +23,7 @@ import { frontierAct } from './frontierPanel';
 import { save } from '../save/store';
 import { syncWorld } from '../sim/game/worldTick';
 import { beginBoarding } from '../sim/game/arenaBoarding';
-import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, requestLayout, runLayout } from './layout/manager';
+import { clearLayoutRegistry, hudBlocks, initLayout, onLayoutChange, registerFixed, registerFloat, registerObstacle, registerFloatWhenPresent, phoneSheetOpen, portraitSheetBand, requestLayout, runLayout, closePhoneWindows, onWindowOpened } from './layout/manager';
 import { clamp as clampN } from './layout/geometry';
 import { KM_PER_GU, distanceReadout, formatSpeed, hudDistance } from '../sim/game/scale';
 import type { Zone } from '../sim/game/systemGen';
@@ -75,6 +76,7 @@ export function initHud(world: World) {
     <div id="wclip"><svg id="reticle" width="120" height="120" viewBox="-60 -60 120 120" aria-hidden="true"><path id="rt-cone"/><circle id="rt-ring" r="${RETICLE_R}"/><path id="rt-hull" d="M0 -.5L.36 .5L0 .28L-.36 .5Z"/><path id="rt-nose" d="M0 -8L7 5L0 1L-7 5Z"/><circle id="rt-pro" r="4.5"/><path id="rt-retro" d="M-4 -4L4 4M4 -4L-4 4"/></svg></div><div id="lead"></div><div id="labels"></div><div id="edges"></div><div id="popups"></div><div id="bracket"></div>
     <div id="stick"><i></i></div><div id="dbg"></div>
     <div id="btns">
+      <button id="k-dock" data-h="dock" aria-label="${i18n('hud.controls')}" title="${i18n('hud.controls')}">${icon('controls', 'ic lg')}</button>
       <button id="k-ctx" class="ctx"><span id="k-ctx-l"></span><small id="k-ctx-s"></small></button>
       <div class="rowb"><button class="zb" data-h="zoomin" aria-label="${i18n('hud.zoomIn')}">${icon('plus')}</button><button class="zb" data-h="zoomout" aria-label="${i18n('hud.zoomOut')}">${icon('minus')}</button><button class="fc" data-h="face" id="k-face" aria-pressed="false">${i18n('hud.face')}</button><button class="nc" data-h="auto" id="k-auto">${icon('auto')}${i18n('hud.auto')}</button><button class="nc" data-h="cruise" id="k-cruise">${icon('cruise')}${i18n('hud.cruise')}</button></div>
       <div class="rowb"><button data-h="assist" id="k-assist" class="on">${i18n('hud.assist')}</button><button data-h="target" class="mid">${icon('target')}<span>${i18n('hud.target')}</span></button><button id="k-msl" class="mid">${icon('missile')}<span>${i18n('hud.missile')}</span></button><button id="k-fire" class="fire">${icon('fire')}<span>${i18n('hud.fire')}</span></button></div>
@@ -102,7 +104,7 @@ export function initHud(world: World) {
     zoomin: () => w.zoomBy(0.7), zoomout: () => w.zoomBy(1.4),
     face: () => { w.face = !w.face; syncToggles(); app.toast(i18n(w.face ? 'hud.faceOn' : 'hud.faceOff')); },
     frame: () => { w.setFeel({ combatFraming: !w.feel.combatFraming }); syncToggles(); app.toast(i18n(w.feel.combatFraming ? 'hud.frameOn' : 'hud.frameOff')); },
-    untarget: tap_untarget, auto: toggleAuto, cruise: toggleCruise, assist: toggleAssist, target: () => w.cycleTarget(),
+    dock: closePhoneWindows, untarget: tap_untarget, auto: toggleAuto, cruise: toggleCruise, assist: toggleAssist, target: () => w.cycleTarget(),
   };
   $('hud').addEventListener('click', e => { const el = (e.target as HTMLElement).closest('[data-h]') as HTMLElement; if (el) tap[el.dataset.h!](); });
   $('radar').addEventListener('click', systemScreen);
@@ -132,11 +134,11 @@ export function initHud(world: World) {
 /** Registers every HUD element with the layout system (ISL-72). Fixed clusters are anchored by CSS and reserve their rects; the rest are placed
  *  into the free space, in priority order. New HUD elements join here: registerFixed for a corner cluster, registerFloat for anything movable. */
 function initHudLayout() {
-  initLayout($('hud'));
+  initLayout($('hud')); onWindowOpened(closeRadial, () => $('menu').classList.contains('open')); // phones: one panel at a time
   registerFixed($('lcol'), 'status', 'top-left');
   registerFixed($('radar'), 'radar', 'top-right'); registerFixed($('btns'), 'buttons', 'bottom-right');
   registerObstacle(document.getElementById('rt-ring') as unknown as SVGElement, 'reticle'); registerObstacle($('bracket'), 'bracket'); // world-anchored: reserved, never moved
-  registerFloat($('radial'), 'radial', 'top-left', 'tl', { below: 'status' }); // the context (radial) menu opens under the menu row
+  registerFloat($('radial'), 'radial', 'top-left', 'tl', { below: 'status', phoneSheet: true }); // the context (radial) menu opens under the menu row; on phones it is a sheet like the windows
   registerFloat($('fleet'), 'wing-chips', 'top-right', 'tr');
   registerFloat(createInteriorButton($('hud'), w), 'interior', 'bottom-right', 'br', { below: 'buttons' }); // enter your own ship's interior (ISL-154)
   registerFloat($('readouts'), 'readouts', 'top-center', 'tc'); // target readout over the destination box: one stacked block, so the two can never overlap or swap sides
@@ -174,9 +176,10 @@ function contextAction() {
   const c = w.context;
   if (c.kind === 'body' && c.body) { w.autopilot = false; w.cruise = false; approach(c.body); }
   else if (c.kind === 'jump') w.startJump();
+  else if (c.kind === 'drive') app.toast(w.engageDrive());   // ISL-145: spool (or cancel) the flown interstellar drive
   else if (c.kind === 'board') { const why = beginBoarding(w.arena); if (why) app.toast(why); }
   else if (c.kind === 'contact' && c.contact) investigateContact(c.contact);
-  else if (c.hint) app.toast(c.label === 'JUMP' ? i18n('hud.cannotJump', { reason: c.hint }) : c.hint);
+  else if (c.hint) app.toast(c.label === 'GATE' ? i18n('hud.cannotJump', { reason: c.hint }) : c.hint);
 }
 
 /** The context button next to an anomaly, drifting derelict or scan site: investigate it (the Frontier tab's action, from the cockpit). */
@@ -249,6 +252,7 @@ function initKeys() {
 }
 
 function setRadial(open: boolean) {
+  if (open) closePhoneWindows(); // phones: one panel at a time
   $('menu').classList.toggle('open', open); requestLayout(); $('menu-btn').setAttribute('aria-expanded', String(open)); $('radial').setAttribute('aria-hidden', String(!open));
   $('radial').querySelectorAll('button').forEach(b => b.setAttribute('tabindex', open ? '0' : '-1'));
 }
@@ -270,6 +274,7 @@ export function updateHud() {
   const setW = (id: string, v: number) => css($(id), 'width', clamp(v * 100, 0, 100).toFixed(1) + '%');
   setW('b-sh', st.shieldMax ? p.shield / st.shieldMax : 0); setW('b-hu', p.hull / st.hullMax); setW('b-en', p.energy / st.ecap); setW('b-fu', P.fuel / st.fuelMax); setW('b-dv', w.deltaV() / w.deltaVFull());
   const now = performance.now();
+  if (drawBubble(w)) return;   // ISL-145: in the drive bubble the system left behind is not shown
   if (now - lastSlow >= SLOW_MS) { lastSlow = now; slowUpdate(); }
   drawRadar(); drawMarkers(); updateContactsHud(insetCache); drawArcs(); drawPopups();
 }
@@ -385,13 +390,23 @@ const SAFE_GAP_MIN = 24;
 function measureBlocks() {
   blocks = hudBlocks(14);
   // The camera steers the ship centre, so pad by the ring radius: the ring then clears every HUD block, not just the ship's centre point.
-  const cam = hudBlocks(RETICLE_R + 6), area = { l: insetCache.l, t: 8, r: insetCache.r, b: 8 };
-  const safe = safeRect(window.innerWidth, window.innerHeight, cam, area);
+  const W = window.innerWidth, H = window.innerHeight, pad = RETICLE_R + 6, band = portraitSheetBand(pad);
+  // Portrait sheet open: only the band above the sheet, kept a ring radius inside the screen, and only the HUD that cannot give way to the ring.
+  // Measuring the floats too made the ring and the floats chase each other, and on a crowded band the largest gap could fall under the sheet.
+  const cam = band ? band.blocks : hudBlocks(pad);
+  const area = band ? { l: Math.max(insetCache.l, pad), t: pad, r: Math.max(insetCache.r, pad), b: H - (band.top - pad) } : { l: insetCache.l, t: 8, r: insetCache.r, b: 8 };
+  const safe = safeRect(W, H, cam, area);
   // On a crowded screen safeRect gives up and returns the whole inset screen: steer into the largest free gap instead, so the ring still clears the HUD.
-  const whole = { l: area.l, t: area.t, r: window.innerWidth - area.r, b: window.innerHeight - area.b };
+  const whole = { l: area.l, t: area.t, r: W - area.r, b: H - area.b };
   const full = safe.l === whole.l && safe.t === whole.t && safe.r === whole.r && safe.b === whole.b;
   const gap = full ? largestGap(whole, cam, SAFE_GAP_MIN) : null;
-  w.safeRect = gap ?? safe;
+  // A phone sheet covers the middle of the screen: tell the scene, which slides the ship into the free rect even outside combat framing.
+  const sheet = phoneSheetOpen();
+  w.panelOpen = sheet;
+  const r = gap ?? safe;
+  // Portrait sheet: keep the ring low in the band, just above the sheet, so the floats (readouts, combat block) stack above it at full width.
+  // Mid-band, the ring split the band and squeezed the combat block into a sliver at 360x780 with the sheet at full height.
+  w.safeRect = band ? { ...r, t: Math.max(r.t, r.b - RETICLE_R) } : r;
 }
 
 function drawMarkers() {

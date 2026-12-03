@@ -120,7 +120,7 @@ Any E4 work must pick one source of truth per layout or retire the legacy path.
 - **Outputs:** undisturbed price per commodity per site per day, depth.
 - **Formula (`galaxy.ts:493-500`):** `undisturbedPrice = base × f`, where `f = (0.9 + hash(site, commodity) % 1000 / 5000)`
   `× spread × (1 + 0.07 · sin(day/6 + φ)) × sectorMood.price (scaled galaxies only) × worldPriceFactor`.
-  `spread` is `ECON_SPREAD = { out: 0.8, in: 1.4 }` (`commodities.ts`) for the site's export and import lists. `sectorMood`
+  `spread` is `ECON_SPREAD = { out: 0.8, in: 1.5 }` (`commodities.ts`) for the site's export and import lists. `sectorMood`
   is in `galaxyScale.ts:889`. Market depth `DEPTH` (`world.ts:45`), events `EVENTS` (`world.ts:28`, 22% daily chance, up to 8 active),
   war control `WAR` (`world.ts:7`).
 - **Real anchor:** none. The spread and event sizes are FICTION.

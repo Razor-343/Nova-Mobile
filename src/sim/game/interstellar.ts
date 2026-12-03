@@ -3,6 +3,10 @@
 // settled whenever anyone looks, so it carries on while the app is closed. Space is mostly empty: a trip meets only the contacts
 // the ship's sensors see along its track (sub-light) or a small chance per leg (supercruise). A contact stops the trip in a safe
 // hold: the clock of the trip pauses until the pilot decides, however long the app was closed.
+// ISL-145 (Addendum E2): the interstellar drive is flown. A supercruise departs only from the arena's spool (arenaDrive.ts), outside
+// the habitable zone and every mass lock; in transit the pilot flies the drive bubble and sees the sensor contacts the track passes
+// (optional: dropping out to one is the pilot's choice, while it is in reach), and space weather or an interdiction can force a
+// drop-out. The trip is still the clock and the record, so a save made mid-transit resumes where it was.
 //
 // Rules live here as pure-ish functions (they read the player state like the rest of sim/game), the UI only displays them (D5.3).
 // Multiplayer-readiness (D5): one clock, deterministic from (seed, trip seed), stable ids, pilot state in `Player.trip/deep/survey`.
@@ -17,7 +21,7 @@ import { planHaul, galaxyTimeAt, type HaulPlan } from '../relativity';
 import { addXp } from '../progression';
 import { P, addCredits, computeStats, logLine, paxUsed, removeCargo, stats, type Stats } from './state';
 import { galaxy, systemDetail, type Sys } from './galaxy';
-import { darkSystem, darkSystemsNear, isDarkId } from './darkSystems';
+import { darkSightLy, darkSystem, darkSystemsNear, isDarkId } from './darkSystems';
 import { isScaled, galaxySize, neighbourSectors, sectorAtPoint, sectorSystems } from './galaxyScale';
 import { siteById, sitesAlong, detects, type DeepSite } from './deepSpace';
 import { FLAGSHIP } from './holdings';
@@ -48,7 +52,11 @@ export const here = (): PlaceRef => (P.deep ? { k: 'deep', id: P.deep.id } : { k
 
 // ---------------------------------------------------------------- state
 
-export interface TripContact { id: string; kind: ContactKind; name: string; /** ms into the travel, holds excluded */ at: number; /** ly along the track */ ly: number; off: number; seed: number; done: boolean; }
+export interface TripContact {
+  id: string; kind: ContactKind; name: string; /** ms into the travel, holds excluded */ at: number; /** ly along the track */ ly: number; off: number; seed: number; done: boolean;
+  /** ISL-145: a sensor contact the flown drive passes. It holds the trip only if the pilot drops out to it while it is in reach. */
+  opt?: boolean;
+}
 export interface Trip {
   mode: 'sublight' | 'supercruise';
   from: PlaceRef; to: PlaceRef; /** the system the ship left (the arena places the arrival facing it) */ origin: number;
@@ -147,15 +155,22 @@ function people(shipYears: number, st: Stats): { persons: number; asleep: number
   return { persons, asleep, awake, wages, rations, lifeCover, sleepCrew, wakeCrew };
 }
 
-/** What a trip from the pilot's position to `to` would cost and take, with every contact the sensors show along the track. `zone` is the zone of space the ship is in. */
-export function quote(mode: Quote['mode'], to: PlaceRef, zone: Zone | null, now = wallNow()): Quote {
+/** Why a supercruise cannot be bought from a menu (ISL-145): the drive is spooled in flight. */
+export const FLY_THE_DRIVE = 'Set it as the drive target, fly out past the habitable zone and spool the drive in flight';
+
+/**
+ * What a trip from the pilot's position to `to` would cost and take, with every contact the sensors show along the track. `zone` is the zone
+ * of space the ship is in. A supercruise departs only from the flown drive (`flown`, arenaDrive.ts), which has checked the habitable zone and
+ * the mass locks itself; without it the quote is a plan, with FLY_THE_DRIVE as the reason it cannot depart from here.
+ */
+export function quote(mode: Quote['mode'], to: PlaceRef, zone: Zone | null, now = wallNow(), flown = false): Quote {
   const from = here(), a = placeOf(from), b = placeOf(to);
   if (!a || !b) return blank(mode, from, to, 'Unknown destination');
   const q = blank(mode, from, to, ''); q.fromName = shownName(from); q.toName = shownName(to); q.zone = zone;
   if (P.trip) { q.why = 'A trip is already under way'; return q; }
   if (samePlace(from, to)) { q.why = 'You are already there'; return q; }
   q.ly = lyBetween(a, b);
-  const block = departureBlock(mode, zone); if (block) { q.why = block; return q; }
+  const block = mode === 'sublight' ? departureBlock(mode, zone) : ''; if (block) { q.why = block; return q; }
   const st = stats(), seed = tripSeed(from, to, mode);
   let contacts: TripContact[] = [];
   if (mode === 'sublight') {
@@ -177,6 +192,7 @@ export function quote(mode: Quote['mode'], to: PlaceRef, zone: Zone | null, now 
       const kind = pickKind(r), def = CONTACT[kind], f = r.range(0.2, 0.9);
       contacts.push({ id: `sc:${seed}:${i}`, kind, name: `${r.pick(def.names)} (drop-out)`, at: Math.round(plan.legMs.slice(0, i).reduce((n, x) => n + x, 0) + plan.legMs[i] * f), ly: (i + f) * plan.legLy, off: 0, seed: r.int(1, 2 ** 30), done: false });
     }
+    contacts.push(...flownContacts(a, b, q.ly, plan, seed, st));
   }
   contacts = contacts.sort((x, y) => x.at - y.at);
   q.contacts = contacts;
@@ -185,11 +201,36 @@ export function quote(mode: Quote['mode'], to: PlaceRef, zone: Zone | null, now 
     Object.assign(q, { persons: pp.persons, asleep: pp.asleep, awake: pp.awake, wages: pp.wages, rations: pp.rations, lifeCover: pp.lifeCover });
   }
   q.warnings = warnings(q.galaxyDays, now);
-  if (P.fuel < q.fuel && !infiniteFuel()) q.why = `Needs ${q.fuel.toFixed(1)} fuel, you have ${P.fuel.toFixed(1)}`;
+  if (mode === 'supercruise' && !flown && !P.deep) q.why = FLY_THE_DRIVE;
+  else if (P.fuel < q.fuel && !infiniteFuel()) q.why = `Needs ${q.fuel.toFixed(1)} fuel, you have ${P.fuel.toFixed(1)}`;
   else if (P.credits < q.wages) q.why = `Crew wages for the trip come to ${q.wages.toLocaleString()} cr`;
   else if ((P.cargo.food ?? 0) < q.rations) q.why = `Needs ${q.rations} t of Provisions for the crew, you have ${P.cargo.food ?? 0} t`;
   q.ok = !q.why;
   return q;
+}
+/**
+ * The flown drive's own contacts (ISL-145): space weather on each leg and interdiction near a dangerous end force a drop-out; the deep-space
+ * sites within SUPERCRUISE.sensorLy of the track that the sensors detect pass by as optional contacts the pilot may drop out to.
+ */
+function flownContacts(a: Place, b: Place, ly: number, plan: CruisePlan, seed: number, st: Stats): TripContact[] {
+  const out: TripContact[] = [], atLy = (x: number) => Math.round(plan.travelMs * Math.max(0, Math.min(1, x / ly)));
+  for (let i = 0; i < plan.legs; i++) {
+    const r = new RNG(`${seed}|storm|${i}`); if (!r.chance(SUPERCRUISE.stormChance)) continue;
+    const at = (i + r.range(0.15, 0.85)) * plan.legLy;
+    out.push({ id: `st:${seed}:${i}`, kind: 'storm', name: r.pick(CONTACT.storm.names), at: atLy(at), ly: at, off: 0, seed: r.int(1, 2 ** 30), done: false });
+  }
+  const ends: [Place, boolean][] = [[a, false], [b, true]];
+  for (const [end, arriving] of ends) {
+    const danger = end.sys && !end.sys.dark ? end.sys.danger : 0, r = new RNG(`${seed}|interdict|${arriving ? 1 : 0}`);
+    if (!danger || !r.chance(SUPERCRUISE.interdictChance * danger)) continue;
+    const d = Math.min(ly / 2, SUPERCRUISE.interdictLy * r.range(0.3, 1)), at = arriving ? ly - d : d;
+    out.push({ id: `in:${seed}:${arriving ? 1 : 0}`, kind: 'interdict', name: r.pick(CONTACT.interdict.names), at: atLy(at), ly: at, off: 0, seed: r.int(1, 2 ** 30), done: false });
+  }
+  for (const r of sitesAlong(a, b, SUPERCRUISE.sensorLy)) {
+    if (r.along <= 0 || r.along >= ly || !detects(P.mods, st.scan, r.site.kind, r.off)) continue;
+    out.push({ id: r.site.id, kind: r.site.kind, name: r.site.name, at: atLy(r.along), ly: r.along, off: r.off, seed: hashStr(`c|${r.site.id}`), done: false, opt: true });
+  }
+  return out;
 }
 const tripSeed = (from: PlaceRef, to: PlaceRef, mode: string): number => hashStr(`trip|${mode}|${from.k}${from.id}|${to.k}${to.id}|${survey().trips}|${P.name}`);
 const pickKind = (r: RNG): ContactKind => {
@@ -220,9 +261,9 @@ export function warnings(galaxyDays: number, now = wallNow()): Warning[] {
 
 // ---------------------------------------------------------------- departure
 
-export function depart(asked: Quote): Result {
+export function depart(asked: Quote, flown = false): Result {
   if (P.trip) return fail('A trip is already under way');
-  const q = quote(asked.mode, asked.to, asked.zone);   // re-quote: the state may have moved since the panel was drawn
+  const q = quote(asked.mode, asked.to, asked.zone, wallNow(), flown);   // re-quote: the state may have moved since the panel was drawn
   if (!q.ok) return fail(q.why || 'Cannot depart');
   const st = stats(), seed = tripSeed(q.from, q.to, q.mode);
   const pp = q.mode === 'sublight' ? people(q.shipYears, st) : { sleepCrew: [] as string[], wakeCrew: [] as string[] };
@@ -255,7 +296,7 @@ export function tripProgress(t: Trip, now = wallNow()): number {
 export function settleTrip(now = wallNow()): TripEvent[] {
   const t = P?.trip; if (!t) return [];
   if (t.hold) return [];
-  const next = t.contacts.filter(c => !c.done).sort((a, b) => a.at - b.at)[0];
+  const next = t.contacts.filter(c => !c.done && !c.opt).sort((a, b) => a.at - b.at)[0];
   if (next && contactTime(t, next) <= Math.min(now, tripEnd(t))) {
     t.hold = { id: next.id, since: contactTime(t, next) };
     bus.emit('tripContact', { kind: next.kind });
@@ -263,6 +304,32 @@ export function settleTrip(now = wallNow()): TripEvent[] {
   }
   if (now >= tripEnd(t)) return [{ type: 'arrived', to: arrive(t), origin: t.origin }];
   return [];
+}
+
+/** A sensor contact the flown drive passes (ISL-145): how far ahead it is, or whether it is in reach to drop out to now. */
+export interface Passing { contact: TripContact; /** ms until it is abeam (negative once passed) */ inMs: number; inReach: boolean }
+/** Optional contacts of the running trip not yet passed out of reach, nearest first. */
+export function passing(now = wallNow()): Passing[] {
+  const t = P?.trip; if (!t || t.hold) return [];
+  const win = SUPERCRUISE.dropWindowS * 1000, out: Passing[] = [];
+  for (const c of t.contacts) {
+    if (!c.opt || c.done) continue;
+    const inMs = contactTime(t, c) - now; if (inMs < -win) continue;
+    out.push({ contact: c, inMs, inReach: inMs <= 0 });
+  }
+  return out.sort((a, b) => a.inMs - b.inMs);
+}
+/** Drops out of the drive at a passing contact while it is in reach: the trip holds there like at a forced contact. */
+export function dropOut(id: string, now = wallNow()): Result {
+  const t = P?.trip; if (!t) return fail('Not under way');
+  if (t.hold) return fail('Already dropped out');
+  const p = passing(now).find(x => x.contact.id === id);
+  if (!p) return fail('Out of sensor reach');
+  if (!p.inReach) return fail(`Not abeam yet: ${Math.ceil(p.inMs / 1000)} s`);
+  if (contactTime(t, p.contact) > tripEnd(t)) return fail('Out of sensor reach');
+  t.hold = { id, since: now };
+  bus.emit('tripContact', { kind: p.contact.kind });
+  return { ok: true, msg: `Dropped out: ${p.contact.name}` };
 }
 
 /** The hold's contact, its choices and what each would need. */
@@ -364,10 +431,10 @@ export function collectProbes(now = wallNow()): number[] {
 }
 
 /** Dark systems a pilot can see on the map: charted or visited ones anywhere, and every unlit star within interstellar range
- *  (DARK.sightLy, the planner's reach). ISL-141: this was a fixed 30 ly against one dark system per 36 ly cell, so a pilot saw 0-2. */
+ *  (darkSightLy(), the planner's reach). ISL-141: this was a fixed 30 ly against one dark system per 36 ly cell, so a pilot saw 0-2. */
 export function knownDarkSystems(): { id: number; charted: boolean }[] {
   const at = placeOf(here()); if (!at) return [];
-  const ids = new Set<number>([...survey().charted, ...P.visited.filter(isDarkId), ...darkSystemsNear(at.x, at.y, DARK.sightLy)]);
+  const ids = new Set<number>([...survey().charted, ...P.visited.filter(isDarkId), ...darkSystemsNear(at.x, at.y, darkSightLy())]);
   return [...ids].filter(id => !!darkSystem(id)).map(id => ({ id, charted: survey().charted.includes(id) || P.visited.includes(id) })).sort((a, b) => a.id - b.id);
 }
 

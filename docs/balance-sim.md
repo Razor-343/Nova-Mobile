@@ -111,3 +111,48 @@ These are economy changes, not agent changes: the agents are as described above.
 path-dependent (route choices and upgrade timing), so nearby values were checked as well. With `valueExp` 1.2 and
 half-life 3, station depth 2.8, 2.9, 3.0 and 3.1 all pass. The miner gains a little from deeper ports for cheap ore
 (4.22M at 30 h); the fighter does not trade and is unchanged.
+
+## Gate-network retune attempt (ISL-145): in-system margin
+
+The formed galaxy moves the trader's home to system 160: two stations and a city that make and buy each other's
+crystal, electronics and arms. The Skiff loops between them at one `dockDays` per hop and has about 78k by 1.05 h
+on every spread, depth and half-life setting tried, so the trader ends 2 h at 77-127k (band 45-75k). Those knobs scale
+in-system and inter-system trade together, so none of them could cut only the home loop.
+
+`IN_SYSTEM_MARGIN.share` (`commodities.ts`, read in `galaxy.undisturbedPrice`) is the knob for that loop. Where one
+market of a system makes a good and a different market of the same system needs it, local haulers close most of the
+gap, so both ends keep only `share` of their spread (`1 + (spread - 1) * share`). A system without such a pair,
+including every single-market system, prices exactly as before (`tests/world/economy.test.ts`). **It ships at share
+0.6 with `ECON_SPREAD.in` 1.5** (was 1.4), the one set in the sweep below that passes every band for all three strategies.
+
+17 full gate runs (trader / miner / fighter at 2 / 6 / 15 / 30 h; fighter was 58k / 292k / 1.18M / 3.33M in every run):
+
+| share | other | trader | miner | gate |
+|---|---|---|---|---|
+| 1 | - | 81k / 358k / 1.05M / 4.12M | 50k / 277k / 1.74M / 4.22M | trader 2 h, 15 h; ratio 6-15 h |
+| 0.8 | - | 88k / 308k / 1.05M / 3.54M | 46k / 260k / 1.54M / 3.78M | trader 2 h, 15 h |
+| 0.7 | - | 57k / 330k / 807k / 1.39M | 45k / 252k / 1.41M / 3.53M | miner 2 h; trader 15 h, 30 h; ratios |
+| 0.6 | - | 65k / 270k / 663k / 1.20M | 52k / 236k / 1.26M / 3.52M | trader 15 h, 30 h; ratios |
+| 0.5 | - | 46k / 283k / 752k / 1.66M | 51k / 228k / 1.17M / 4.40M | trader 15 h, 30 h; ratios |
+| 0.7 | in 1.45 | 83k / 361k / 1.13M / 3.20M | 46k / 259k / 1.53M / 3.76M | trader 2 h |
+| 0.7 | out 0.76 | 72k / 350k / 1.15M / 3.07M | 45k / 252k / 1.41M / 3.53M | miner 2 h (44.8k) |
+| 0.7 | scale 240 | 82k / 298k / 1.05M / 2.93M | 45k / 253k / 1.44M / 3.66M | trader 2 h, 15 h, 30 h |
+| 0.6 | scale 260 | 57k / 313k / 1.21M / 3.12M | 43k / 245k / 1.35M / 3.47M | miner 2 h |
+| 0.6 | out 0.74, in 1.45 | 69k / 340k / 1.26M / 2.77M | 44k / 250k / 1.35M / 3.44M | miner 2 h; trader 30 h |
+| **0.6** | **in 1.5** | **63k / 353k / 1.21M / 4.05M** | **46k / 256k / 1.43M / 3.61M** | **pass** |
+| 0.55 | in 1.5 | 65k / 293k / 1.21M / 2.39M | 45k / 251k / 1.40M / 3.51M | miner 2 h (44.6k); trader 30 h |
+| 0.65 | in 1.5 | 85k / 390k / 1.00M / 3.44M | 47k / 261k / 1.54M / 3.80M | trader 2 h, 6 h, 15 h; ratio 6-15 h |
+| 0.5 | in 1.5 | 65k / 246k / 953k / 2.57M | 43k / 245k / 1.32M / 3.36M | miner 2 h; trader 15 h, 30 h |
+| 0.7 | in 1.5 | 84k / 391k / 1.37M / 3.68M | 48k / 266k / 1.57M / 3.91M | trader 2 h, 6 h |
+| 0.6 | in 1.48 | 57k / 337k / 1.12M / 2.86M | 45k / 253k / 1.42M / 3.57M | trader 15 h, 30 h |
+| 0.6 | in 1.52 | 71k / 404k / 1.37M / 2.79M | 46k / 258k / 1.53M / 3.75M | trader 6 h, 30 h |
+
+Share 0.6 with `ECON_SPREAD.in` 1.5 is the only passing set, and it is a single point: share 0.55 and 0.65 fail, and so
+do `in` 1.48 and 1.52. The trader's 30 h figure moves by 1.3-1.7M for a 0.05 step in share or a 0.02 step in `in`,
+because each step re-routes it. Main's trader shows the same jumps on ±0.1 day of dock time (2.2-4.4M at 30 h).
+The miner's 2 h figure sits on the 45k edge whenever the margin is on (43-48k), because its first ore sales are in
+system too.
+
+The gate is narrow at this point: no neighbour within ±0.05 share or ±0.02 `in` passes. The ±0.05 neighbour rule was
+waived for this value by Technical Director ruling (ISL-145, via ISL-177); the owner bands and the gate code are
+unchanged, so CI flags any later change that pushes the trader or miner out of band.

@@ -73,11 +73,11 @@ describe('audit of every radius/distance-driven formula', () => {
         expect(Number.isFinite(sl.travelMs) && sl.travelMs > 0).toBe(true); nSl++; maxSlFuel = Math.max(maxSlFuel, sl.fuel);
       }
       expect(nSc).toBeGreaterThan(20); expect(nSl).toBe(nSc);
-      // affordability: a quote the tank cannot cover is refused with a reason, one it can cover is accepted on fuel grounds
+      // affordability (quoted as the flown drive, ISL-145): a quote the tank cannot cover is refused with a reason, one it can cover is accepted on fuel grounds
       const far = ids.map(id => ({ id, ly: lyBetween(here0, placeOf({ k: 'sys', id })!) })).filter(x => x.id !== home && x.ly > 0.01).sort((a, b) => b.ly - a.ly)[0];
-      P.deep = null; P.trip = null; P.fuel = 0; const dry = quote('supercruise', { k: 'sys', id: far.id }, 'interstellar');
+      P.deep = null; P.trip = null; P.fuel = 0; const dry = quote('supercruise', { k: 'sys', id: far.id }, 'interstellar', undefined, true);
       expect(dry.fuel).toBeGreaterThan(0); expect(dry.ok).toBe(false); expect(dry.why).toMatch(/fuel/i);
-      P.fuel = dry.fuel + 1; const wet = quote('supercruise', { k: 'sys', id: far.id }, 'interstellar'); expect(wet.why).not.toMatch(/needs .* fuel/i);
+      P.fuel = dry.fuel + 1; const wet = quote('supercruise', { k: 'sys', id: far.id }, 'interstellar', undefined, true); expect(wet.why).not.toMatch(/needs .* fuel/i);
       console.log(`[ISL-139 audit] ${size} systems: ${nSc} trips ${minLy.toFixed(2)}-${maxLy.toFixed(1)} ly, supercruise fuel max ${maxScFuel.toFixed(1)}, sub-light fuel max ${maxSlFuel.toFixed(1)}, insured payout ${pay} cr`);
       console.log(`[ISL-139 audit] ${size} systems: ${sold} sellData sales (max ${maxSale} cr), ${sites} landing fees (max ${maxFee} cr), tank fill ${fill} cr, premium ${insurancePremium()} cr`);
       expect(sold).toBeGreaterThanOrEqual(2000);

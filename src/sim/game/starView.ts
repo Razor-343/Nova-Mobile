@@ -4,6 +4,8 @@
 import { Sys } from './galaxy';
 import { isReal } from './layout';
 import { Star, primaryStar } from './systemGen';
+import { onFormedChange } from './formation';
+import { populationOf } from './galaxyScale';
 
 export interface StarView {
   /** Class shown on the map and the system panel. */
@@ -21,6 +23,7 @@ function codexClass(s: Star): string {
   if (s.kind === 'giant') return 'Red giant';
   if (s.kind === 'whitedwarf') return 'White dwarf';
   if (s.kind === 'neutron') return 'Neutron star';
+  if (s.kind === 'blackhole') return 'Black hole';
   switch (s.spec) {
     case 'M': return 'Red dwarf';
     case 'K': return 'Orange star';
@@ -33,19 +36,21 @@ function codexClass(s: Star): string {
 /** Heat from luminosity on the legacy scale: the Sun reads 1.0, a red dwarf 0.6, an O star 1.9 (the legacy range). */
 export const heatOf = (lumSun: number): number => Math.min(1.9, Math.max(0.6, 1 + 0.2 * Math.log10(Math.max(lumSun, 1e-9))));
 
-const cache = new Map<number, StarView>();
+const cache = new Map<string, StarView>();
 /** Map browsing at 1,000,000 systems reads many stars: the cache is bounded (each entry is rebuilt from its seed on demand). */
 const CACHE = 50_000;
+onFormedChange(() => cache.clear());
 
 /** The star of `sys` on the running layout. */
 export function starOf(sys: Sys): StarView {
   if (!isReal()) return { cls: sys.star.cls, color: sys.star.color, heat: sys.star.heat, codex: sys.star.cls };
-  let v = cache.get(sys.seed);
+  const key = `${sys.seed}|${sys.dark ? 1 : 0}`;
+  let v = cache.get(key);
   if (!v) {
-    const s = primaryStar(sys.seed, sys.name);
+    const s = primaryStar(sys.seed, sys.name, populationOf(sys.x, sys.y, sys.seed, !sys.dark));
     v = { cls: s.label, color: s.color, heat: heatOf(s.lum), codex: codexClass(s) };
     if (cache.size >= CACHE) cache.clear();
-    cache.set(sys.seed, v);
+    cache.set(key, v);
   }
   return v;
 }
@@ -54,9 +59,10 @@ export function starOf(sys: Sys): StarView {
 const lumOfHeat = (heat: number): number => 10 ** ((heat - 1) / 0.2);
 /**
  * What the galaxy map draws for a star (ISL-141): its light colour and luminosity, from the system's seed and the legacy star the
- * sector layout rolled, without building the system. The same star `starOf` reports for the system, on either layout.
+ * sector layout rolled and its map position (a formed galaxy's population, ISL-145), without building the system. The same star `starOf`
+ * reports for the lane system, on either layout.
  */
-export function starLight(seed: number, legacy: Sys['star']): { color: number; lum: number } {
+export function starLight(seed: number, legacy: Sys['star'], x: number, y: number): { color: number; lum: number } {
   if (!isReal()) return { color: legacy.color, lum: lumOfHeat(legacy.heat) };
-  const s = primaryStar(seed); return { color: s.color, lum: s.lum };
+  const s = primaryStar(seed, '', populationOf(x, y, seed)); return { color: s.color, lum: s.lum };
 }

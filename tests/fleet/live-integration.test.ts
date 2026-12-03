@@ -7,11 +7,18 @@ import { SIM_DT } from '../../src/sim/units';
 import { syncWorld, unpaidDays } from '../../src/sim/game/worldTick';
 import { rearmCost } from '../../src/sim/game/economy';
 import { gameDay, advanceGameDays } from '../../src/sim/clock';
+import type { Arena } from '../../src/sim/game/arena';
+
+/** ISL-145: jumps happen at gates. Puts the ship (and its wing, alongside) in the capture range of the gate to `hop`. */
+function atGate(a: Arena, hop: number): void {
+  const at = a.gatePos(a.gateTo(hop)!), p = a.player, dx = at.x - p.x, dz = at.z - p.z;
+  for (const s of a.ships) if (s === p || s.wing) { s.x += dx; s.z += dz; }
+}
 
 describe('live M4 integration', () => {
   it('a jump charges exactly one wage per elapsed day', () => {
     const a = fleetArena(1); P.credits = 1e6; const credits = P.credits, day = gameDay(), wage = P.fleet[0].wage;
-    P.lastTick = gameDay(); const hop = galaxy()[P.sys].links[0]; P.routeTo = hop; P.fuel = 50; a.startJump();
+    P.lastTick = gameDay(); const hop = galaxy()[P.sys].links[0]; P.routeTo = hop; P.fuel = 50; atGate(a, hop); a.startJump();
     for (let i = 0; i < 480 && P.sys !== hop; i++) a.step(SIM_DT);
     expect(P.sys).toBe(hop); expect(P.credits).toBe(credits - wage * (gameDay() - day));
   });

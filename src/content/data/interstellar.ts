@@ -33,6 +33,21 @@ export const DARK = {
   suffix: ['Deep', 'Reach', 'Void', 'Drift', 'Shoal', 'Dark'],
 };
 
+/**
+ * Dark systems of a formed galaxy (ISL-145): every star that holds no Antecedent gate. About 77% of stars hold none (the IMF's red dwarfs
+ * and the white dwarfs: docs/research/jump-gates.md), so there are about 3.3 dark systems per lane system: a cell of 75 units with a
+ * 0.9 chance, kept 40 units (2.4 ly) clear of lane systems, gives that at the sector generator's density (100 systems per 1600 x 1600).
+ * Notes: docs/research/interstellar.md, "The flown drive".
+ * Ids from `idBase` up, above every first-grid id (both of its ranges), so the two grids never collide and a save made before ISL-145
+ * keeps its dark ids. One slot per cell: idBase + (cx + idOffset) * idStride + (cy + idOffset). The +-idOffset window spans the same
+ * 307,200 units as the first grid's extended window, so it holds the 1,000,000-system galaxy.
+ */
+export const DARK_FORMED = {
+  cell: 75, chance: 0.9, idBase: 300_000_000, idStride: 8193, idOffset: 4096, minSeparation: 40,
+  /** Dark systems this close (ly) are seen as unlit stars on the map: nearer than the first grid's, as there are many more of them. */
+  sightLy: 15,
+};
+
 /** Interstellar supercruise (Addendum D2). */
 export const SUPERCRUISE = {
   /** The longest single leg (the drive's range, ly) and the nearest-neighbour distance that takes the shortest leg. */
@@ -43,6 +58,24 @@ export const SUPERCRUISE = {
   fuelPerLy: 0.4,
   /** Chance that a leg is interrupted by a contact (before sensor detection); "a small chance per leg". */
   dropChance: 0.12,
+
+  // ---- the flown drive (ISL-145, Addendum E2): docs/research/interstellar.md, "The flown drive"
+  /** Spool-up: seconds of charge with the nose held within alignDeg of the target star; the charge bleeds away at twice the rate when off it. */
+  spoolS: 12, alignDeg: 10,
+  /** Spool heat per second as a share of the ship's heat-sink capacity, and the sink load at which the drive refuses or aborts (an overheating ship). */
+  spoolHeat: 0.05, abortLoad: 0.95,
+  /** Mass lock of a planet or moon for the interstellar drive: this share of its Hill radius (the region its own gravity rules). */
+  lockHill: 1,
+  /** Legacy layout (no habitable zone or Hill spheres): the habitable zone ends at this share of the system's extent, and a world locks within this many radii. */
+  legacyHzFrac: 0.5, legacyLockRadii: 12,
+  /** Contacts the sensors show ahead in the drive bubble (ly), and how long (real seconds) a passing contact stays within drop-out reach before it is behind you. */
+  sensorLy: 2, dropWindowS: 90,
+  /** Space weather: chance per leg of a forced drop-out at an ion storm or flare front (the drive's field cannot hold through it). */
+  stormChance: 0.08,
+  /** Interdiction: chance per trip that pirates pull a ship out of the drive near a busy system, times the danger of that end. Only near the ends: within interdictLy of a system. */
+  interdictChance: 0.5, interdictLy: 1.5,
+  /** Speed the pilot can fly at inside the bubble (game units per second) and its radius: a small room to move in, not a way to travel. */
+  bubbleSpeed: 60, bubbleRadius: 400,
 };
 
 /** Sub-light long haul. */
@@ -77,7 +110,7 @@ export const PROBE = {
 /** Sensor reach on deep-space contacts: ly from the track at which a signature-1 contact is seen with a bare hull. */
 export const DEEP_SENSE = { baseLy: 0.25, corridorLy: 1.0, oortLy: 1.6 };
 
-export type ContactKind = 'comet' | 'rogue' | 'browndwarf' | 'beacon' | 'derelict' | 'antecedent' | 'hideout' | 'signal';
+export type ContactKind = 'comet' | 'rogue' | 'browndwarf' | 'beacon' | 'derelict' | 'antecedent' | 'hideout' | 'signal' | 'storm' | 'interdict' | 'cluster' | 'core';
 export interface ContactDef {
   kind: ContactKind; name: string;
   /** Expected contacts per square light-year of space (the route's corridor is one ly wide, so this is also per ly flown). */
@@ -107,6 +140,16 @@ export const CONTACTS: ContactDef[] = [
     names: ['Smugglers\' hold', 'Free harbour', 'Outlaw hab', 'Black dock'] },
   { kind: 'signal', name: 'Strange signal', density: 0.025, sig: { heat: 0.02, emission: 2.4, radar: 0.1, metal: 0, rad: 0.2 }, hard: 0.8, blurb: 'A structured signal from nothing the charts show.',
     names: ['Repeating signal', 'Distress burst', 'Coded pulse', 'Whisper'] },
+  // ISL-145: forced drop-outs of the flown drive (never laid on the site grid: density 0).
+  { kind: 'storm', name: 'Ion storm', density: 0, sig: { heat: 0.8, emission: 3, radar: 0.2, metal: 0, rad: 2.5 }, hard: 0.3, blurb: 'A front of charged plasma from a flaring star. The drive field cannot hold through it and drops you into it.',
+    names: ['Ion storm', 'Flare front', 'Plasma squall', 'Coronal wake'] },
+  { kind: 'interdict', name: 'Interdiction', density: 0, sig: { heat: 1.2, emission: 1.4, radar: 1.4, metal: 1.6, rad: 0.3 }, hard: 0.5, blurb: 'A field generator tears your drive bubble open. Ships are waiting where you fall out.',
+    names: ['Pirate interdictor', 'Raider pack', 'Wrecker crew', 'Toll gang'] },
+  // ISL-145: galactic landmarks (formation.ts): never on the site grid, found on the map.
+  { kind: 'cluster', name: 'Globular cluster', density: 0, sig: { heat: 6, emission: 2, radar: 0, metal: 0, rad: 1 }, hard: 0.1, blurb: 'Hundreds of thousands of ancient stars packed into a ball a few dozen light-years across, older than the disc itself.',
+    names: ['Globular cluster'] },
+  { kind: 'core', name: 'Central black hole', density: 0, sig: { heat: 8, emission: 6, radar: 0, metal: 0, rad: 9 }, hard: 0.1, blurb: 'Four million suns of mass in a horizon smaller than Mercury\'s orbit, ringed by the fastest stars in the galaxy.',
+    names: ['Central black hole'] },
 ];
 export const CONTACT: Record<ContactKind, ContactDef> = Object.fromEntries(CONTACTS.map(c => [c.kind, c])) as Record<ContactKind, ContactDef>;
 
@@ -151,6 +194,25 @@ export const CONTACT_CHOICES: Record<ContactKind, ChainChoice[]> = {
     { label: 'Run the picket', outcomes: [
       { p: 0.55, text: 'Their boats are slower than they look. You are past before the second salvo.' },
       { p: 0.45, text: 'A lucky shot from a mining laser scores the plating before you clear their range.', hull: 0.22 }] }],
+  storm: [
+    { label: 'Ride it out behind the shields', outcomes: [
+      { p: 0.65, text: 'The storm breaks over the shields for an hour of static and light, then thins. The drive field comes back clean.', data: [10, 30] },
+      { p: 0.35, text: 'A surge gets through the field coils before you can shut them down. The crew spends the rest of the hour on repairs.', hull: 0.12, data: [10, 20] }] },
+    { label: 'Burn clear of the front (fuel)', outcomes: [{ p: 1, text: 'You light the main drive and run for the storm\'s edge. It costs fuel, and nothing else.', fuel: -4 }] }],
+  interdict: [
+    { label: 'Fight them off', outcomes: [
+      { p: 0.5, text: 'Their interdictor is a converted ore hauler with a field coil bolted on. It breaks first. The rest scatter, and someone posts a bounty you can collect.', credits: [600, 1800], hull: 0.1 },
+      { p: 0.5, text: 'They are better than they look. You break out with holes in the plating and nothing to show for it.', hull: 0.3 }] },
+    { label: 'Pay what they ask', outcomes: [{ p: 1, text: '"Sensible," says the voice. They let the field drop once the credits clear.', credits: [-1500, -600] }] },
+    { label: 'Dump the field and run', outcomes: [
+      { p: 0.6, text: 'You cut the drive, spin and burn hard back the way you came. By the time they turn, you are spooling again.', fuel: -3 },
+      { p: 0.4, text: 'A missile clips the drive housing as you run.', fuel: -3, hull: 0.15 }] }],
+  cluster: [
+    { label: 'Survey the cluster', outcomes: [{ p: 1, text: 'Every star in the ball is old, metal-poor and dimmer than the Sun. The survey runs to thousands of entries.', data: [300, 800] }] }, PASS],
+  core: [
+    { label: 'Study the horizon', outcomes: [
+      { p: 0.7, text: 'Stars whip past the hole in years-long orbits. The readings will keep the academies busy for a decade.', data: [800, 2000] },
+      { p: 0.3, text: 'Tidal shear and hard radiation strip the outer plating before you pull back.', data: [400, 900], hull: 0.25 }] }, PASS],
   signal: [
     { label: 'Follow the signal', outcomes: [{ p: 1, text: 'You turn the antennas and the signal sharpens into something with structure. It is not meant for you. It is meant for whoever comes.', data: [40, 90]}] },
     { label: 'Log it and move on', outcomes: [{ p: 1, text: 'You record the burst and file it. Someone at home may know what it is.', data: [10, 25] }] }],

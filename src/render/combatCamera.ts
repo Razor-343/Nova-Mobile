@@ -98,6 +98,23 @@ function fits(i: FrameInput, h: number, c: { x: number; z: number }): boolean {
   return [i.player, i.target].every(p => { const s = cam.project(p.x, p.z); return !!s && s.x >= f.l + px && s.x <= f.r - px && s.y >= f.t + py && s.y <= f.b - py; });
 }
 
+/**
+ * fitRect widens a thin safe rect for the fit test, so the player can end up a few px outside the real one (and under a phone sheet or off the
+ * screen). The player's ring must stay clear of the HUD, so slide the centre until the player's screen point is inside the real rect.
+ */
+function keepPlayerClear(i: FrameInput, h: number, c: { x: number; z: number }): { x: number; z: number } {
+  const s = i.safe; if (s.r <= s.l || s.b <= s.t) return c;
+  let cx = c.x, cz = c.z;
+  for (let k = 0; k < 3; k++) {
+    const cam = groundCam(cx, cz, h, i.fov, i.W, i.H), a = cam.project(i.player.x, i.player.z); if (!a) break;
+    const to = { x: Math.min(s.r, Math.max(s.l, a.x)), y: Math.min(s.b, Math.max(s.t, a.y)) };
+    if (to.x === a.x && to.y === a.y) break;
+    const from = cam.unproject(a.x, a.y), dst = cam.unproject(to.x, to.y); if (!from || !dst) break;
+    cx += from.x - dst.x; cz += from.z - dst.z;
+  }
+  return { x: cx, z: cz };
+}
+
 /** Camera centre and height that keep the player and the target both inside the safe rect (smallest height that fits, then the player's bias, then the ship-size cap). */
 export function frameCombat(i: FrameInput): FrameResult {
   const mid = { x: (i.player.x + i.target.x) / 2, z: (i.player.z + i.target.z) / 2 };
@@ -113,7 +130,7 @@ export function frameCombat(i: FrameInput): FrameResult {
   const hCap = px0 > 0 ? hFit * px0 / MIN_SHIP_PX : hFit;
   const shipSmall = hFit > hCap;
   h = Math.max(hFit * BIAS_MIN, Math.min(h, Math.max(hCap, hFit)));
-  const c = centre(i, h, c0);
+  const c = keepPlayerClear(i, h, centre(i, h, c0));
   return { cx: c.x, cz: c.z, h, hFit, shipSmall };
 }
 

@@ -14,8 +14,7 @@
 //    follows the screen's own mean density, so the view never saturates. Bright giants stay points.
 //  - Far: the galaxy image (bulge, bar, arms, dust lanes) from the same density model that places the stars, taking over as the
 //    field's sectors become too many to bin.
-import { darkSystem, darkSystemsInRect, isDarkId } from '../sim/game/darkSystems';
-import { DARK } from '../content/data/interstellar';
+import { darkGrid, darkSystem, darkSystemsInRect, isDarkId } from '../sim/game/darkSystems';
 import { FACTION } from '../content/tables';
 import { hex } from '../core/util';
 import { galaxy, type Sys } from '../sim/game/galaxy';
@@ -383,7 +382,7 @@ function packStars(n: number, base: number, at: (i: number) => { x: number; y: n
   const s: SectorStars = { x: new Float32Array(n), y: new Float32Array(n), col: new Uint32Array(n), lum: new Float32Array(n), stand: new Float32Array(n), base };
   const real = isRealShape(galaxySize()), ref = real ? densityAtPoint(0, 0) : 1;
   for (let i = 0; i < n; i++) {
-    const p = at(i), l = starLight(p.seed, p.star); s.x[i] = p.x; s.y[i] = p.y; s.col[i] = l.color; s.lum[i] = l.lum;
+    const p = at(i), l = starLight(p.seed, p.star, p.x, p.y); s.x[i] = p.x; s.y[i] = p.y; s.col[i] = l.color; s.lum[i] = l.lum;
     s.stand[i] = real ? densityAtPoint(p.x, p.y) / ref : 1;
   }
   return s;
@@ -602,14 +601,15 @@ export function drawOverview(x: CanvasRenderingContext2D, W: number, H: number, 
 
 // ---------------------------------------------------------------- dark stars in view (ISL-141)
 
-/** From this zoom (stars about 14 px apart) the map shows every dark star on screen, not only those within interstellar range. */
-export const DARK_K = 0.09;
+/** From this zoom (stars about 14 px apart) the map shows every dark star on screen, not only those within interstellar range. A formed
+ *  galaxy's grid (ISL-145) is about 20 times denser, so its stars reach that spacing about 4.5 times further in. */
+export const DARK_K = 0.09, DARK_K_FORMED = 0.4;
 const darkOut = { ids: [] as number[], more: false };
 /** A dark cell may be generated this redraw when the layouts of the lane sectors around it are cached or within the layout budget. */
 function darkCellReady(cx: number, cy: number): boolean {
   if (!isScaled(galaxySize())) return true;
-  const m = DARK.minSeparation;
-  for (const [px, py] of [[cx * DARK.cell - m, cy * DARK.cell - m], [(cx + 1) * DARK.cell + m, cy * DARK.cell - m], [cx * DARK.cell - m, (cy + 1) * DARK.cell + m], [(cx + 1) * DARK.cell + m, (cy + 1) * DARK.cell + m]]) {
+  const { cell: c, minSeparation: m } = darkGrid();
+  for (const [px, py] of [[cx * c - m, cy * c - m], [(cx + 1) * c + m, cy * c - m], [cx * c - m, (cy + 1) * c + m], [(cx + 1) * c + m, (cy + 1) * c + m]]) {
     const si = sectorAtPoint(px, py); if (si < 0) continue;
     if (!takeLayout(si)) return false;
     for (const n of neighbourSectors(si)) if (!takeLayout(n)) return false;
@@ -619,7 +619,7 @@ function darkCellReady(cx: number, cy: number): boolean {
 /** Dark systems to draw this redraw: none below DARK_K (the in-range ones are drawn by the caller at every zoom); from it, every one in
  *  the cells on screen, cells not generated yet a few per redraw (REDRAW_BUDGET.darkCells). Shared result: do not keep. */
 export function darkInView(v: MapView, W: number, H: number): { ids: readonly number[]; more: boolean } {
-  if (v.k < DARK_K) { darkOut.ids.length = 0; darkOut.more = false; return darkOut; }
+  if (v.k < (darkGrid().formed ? DARK_K_FORMED : DARK_K)) { darkOut.ids.length = 0; darkOut.more = false; return darkOut; }
   const hw = (W / 2 + 12) / v.k, hh = (H / 2 + 12) / v.k;
   return darkSystemsInRect(v.x - hw, v.y - hh, v.x + hw, v.y + hh, REDRAW_BUDGET.darkCells, darkOut, darkCellReady);
 }

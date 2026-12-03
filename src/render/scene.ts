@@ -3,6 +3,8 @@
 // owns the camera and the system backdrop, and never writes game state back.
 // Play happens on the y=0 plane. Planets and stars sit below it so ships pass over them.
 import * as THREE from 'three';
+import { gateMesh } from './gateMesh';
+import { GATE_RING_GU } from '../sim/game/jumpGates';
 import { SHIP, SHIPS } from '../content/tables';
 import { Body, SysDetail } from '../sim/game/galaxy';
 import { starOf } from '../sim/game/starView';
@@ -20,7 +22,7 @@ import { shipMesh, stationMesh, planetMesh, starMesh, starfield, asteroidGeometr
 import { ProjectileRenderer } from './projectileRenderer';
 import { SkyBuilder, SkyHandle, skyParams } from './skybox';
 import { PostStack } from './post';
-import { hullMaterials, lightClock, uploadHullSets } from './materials';
+import { hullMaterials, hullTextures, lightClock, uploadHullSets } from './materials';
 import { RoidField } from './roids';
 import { BeltRocks, BELT_ROCKS } from './beltRocks';
 import type { RealGameBody } from '../sim/game/realDetail';
@@ -31,7 +33,7 @@ import { basesVersion, holdingById } from '../sim/game/bases';
 import { gameDay } from '../sim/clock';
 import { JumpTunnel } from './vfx/jump';
 import { Rect } from './hudmath';
-import { RIG, BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, pickFramingTarget } from './combatCamera';
+import { RIG, BIAS_MAX, BIAS_MIN, CAM_H_MAX, CAM_H_MIN, frameCombat, groundCam, pickFramingTarget } from './combatCamera';
 import { HitStop, PushIn, Popups, Shake, FeelSettings, hitStopMs, loadFeel, saveFeel, speedZoom } from './gamefeel';
 
 export type Ship = SimShip;
@@ -48,9 +50,13 @@ export class World {
   renderer: THREE.WebGLRenderer;
   readonly arena = new Arena(profileOf(getQuality()));
   bodyMesh: THREE.Object3D[] = [];
+  /** ISL-145: one ring per Antecedent gate, positioned from the star every frame. */
+  gateMesh: THREE.Object3D[] = [];
   camH = 260; camHNow = 260;
   /** Combat framing camera (ISL-71): the player's zoom as a multiplier on the framed height, and the HUD-free screen rect the HUD measures. */
   combatBias = 1; safeRect: Rect | null = null;
+  /** A phone sheet is open: the view slides so the ship sits in the free part of the screen (safeRect), also outside combat framing. */
+  panelOpen = false; private panelOff: [number, number] = [0, 0];
   private frameF = 0; private frameH = 260; private frameOff: [number, number] = [0, 0]; private frameShip: SimShip | null = null;
   private hostileBuf: SimShip[] = [];
   paused = false;
@@ -110,6 +116,12 @@ export class World {
   nextHop() { return this.arena.nextHop(); }
   jumpCost() { return this.arena.jumpCost(); }
   startJump() { this.arena.startJump(); }
+  /** ISL-145: the flown interstellar drive (target, spool, bubble) and the system's gates. */
+  get drive() { return this.arena.drive; }
+  get bubble() { return this.arena.bubble; }
+  get gates() { return this.arena.gates; }
+  inTransit() { return this.arena.inTransit(); }
+  engageDrive() { return this.arena.engageDrive(); }
   cycleTarget(hostileOnly = false) { this.arena.cycleTarget(hostileOnly); }
   clearTarget() { this.arena.clearTarget(); }
   leadPoint() { return this.arena.leadPoint(); }
@@ -190,7 +202,7 @@ export class World {
 
   // ------------------------------------------------------------ system loading
 
-  load(sysId: number, from = -1) {
+  load(sysId: number, from = -1, via?: 'gate' | 'drive') {
     this.vfx?.dispose(); this.vfx = null; this.roidField?.dispose(); this.roidField = null; this.beltRocks?.dispose(); this.beltRocks = null;
     this.sky?.dispose(); this.sky = null; this.scene.background = null; this.scene.environment = null;
     disposeObject(this.scene); // geometry, materials and textures; shared resources are kept
@@ -198,9 +210,9 @@ export class World {
     this.kit.dispose(); this.kit = new ShipKit();
     this.projectiles?.dispose(); this.projectiles = null;
     this.combatOverlay?.dispose(); this.combatOverlay = null;
-    this.shipMesh.clear(); this.pickupMesh.clear(); this.bodyMesh = []; this.popups.clear(); this.damageDirs.length = 0;
+    this.shipMesh.clear(); this.pickupMesh.clear(); this.bodyMesh = []; this.gateMesh = []; this.popups.clear(); this.damageDirs.length = 0;
     this.arena.budgets = profileOf(getQuality());
-    this.arena.load(sysId, from);
+    this.arena.load(sysId, from, via);
     const det = this.det, sys = det.sys, q = getQuality(), real = !!this.arena.real;
     // Real layout: planets are thousands of km across and sit below the play plane, so the view reaches much further
     // (the logarithmic depth buffer keeps precision); the legacy layout keeps its near range.
@@ -221,6 +233,7 @@ export class World {
     this.scene.add(this.sun); this.scene.add(this.sun.target);
 
     for (const b of det.bodies) { const m = this.makeBodyMesh(b); this.scene.add(m); this.bodyMesh.push(m); }
+    for (const g of this.arena.gates) { const m = gateMesh(GATE_RING_GU, g.bearing, g.trunk); m.userData.gateId = g.id; this.scene.add(m); this.gateMesh.push(m); }
     this.basesV = basesVersion();
     this.roidField = new RoidField(this.arena.roids, real ? 24 : 0); this.scene.add(this.roidField.group);
     if (real && det.bodies.some(b => b.kind === 'field')) { this.beltRocks = new BeltRocks(BELT_ROCKS[q]); this.scene.add(this.beltRocks.mesh); }
@@ -408,7 +421,14 @@ export class World {
     // ISL-140: outside combat framing the camera is centred exactly on the ship, so it sits at the screen centre at every zoom. The velocity lead
     // and the lean toward a world used to shift the centre by a fixed world distance, which moved the ship across the screen as zoom changed.
     const f0 = this.frameF;
-    const cx = ix + this.frameOff[0] * f0, cy = 0, cz = iz + this.frameOff[1] * f0;
+    // Portrait sheet open (it covers the middle of the screen) and no combat framing: slide the view so the ship's screen point lands at the middle of the free rect.
+    let pox = 0, poz = 0;
+    if (this.panelOpen && this.safeRect && f0 < 0.99 && window.innerHeight > window.innerWidth) {
+      const s = this.safeRect, q = groundCam(ix, iz, this.camHNow, this.fov, window.innerWidth, window.innerHeight).unproject((s.l + s.r) / 2, (s.t + s.b) / 2);
+      if (q) { pox = ix - q.x; poz = iz - q.z; }
+    }
+    const pk = Math.min(1, dt * 3.5); this.panelOff[0] += (pox - this.panelOff[0]) * pk; this.panelOff[1] += (poz - this.panelOff[1]) * pk;
+    const cx = ix + this.frameOff[0] * f0 + this.panelOff[0] * (1 - f0), cy = 0, cz = iz + this.frameOff[1] * f0 + this.panelOff[1] * (1 - f0);
     if (f > 0) want = Math.exp(Math.log(want) + (Math.log(this.frameH) - Math.log(want)) * f);
     this.camHNow += (want - this.camHNow) * Math.min(1, dt * 3);
     const h = this.camHNow, sh = this.shake.offset(h);
@@ -430,6 +450,10 @@ export class World {
     this.sun.position.set(ix + sx / sl * 1000, 700, iz + sz / sl * 1000); this.sun.target.position.set(ix, 0, iz);
     const sun = new THREE.Vector3();
     this.syncBodies();
+    for (let i = 0; i < this.gateMesh.length; i++) {
+      const g = this.arena.gates[i], m = this.gateMesh[i]; if (!g) continue;
+      const at = this.arena.gatePos(g); m.position.set(at.x, 0, at.z); (m.userData.ring as THREE.Object3D).rotation.z += dt * 0.15;
+    }
     for (let i = 0; i < this.det.bodies.length; i++) {
       const b = this.det.bodies[i], m = this.bodyMesh[i];
       m.position.set(b.x, BODY_SINK(b), b.z);
@@ -483,7 +507,8 @@ export class World {
   /** Debug counter of live GPU resources (see resources.ts). */
   gpuCounts() { return resourceCounts(this.renderer); }
   /** Estimated GPU bytes in the scene and frame buffers (dispose.ts), for the 150 MB budget check. */
-  gpuBytes() { return estimateGpuBytes(this.renderer, this.scene); }
+  // every faction's hull textures are uploaded at start-up (uploadHullSets), so they count whichever factions the scene holds
+  gpuBytes() { return estimateGpuBytes(this.renderer, this.scene, hullTextures()); }
   bodyY(b: Body) { return BODY_SINK(b); }
   /** Hostile missiles in flight within `range` of the player, for the HUD's incoming warnings (reused array, valid until the next call). */
   incoming(range = 4500): { x: number; z: number }[] {

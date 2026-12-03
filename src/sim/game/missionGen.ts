@@ -7,7 +7,7 @@ import { COMMODITY, FACTION, SHIPS, SHIP } from '../../content/tables';
 import { bus } from '../../core/events';
 import { addXp, perkFx } from '../progression';
 import { XP } from '../../content/data/progression';
-import { ARC_LIMITS } from '../../content/data/missionGen';
+import { ARC_LIMITS, REWARD_CEILING } from '../../content/data/missionGen';
 import {
   ArcState, GenBody, GenMission, GenSite, GenStep, GenSystem, GenWorld, StepEvent, arcTheme, archetype, boardEpoch, complication, generateArcStep, generateBoard, stepSatisfied, twistOf, twistText,
 } from '../../content/gen/missions';
@@ -169,9 +169,12 @@ export const wantsScan = (bodyId: string): boolean => P.missions.some(m => m.typ
 /** What the player is paid for `m` before the twist: the stored reward times the perk for its kind of work. */
 export const genBasePay = (m: Mission): number => Math.round(m.reward * (perkFx(P)[m.gen!.fx] as number));
 
+/** What a generated contract credits on completion: reward x perk x twist, clamped to REWARD_CEILING (ISL-199). */
+export const genPay = (m: Mission): number => Math.min(REWARD_CEILING, Math.round(genBasePay(m) * (twistOf(m.gen!.tw)?.pay ?? 1)));
+
 export function finishGen(m: Mission): string {
   const gi = m.gen!; const f = FACTION[m.faction]; const tw = twistOf(gi.tw);
-  const pay = Math.round(genBasePay(m) * (tw?.pay ?? 1));
+  const pay = genPay(m);
   addCredits(pay); adjustRep(m.faction, ((gi.fx === 'bounty' ? 4 : 2) + (tw?.rep ?? 0)) * perkFx(P).repGain);
   P.missions = P.missions.filter(x => x.id !== m.id);
   bus.emit('missionUpdated', { id: m.id, state: 'complete' });

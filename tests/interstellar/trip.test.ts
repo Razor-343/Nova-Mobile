@@ -11,7 +11,7 @@ import { LEGACY_SIZE, setGalaxySize } from '../../src/sim/game/galaxyScale';
 import { darkSystem, darkSystemsNear } from '../../src/sim/game/darkSystems';
 import { galaxy } from '../../src/sim/game/galaxy';
 import {
-  quote, depart, settleTrip, holdView, chooseHold, legMinutes, supercruisePlan, sublightPlan, tripEnd, tripProgress, warnings, probeQuote, launchProbe, collectProbes,
+  FLY_THE_DRIVE, quote, depart, settleTrip, holdView, chooseHold, legMinutes, supercruisePlan, sublightPlan, tripEnd, tripProgress, warnings, probeQuote, launchProbe, collectProbes,
   knownDarkSystems, crewAge, survey, here, lyBetween, placeOf, type PlaceRef,
 } from '../../src/sim/game/interstellar';
 import { migrateSave } from '../../src/save/migrate';
@@ -79,10 +79,10 @@ describe('interstellar supercruise (Addendum D2)', () => {
     expect(supercruisePlan(15)!.legs).toBe(1); expect(supercruisePlan(15.01)!.legs).toBe(2);
   });
   it('runs on the wall clock, uses fuel, needs no long-haul drive, and arrives at a dark system', () => {
-    fresh(0); P.mods.push(...TANKS); P.fuel = stats().fuelMax; const to = dark(0), q = quote('supercruise', SYS(to), 'heliosphere');
+    fresh(0); P.mods.push(...TANKS); P.fuel = stats().fuelMax; const to = dark(0), q = quote('supercruise', SYS(to), 'heliosphere', undefined, true);   // flown: the arena's spool (ISL-145)
     expect(q.ok, q.why).toBe(true); expect(q.fuel).toBeCloseTo(q.ly * SUPERCRUISE.fuelPerLy, 9);
-    const fuel0 = P.fuel; expect(depart(q).ok).toBe(true); expect(P.fuel).toBeCloseTo(fuel0 - q.fuel, 9); expect(P.trip).toBeTruthy();
-    expect(quote('supercruise', SYS(0), 'heliosphere').why).toMatch(/under way/);
+    const fuel0 = P.fuel; expect(depart(q, true).ok).toBe(true); expect(P.fuel).toBeCloseTo(fuel0 - q.fuel, 9); expect(P.trip).toBeTruthy();
+    expect(quote('supercruise', SYS(0), 'heliosphere', undefined, true).why).toMatch(/under way/);
     // The app is closed: nothing moves until the trip is looked at. Even with contacts, nothing is lost while closed.
     t += q.travelMs - 1000; const mid = settleTrip();
     expect(mid.every(e => e.type !== 'arrived')).toBe(true);
@@ -92,7 +92,11 @@ describe('interstellar supercruise (Addendum D2)', () => {
     expect(P.sys).toBe(to); expect(P.visited).toContain(to); expect(P.trip).toBeUndefined();
     expect(galaxy()[P.sys].dark).toBe(true);
   });
-  it('the planetary zone is no place to engage it', () => { fresh(0); expect(quote('supercruise', SYS(dark()), 'planetary').why).toMatch(/planetary/); });
+  it('is flown, not bought from a menu (ISL-145): without the spool the quote is a plan that cannot depart', () => {
+    fresh(0); P.mods.push(...TANKS); P.fuel = stats().fuelMax;
+    const q = quote('supercruise', SYS(dark()), 'oort'); expect(q.ok).toBe(false); expect(q.why).toBe(FLY_THE_DRIVE); expect(q.legs).toBeGreaterThan(0);
+    expect(depart(q).ok).toBe(false); expect(P.trip).toBeUndefined();
+  });
 });
 
 describe('contacts and the safe hold (AC6, D2)', () => {
@@ -100,13 +104,13 @@ describe('contacts and the safe hold (AC6, D2)', () => {
   function tripWithContact(): { q: ReturnType<typeof quote>; to: number } {
     for (let n = 0; n < 80; n++) {
       fresh(0); P.mods.push(...TANKS); P.fuel = stats().fuelMax; P.name = `Pilot${n}`; const to = dark(n % 4);
-      const q = quote('supercruise', SYS(to), 'oort'); if (q.ok && q.contacts.length) return { q, to };
+      const q = quote('supercruise', SYS(to), 'oort', undefined, true); if (q.ok && q.contacts.some(c => !c.opt)) return { q, to };
     }
     throw new Error('no supercruise with a contact found');
   }
   it('a contact stops the trip in a safe hold, however long the app was closed, and the trip does not run on while held', () => {
-    const { q, to } = tripWithContact(); expect(depart(q).ok).toBe(true);
-    const c = P.trip!.contacts[0];
+    const { q, to } = tripWithContact(); expect(depart(q, true).ok).toBe(true);
+    const c = P.trip!.contacts.find(x => !x.opt)!;   // the first forced drop-out (passing sensor contacts never hold by themselves)
     t += 100 * DAY_MS * 24;                       // the app is closed for 100 real days, far past the end
     const ev = settleTrip(); expect(ev).toEqual([{ type: 'contact', contact: expect.objectContaining({ id: c.id }) }]);
     expect(P.trip!.hold?.since).toBe(T0 + c.at); expect(P.sys).toBe(0);
@@ -121,7 +125,7 @@ describe('contacts and the safe hold (AC6, D2)', () => {
     expect(P.sys).toBe(to);
   });
   it('outcomes are fixed by the contact seed: a reload cannot re-roll them', () => {
-    const { q } = tripWithContact(); depart(q); t += 50 * DAY_MS * 24; settleTrip();
+    const { q } = tripWithContact(); depart(q, true); t += 50 * DAY_MS * 24; settleTrip();
     const snap = JSON.stringify(P); const a = chooseHold(0, t); const afterA = JSON.stringify([P.credits, P.fuel, P.data, P.hull, P.cargo]);
     setPlayer(JSON.parse(snap)); const b = chooseHold(0, t);
     expect(b!.outcome.text).toBe(a!.outcome.text); expect(JSON.stringify([P.credits, P.fuel, P.data, P.hull, P.cargo])).toBe(afterA);
