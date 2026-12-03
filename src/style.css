@@ -351,3 +351,59 @@ body.transit #radar, body.transit #tgt, body.transit #navbox, body.transit #reti
 #hud[data-phone][data-orient="portrait"] #radial .sheet-grip { display:block; grid-column:1/-1; position:sticky; top:-12px; z-index:1; height:28px; margin:-12px -12px -8px; touch-action:none; cursor:ns-resize; }
 #hud[data-phone][data-orient="portrait"] #radial .sheet-grip::after { content:""; position:absolute; left:calc(50% - 32px); top:8px; width:64px; height:5px; border-radius:3px; background:rgba(160,200,255,.5); }
 #hud[data-phone] #radial .rb { width:100%; height:auto; min-height:56px; border-radius:12px; font-size:11px; }
+
+/* Inventory windows (ISL-149): one window per container; phones get one swap sheet with two panes. Above the station overlay so docked drag and drop works. */
+/* Windows sit in #hud, which is under the station overlay (z 20): lift the HUD above it while a window is open, and let everything that is not a window pass clicks through to the overlay. */
+body.inv-open #hud { z-index:25; pointer-events:none; }
+body.inv-open #hud :not(.inv-win, .inv-win *) { pointer-events:none !important; }
+body.inv-open #hud .inv-win, body.inv-open #hud .inv-win * { pointer-events:auto; }
+.inv-win { display:none; z-index:30 !important; }
+.inv-win[data-front] { z-index:31 !important; }
+.inv-win.open { display:flex; }
+.inv-title { display:flex; align-items:center; gap:4px; padding:4px 4px 2px 10px; flex:none; cursor:grab; touch-action:none; user-select:none; }
+.inv-title .wm-title { flex:1; font-size:11px; letter-spacing:.8px; color:var(--dim); text-transform:uppercase; }
+.inv-btn { min-width:32px; min-height:32px; padding:0 6px; background:rgba(12,22,40,.78); border:1px solid rgba(110,160,230,.45); border-radius:8px; color:#dbe6f7; font-size:12px; touch-action:manipulation; }
+.inv-panes { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; gap:6px; padding:0 6px 6px; overflow:hidden; }
+.inv-pane { flex:1 1 0; min-height:0; display:flex; flex-direction:column; gap:4px; border:1px solid rgba(110,160,230,.25); border-radius:8px; padding:4px; }
+.inv-pane.drop-ok { border-color:#6fe08a; background:rgba(40,120,70,.18); }
+.inv-pane.drop-no { border-color:#ff5a4a; }
+.inv-head { display:flex; gap:4px; align-items:center; }
+.inv-head:empty { display:none; }
+.inv-pick { flex:1; min-width:0; min-height:36px; }
+.inv-tools { display:flex; gap:4px; flex:none; flex-wrap:wrap; }
+.inv-tools input, .inv-tools select, .inv-pick, .inv-amt input { min-height:32px; background:rgba(12,22,40,.9); color:#dbe6f7; border:1px solid rgba(110,160,230,.4); border-radius:6px; font-size:12px; }
+.inv-q { flex:1 1 90px; min-width:70px; }
+.inv-list { flex:1 1 auto; min-height:60px; overflow-y:auto; overflow-x:hidden; overscroll-behavior:contain; touch-action:pan-y; display:flex; flex-direction:column; gap:2px; outline-offset:-2px; }
+.inv-list[data-view="icon"] { flex-direction:row; flex-wrap:wrap; align-content:flex-start; gap:4px; }
+.inv-item { display:flex; align-items:center; gap:6px; min-height:36px; padding:2px 4px; border:1px solid transparent; border-radius:6px; background:rgba(12,22,40,.55); cursor:grab; user-select:none; -webkit-user-select:none; }
+.inv-item:hover { border-color:rgba(110,160,230,.5); }
+.inv-item.on, .inv-item[aria-selected="true"] { background:rgba(30,110,140,.55); border-color:var(--acc); }
+.inv-item:focus-visible { outline:2px solid var(--acc); outline-offset:1px; }
+.inv-grip { flex:none; width:22px; text-align:center; color:var(--dim); touch-action:none; cursor:grab; }
+.inv-ico { flex:none; width:28px; height:28px; display:grid; place-items:center; border-radius:6px; background:rgba(110,160,230,.2); font-size:11px; font-weight:700; }
+.inv-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+.inv-name small { display:block; color:var(--dim); font-size:10px; }
+.inv-qty, .inv-vol { flex:none; font-size:11px; font-variant-numeric:tabular-nums; }
+.inv-vol { color:var(--dim); min-width:60px; text-align:right; }
+.inv-go { flex:none; min-width:32px; min-height:32px; background:none; border:1px solid rgba(110,160,230,.35); border-radius:6px; color:#dbe6f7; }
+.inv-list[data-view="icon"] .inv-item { flex-direction:column; width:76px; min-height:84px; justify-content:center; text-align:center; position:relative; }
+.inv-list[data-view="icon"] .inv-grip, .inv-list[data-view="icon"] .inv-vol { display:none; }
+.inv-list[data-view="icon"] .inv-ico { width:40px; height:40px; font-size:14px; }
+.inv-list[data-view="icon"] .inv-name { flex:none; width:100%; }
+.inv-list[data-view="icon"] .inv-qty { position:absolute; top:2px; right:4px; }
+.inv-list[data-view="icon"] .inv-go { position:absolute; bottom:2px; right:2px; min-width:24px; min-height:24px; }
+.inv-empty { margin:8px; color:var(--dim); font-size:12px; }
+.inv-foot { display:flex; justify-content:space-between; align-items:center; gap:6px; flex:none; font-size:11px; }
+.inv-cap[data-full="1"] { color:#ff8a7a; }
+.inv-amt { display:flex; align-items:center; gap:4px; color:var(--dim); }
+.inv-amt input { width:64px; padding:0 4px; }
+.inv-msg { flex:none; min-height:14px; font-size:11px; color:#9fb4d0; }
+.inv-msg[data-ok="0"] { color:#ff8a7a; }
+.inv-msg[data-ok="1"] { color:#6fe08a; }
+.inv-ghost { position:fixed; left:0; top:0; z-index:80; pointer-events:none; padding:4px 10px; border-radius:8px; background:rgba(30,110,140,.92); border:1px solid var(--acc); color:#fff; font-size:12px; white-space:nowrap; }
+body.inv-dragging, body.inv-dragging * { cursor:grabbing !important; user-select:none; }
+.hud-win[data-phone] .inv-btn, .hud-win[data-phone] .inv-go { min-width:44px; min-height:44px; }
+.hud-win[data-phone] .inv-tools input, .hud-win[data-phone] .inv-tools select, .hud-win[data-phone] .inv-pick { min-height:40px; }
+.hud-win[data-phone] .inv-item { min-height:44px; }
+.hud-win[data-phone] .inv-title .inv-btn:nth-of-type(-n+2) { display:none; } /* sheets are docked by the layout already */
+.inv-win[data-win-mode="side"] .inv-panes { flex-direction:row; }

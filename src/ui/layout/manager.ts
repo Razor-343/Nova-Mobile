@@ -21,7 +21,7 @@ export interface WindowOptions {
   floorW: number; rowH: number; minRows: number;
   onClose: () => void;
 }
-interface WinReg { id: string; o: WindowOptions; grip: HTMLElement; front: number; min: { w: number; h: number }; shown: boolean; /** Phone portrait: least sheet height (half the screen). */ snapLo: number; }
+interface WinReg { id: string; o: WindowOptions; grip: HTMLElement; front: number; opened: number; min: { w: number; h: number }; shown: boolean; /** Phone portrait: least sheet height (half the screen). */ snapLo: number; }
 
 /** An elastic body keeps at least this much height (it scrolls vertically) before the float counts as cramped. */
 const ELASTIC_KEEP = 56;
@@ -95,7 +95,7 @@ export function registerWindow(o: WindowOptions): void {
   o.titleBar.classList.add('win-title'); o.body.classList.add('win-body'); o.closeBtn.classList.add('win-close');
   o.closeBtn.setAttribute('aria-label', `Close ${o.title}`); o.closeBtn.setAttribute('type', 'button');
   const grip = document.createElement('div'); grip.className = 'win-grip'; grip.setAttribute('aria-hidden', 'true'); root.appendChild(grip);
-  const reg: WinReg = { id: o.id, o, grip, front: frontSeq++, min: { w: o.floorW, h: 120 }, shown: false, snapLo: 0 };
+  const reg: WinReg = { id: o.id, o, grip, front: frontSeq++, opened: 0, min: { w: o.floorW, h: 120 }, shown: false, snapLo: 0 };
   wins.push(reg);
   o.closeBtn.addEventListener('click', e => { e.stopPropagation(); o.onClose(); });
   root.addEventListener('pointerdown', () => bringToFront(reg), true);
@@ -146,6 +146,12 @@ function load() { try { stored = parseStored(storage()?.getItem(HUD_LAYOUT_KEY))
 function save(id: string, r: { x: number; y: number; w: number; h: number }) {
   stored = withWindow(stored, window.innerWidth, window.innerHeight, id, r);
   try { storage()?.setItem(HUD_LAYOUT_KEY, serializeStored(stored)); } catch { /* private mode: layout still holds for this session */ }
+}
+/** Snaps a window to the left or right edge of the free area, full height, keeping its width; saved like any other move. */
+export function dockWindow(id: string, side: 'left' | 'right'): void {
+  const p = lastPlaced[id]; if (!p) return;
+  const b = lastBounds, w = Math.min(p.w, (b.r - b.l) / 2);
+  save(id, { x: side === 'left' ? b.l : b.r - w, y: b.t, w, h: b.b - b.t }); runLayout();
 }
 /** "Reset HUD layout": forget every stored window position and size and re-lay out. */
 export function resetHudLayout(): void {
@@ -244,13 +250,13 @@ export function runLayout(): void {
   const winItems: WindowItem[] = [], open: WinReg[] = [];
   for (const w of wins) {
     const { root } = w.o; if (!visible(root)) { delete root.dataset.placed; w.shown = false; continue; }
-    if (!w.shown) { w.shown = true; w.front = frontSeq++; } // a window that has just opened comes to the front
+    if (!w.shown) { w.shown = true; w.front = w.opened = frontSeq++; } // a window that has just opened comes to the front
     root.dataset.winMode = winMode; flag(root, 'phone', phone);
     measureWindow(w, vw, vh, area);
     w.snapLo = phone && portrait ? Math.round(vh * 0.5) : 0;
     const wanted = live.get(w.id) ?? wantedFor(stored, vw, vh, w.id);
     open.push(w);
-    winItems.push({ id: w.id, mode: winMode, snapH: phone && portrait ? w.snapLo : undefined, wanted: wanted ? clampWindow(wanted, w.min, area) : null, anchor: w.o.anchor, size: w.o.size, min: w.min, front: w.front });
+    winItems.push({ id: w.id, mode: winMode, snapH: phone && portrait ? w.snapLo : undefined, wanted: wanted ? clampWindow(wanted, w.min, area) : null, anchor: w.o.anchor, size: w.o.size, min: w.min, front: w.front, opened: w.opened });
   }
   const input: LayoutInput = { viewport: { w: vw, h: vh, inset }, fixed: fixedItems, floats: floatItems, windows: winItems, phone };
   // Moving obstacles are soft: tiers that would squeeze some element out altogether (a small screen) are skipped (see computeLayoutSoft).

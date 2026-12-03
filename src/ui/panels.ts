@@ -50,6 +50,7 @@ import { fmtLy } from './interstellarModel';
 import { settleJobs } from '../sim/game/jobs';
 import { assetsView } from './assetsPanel';
 import { initHoldingsActs } from './holdingsActs';
+import { closeInv, setInvDocked } from './invWindows';
 import { claimCard, holdingView } from './basesPanel';
 import { facilitiesText } from './holdingSteps';
 import { initBasesActs } from './basesActs';
@@ -200,7 +201,7 @@ export function dockBlock(b: Body): string { const s = b.sites[0]; return b.kind
  *  `arrive`: the full landing (customs, arrival news, deliveries); false when the player is already docked and just walked to another counter. */
 export function openSiteTab(b: Body, tabName: string, arrive: boolean): boolean {
   const s = b.sites[0]; if (b.kind !== 'station' || !s || dockBlock(b)) return false;
-  body = b; if (arrive) land(s, tabName); else { site = s; tab = tabName; msgs = []; open(siteScreen, siteAfter); }
+  body = b; if (arrive) land(s, tabName); else { site = s; dockedAt = s; tab = tabName; msgs = []; open(siteScreen, siteAfter); }
   return true;
 }
 
@@ -286,8 +287,14 @@ acts.land = (id: string) => {
   if (st) { w.nav = st; w.autopilot = true; close(); app.toast(`Autopilot: ${st.name}`); }
 };
 
+/** The station the ship is docked at (null in flight); the inventory windows use it for their location rules. */
+let dockedAt: Site | null = null;
+setInvDocked(() => dockedAt);
+/** Walking out of the station interior to the flight view: the ship is no longer docked for the inventory rules. */
+export const dockedSite = (): Site | null => dockedAt;
+export function leaveDock() { dockedAt = null; closeInv(); }
 function land(s: Site, startTab = 'overview') {
-  site = s; tab = startTab; msgs = [];
+  site = s; dockedAt = s; tab = startTab; msgs = [];
   const p = app.world.player; p.vx = p.vz = 0; app.world.refuel();
   if (s.fee) payLandingFee(s.fee);
   bus.emit('docked', { stationId: s.id });
@@ -328,9 +335,10 @@ function siteAfter() { if (tab === 'shipyard') syncTurntable(yardPreview, site);
 let yardPreview: ShipDef | null = null;
 acts.tab = t => { tab = t; msgs = []; refresh(true); };
 acts.depart = () => {
-  const st = stats();
+  const st = stats(); // dockedAt clears only once the ship really leaves (below); Depart from an interior counter returns to the docked interior
   if (st.powerFree < 0) { msgs = ['Reactor output is below demand. Remove a module or add power before launch.']; return; }
-  save(); disposeTurntable();
+  save(); disposeTurntable(); closeInv();
+  if (!document.body.classList.contains('interior')) leaveDock();
   if (chase) { app.world.arena.summonPolice(chase); chase = ''; app.toast('Police are on your tail'); }
   if (body.kind === 'station') close(); else { msgs = []; open(orbitScreen); }
 };
@@ -629,7 +637,7 @@ function menuRender(): string {
     h = rankCard() + skillsView();
   } else if (mtab === 'cargo') {
     const ids = Object.keys(P.cargo);
-    h = (ids.length ? ids.map(id => `<div class="card site"><div><b>${COMMODITY[id].name}</b><div class="dim">${P.cargo[id]} t · base value ${cr(COMMODITY[id].base * P.cargo[id])}</div></div>${btn('Jettison', 'jett', id, 'sm')}</div>`).join('') : '<p class="dim">The hold is empty.</p>')
+    h = `<div class="btns">${btn('Hold window (I)', 'invopen', 'hold', 'sm')}</div>` + (ids.length ? ids.map(id => `<div class="card site"><div><b>${COMMODITY[id].name}</b><div class="dim">${P.cargo[id]} t · base value ${cr(COMMODITY[id].base * P.cargo[id])}</div></div>${btn('Jettison', 'jett', id, 'sm')}</div>`).join('') : '<p class="dim">The hold is empty.</p>')
       + P.missions.filter(m => m.cargo && m.type !== 'mining').map(m => `<div class="card"><b>${COMMODITY[m.cargo!.id].name}</b><div class="dim">${m.cargo!.qty} t · contract cargo for ${m.destName}</div></div>`).join('')
       + (st.refine >= 0 ? refineCard(0) : '');
   } else if (mtab === 'assets') {

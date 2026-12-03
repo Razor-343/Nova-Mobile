@@ -13,6 +13,7 @@ import { SHIP, MODULE } from '../content/tables';
 import { sellItem } from '../sim/game/jobs';
 import { clearAssetFilter, setAssetFilter } from './assetsPanel';
 import type { AssetKind } from './assetsModel';
+import { openInv } from './invWindows';
 
 export interface ActsCtx {
   site: () => Site;
@@ -64,6 +65,8 @@ export function initHoldingsActs(acts: Record<string, (arg: string) => void>, c:
     run(setFleetRole(c.site(), ship, role as FleetRole, role === 'hauler' ? { from: c.site().id, to } : {}), role === 'escort' ? () => c.wingsChanged() : undefined);
   };
   acts.crelease = id => run(releaseEscort(c.site(), id), () => c.wingsChanged());
+  // inventory windows (ISL-149): open one container as its own window
+  acts.invopen = id => openInv(id);
   // assets window (filters; "set route" uses the existing `plot` action)
   acts.asearch = () => { const el = document.getElementById('assetq') as HTMLInputElement | null; setAssetFilter({ q: el?.value ?? '' }); };
   acts.akind = k => setAssetFilter({ kind: k as AssetKind | 'all' });

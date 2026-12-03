@@ -42,6 +42,8 @@ async function walkTo(page: Page, tab: string, optional = false) {
   return found;
 }
 
+const dockedId = (page: Page) => page.evaluate(() => (window as any).__game.dockedSite());
+
 async function dockEnterStationUseMissionsLeave(page: Page) {
   await expect(page.locator('#k-interior')).toBeVisible({ timeout: 8000 });
   await page.locator('#k-interior').click(); await expect(page.locator('#i-pick')).toBeVisible();
@@ -55,6 +57,7 @@ async function dockEnterStationUseMissionsLeave(page: Page) {
   expect(await page.evaluate(() => !!(window as any).__game.interior.view())).toBe(true); // ...and the interior is still loaded
   await page.locator('#overlay button[data-a="depart"]').click(); // closing returns to the interior
   await expect(page.locator('#overlay.open')).toHaveCount(0); await expect(page.locator('#interior')).toBeVisible();
+  expect(await dockedId(page), 'still docked after Depart from a counter (inventory/storage rules)').not.toBeNull();
   // The avatar moves again (from the spawn point, in the open: the counter it was standing at faces a wall).
   await page.evaluate(() => { const v = (window as any).__game.interior.view(), sp = v.layout.spawn; v.avatar.x = (sp.x + 0.5) * 2; v.avatar.z = (sp.y + 0.5) * 2; v.avatar.yaw = 0; });
   const [x0, z0] = await page.evaluate(() => { const a = (window as any).__game.interior.view().avatar; return [a.x, a.z]; });
@@ -66,8 +69,9 @@ async function dockEnterStationUseMissionsLeave(page: Page) {
   // A second counter does not re-run the landing: the market opens straight on its tab.
   // (a player station's market module gives its market counter only when its services include one; the NPC station always has it)
   const hasMarket = await walkTo(page, 'market', true); await frame(page); await frame(page);
-  if (hasMarket && await page.locator('#i-act').isVisible()) { await page.locator('#i-act').click(); await expect(page.locator('#overlay nav.tabs button.on')).toHaveAttribute('data-v', 'market'); await page.locator('#overlay button[data-a="depart"]').click(); }
+  if (hasMarket && await page.locator('#i-act').isVisible()) { await page.locator('#i-act').click(); await expect(page.locator('#overlay nav.tabs button.on')).toHaveAttribute('data-v', 'market'); await page.locator('#overlay button[data-a="depart"]').click(); expect(await dockedId(page)).not.toBeNull(); }
   await page.locator('#i-exit').click(); await expect(page.locator('#interior')).toHaveCount(0);
+  expect(await dockedId(page), 'exiting the interior back to flight clears the docked state').toBeNull();
   expect(await page.evaluate(() => (window as any).__game.interior.view())).toBeNull();
 }
 
@@ -107,11 +111,25 @@ test.describe('phone portrait', () => {
     await expect(page.locator('#overlay.open')).toHaveCount(0); await expect(page.locator('#interior')).toBeVisible();
     expect(await page.evaluate(() => (window as any).__game.interior.view().layout.kind)).toBe('station');
     await page.screenshot({ path: `${OUT}/dock-window-entered-phone.png`, timeout: 120_000 });
+    expect(await dockedId(page), 'docked while walking the station').not.toBeNull();
     // From the interior the station window does not offer Enter again (Depart returns to the interior).
     await walkTo(page, 'missions'); await expect(page.locator('#i-act')).toBeVisible({ timeout: 20_000 }); await page.locator('#i-act').click();
     await expect(page.locator('#overlay.open')).toBeVisible(); await expect(page.locator('#overlay button[data-a="enterstation"]')).toHaveCount(0);
     await page.locator('#overlay button[data-a="depart"]').click(); await expect(page.locator('#interior')).toBeVisible();
+    expect(await dockedId(page), 'Depart from a counter returns to the docked interior').not.toBeNull();
     await page.locator('#i-exit').click(); await expect(page.locator('#interior')).toHaveCount(0);
+    expect(await dockedId(page), 'Exit back to flight clears the docked state').toBeNull();
+  });
+
+  test('dock window, Enter station, Exit without a counter: back in flight, not docked', async ({ page }) => {
+    test.setTimeout(150_000);
+    await start(page); await page.evaluate(() => { const g = (window as any).__game; g.world.player.vx = g.world.player.vz = 0; g.world.render(0.016); });
+    await page.waitForFunction(() => (window as any).__game.world.context.label === 'DOCK', null, { timeout: 15_000 });
+    await page.locator('#k-ctx').click(); await page.locator('#overlay button[data-a="enterstation"]').click();
+    await expect(page.locator('#interior')).toBeVisible();
+    expect(await dockedId(page)).not.toBeNull();
+    await page.locator('#i-exit').click(); await expect(page.locator('#interior')).toHaveCount(0);
+    expect(await dockedId(page), 'exit without using a counter clears the docked state').toBeNull();
   });
 
   test('a station still being built shows sealed sections and says so', async ({ page }) => {
