@@ -33,6 +33,7 @@ test('unbuilt station: the storage tab is locked with the reason and offers no p
   await page.waitForFunction(() => { const c = (window as any).__game.world.context; return c.kind === 'body' && !!c.label; });
   for (let i = 0; i < 6; i++) { const h = page.locator('#overlay button[data-a="hailfight"]'); if (await h.count()) await h.click(); try { await page.locator('#k-ctx').click({ timeout: 4000 }); break; } catch (e) { if (i === 5) throw e; } }
   await card(page, 'bclaim', 'orbit').click();
+  await card(page, 'bclaimgo', 'orbit').click(); // main now confirms the claim in a name prompt
   await page.locator('#overlay .card.yours button[data-a="land"]', { hasText: 'Set course' }).click();
   await page.waitForFunction(() => { const w = (window as any).__game.world; return w.autopilot && !!w.nav?.holding; });
   await page.evaluate(() => {
