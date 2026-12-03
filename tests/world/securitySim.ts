@@ -41,13 +41,16 @@ export function installBrawler(a: Arena): void {
     orig(dt);
   };
 }
-/** Scripted runner: away from the pack at full burn, spools the jump drive as soon as the drive allows it. */
+/**
+ * Scripted runner: away from the pack at full burn, and into cruise as soon as the pack is far enough to allow it. ISL-145: jumps
+ * only happen at gates (far out past the habitable zone), so breaking contact on the cruise drive is how a ship escapes an ambush.
+ */
 function flee(a: Arena): void {
   const p = a.player, hs = hostiles(a); const inp = a.input; inp.fire = false; inp.up = false; inp.left = inp.right = false;
   if (!hs.length) { inp.jmag = 0; return; }
   let cx = 0, cz = 0; for (const s of hs) { cx += s.x; cz += s.z; } cx /= hs.length; cz /= hs.length;
   const th = ang(p, { x: cx, z: cz }) + Math.PI; inp.jx = Math.cos(th); inp.jy = Math.sin(th); inp.jmag = 1;
-  if (a.jumping <= 0 && !a.hostileNear(1200)) a.startJump();
+  if (!a.hostileNear(2200)) a.cruise = true;
 }
 
 export type Outcome = 'win' | 'loss' | 'timeout' | 'escaped';
@@ -67,7 +70,7 @@ export function duel(sys: number, seed: number, n: number | 'graded', mode: 'fig
     a.step(SIM_DT);
     const r = (outcome: Outcome) => ({ outcome, pirates: names, t: i * SIM_DT, php: Math.round(p.hull), hp: Math.round(pirates.reduce((n, s) => n + Math.max(0, s.hull), 0)) });
     if (p.hull <= 0 || p.dead) return r('loss');
-    if (P.sys !== start) return r('escaped');
+    if (P.sys !== start || (mode === 'flee' && p.cruiseF > 0.9 && !a.hostileNear(2200))) return r('escaped');   // jumped out, or broke contact in cruise
     if (mode === 'fight' && !pirates.some(s => !s.dead && s.ai!.state !== 'flee' && s.ai!.state !== 'leave')) return r('win'); // dead or driven off
   }
   return { outcome: 'timeout', pirates: names, t: maxS, php: Math.round(p.hull), hp: Math.round(pirates.reduce((n, s) => n + Math.max(0, s.hull), 0)) };

@@ -133,6 +133,7 @@ export const MIGRATIONS: ReadonlyArray<(o: Record<string, any>) => Record<string
   /* 11 -> 12 */ o => ({ ...o, v: 12, dev: o.dev === true }), // developer-menu mark (ISL-142)
   /* 12 -> 13 */ o => ({ ...o, v: 13, assets: storageByVolume(o.assets) }), // storage by volume, no time fees (ISL-148)
   /* 13 -> 14 */ o => ({ ...o, v: 14, arcs: Array.isArray(o.arcs) ? o.arcs : [] }), // generated-mission arcs (ISL-144)
+  /* 14 -> 15 */ o => ({ ...o, v: 15, formed: false }), // ISL-145: the game keeps its stars (and body ids); its lanes become the Antecedent gate network
 ];
 
 /**
@@ -182,7 +183,7 @@ function cleanPlace(v: unknown): PlaceRef | null {
 }
 function cleanTripContact(c: unknown): TripContact | null {
   if (!isObj(c) || typeof c.id !== 'string' || !PLACE_ID.test(c.id) || typeof c.kind !== 'string' || !CONTACT[c.kind as ContactKind]) return null;
-  return { id: c.id, kind: c.kind as ContactKind, name: String(c.name ?? '').slice(0, 80), at: num(c.at, 0, 0, 1e13), ly: num(c.ly, 0, 0, 1e5), off: num(c.off, 0, 0, 1e3), seed: Math.floor(num(c.seed, 1, 0, 2 ** 32)), done: c.done === true };
+  return { id: c.id, kind: c.kind as ContactKind, name: String(c.name ?? '').slice(0, 80), at: num(c.at, 0, 0, 1e13), ly: num(c.ly, 0, 0, 1e5), off: num(c.off, 0, 0, 1e3), seed: Math.floor(num(c.seed, 1, 0, 2 ** 32)), done: c.done === true, ...(c.opt === true ? { opt: true } : {}) };
 }
 function cleanTrip(t: unknown, now: number): Trip | null {
   if (!isObj(t) || (t.mode !== 'sublight' && t.mode !== 'supercruise')) return null;
@@ -557,6 +558,7 @@ export function migrateSave(raw: unknown): Player | null {
     story: cleanStory(o.story, nSys), assets: cleanAssets(o.assets, nSys, dayOfClock(gclock)), gclock, bases: cleanBases(o.bases, nSys, dayOfClock(gclock)), jobs: cleanJobs(o.jobs),
     // ISL-63: the layout the game was started on, and the body the real layout measures `pos` from. Absent = legacy.
     ...cleanInterstellar(o),
+    formed: o.formed !== false,   // v15 (ISL-145): migrated v14 saves carry false
     ...(o.layout === 'real' ? { layout: 'real' as const, ...(typeof o.frame === 'string' && o.frame.startsWith(`${o.sys}:`) ? { frame: o.frame } : {}) } : {}),
   };
   if (o.dev === true) p.dev = true;

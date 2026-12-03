@@ -6,4 +6,4 @@ export { SLOT_NAME, MODULES, MODULE } from './data/modules';
 export { SHIPS, SHIP } from './data/hulls';
 export { autoFit } from './data/autofit';
 export { RANKS } from './data/ranks';
-export { GALAXY_SEED, YARD_VARIANTS, MAKER_MODULES, SHIP_MAKERS, registerMinors } from './expand';
+export { GALAXY_SEED, YARD_VARIANTS, MAKER_MODULES, SHIP_MAKERS, registerMinors, forgetMinors } from './expand';

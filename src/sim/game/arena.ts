@@ -27,6 +27,10 @@ import { pickHull, pickDestination, acquireTarget, combatStrength, pirateGrade, 
 import { securityOf, bandOf, BAND_INDEX, ambushChanceOf, preplacedMeanOf } from './security';
 import { SECURITY } from '../../content/data/security';
 import { nextHop as routeNextHop, jumpLimitFor } from './navigation';
+import { GATE_CAPTURE_GU, GATE_FRAME_GU, arrivalPoint, gatesOf, type SysGate } from './jumpGates';
+import { JUMPGATE } from '../../content/data/jumpgates';
+import { DriveBubble, DriveSpool, type DriveCtx } from './arenaDrive';
+import type { Zone } from './interstellar';
 import { Body, FlightInput, ThrusterSpec } from '../body';
 import { bodyDeltaV, deltaV } from '../flight';
 import { SimWorld } from '../world';
@@ -229,7 +233,13 @@ export class Arena {
   real: RealSpace | null = null;
   /** This step's cruise displacement of the player (gu), applied after physics. */
   private cruiseMove: [number, number] | null = null;
-  context: { label: string; kind: 'body' | 'jump' | 'board' | 'contact' | ''; body?: SysBody; ship?: SimShip; contact?: string; hint?: string } = { label: '', kind: '' };
+  context: { label: string; kind: 'body' | 'jump' | 'board' | 'contact' | 'drive' | ''; body?: SysBody; ship?: SimShip; contact?: string; hint?: string } = { label: '', kind: '' };
+  /** ISL-145: the system's Antecedent gates (jumpGates.ts), placed relative to the star. Jumps to other systems only happen by flying into one. */
+  gates: SysGate[] = [];
+  /** ISL-145: the flown interstellar drive (arenaDrive.ts): its target and spool, and the bubble the ship flies in during transit. */
+  readonly drive = new DriveSpool();
+  readonly bubble = new DriveBubble();
+  private gateToast = -99; private gateNav: SysBody | null = null; private inBubble = false;
   /** ISL-62: the long-range sensor picture (addendum C1). Rules in sensors.ts; the arena only feeds it objects and steps it. */
   readonly sensors = new SensorSuite();
   /** Wrecks left by ships destroyed in this system visit: cold objects, found with a ping. */
@@ -274,8 +284,9 @@ export class Arena {
 
   // ------------------------------------------------------------ loading
 
-  load(sysId: number, from = -1): void {
-    this.det = systemDetail(sysId);
+  /** `via` says how the ship arrives from `from`: through the gate that links back (the default when one does) or by the interstellar drive. */
+  load(sysId: number, from = -1, via?: 'gate' | 'drive'): void {
+    this.det = systemDetail(sysId); this.gates = gatesOf(this.det); this.gateNav = null; this.drive.stop();
     const det = this.det, sys = det.sys;
     this.real = isReal() ? new RealSpace(det as RealDetail) : null;
     if (this.real) this.real.place(galaxyNow()); else updateOrbits(det, P.clock);
@@ -299,12 +310,14 @@ export class Arena {
       const fb = det.bodies[this.real.frame]; p.x = fb.x + P.pos.x; p.z = fb.z + P.pos.z;
     } else if (P.pos && from < 0) { p.x = P.pos.x; p.z = P.pos.z; }
     else {
-      // Arrive on the side of the system facing where we came from.
-      const g = galaxy(); const a = from >= 0 ? Math.atan2(g[from].y - sys.y, g[from].x - sys.x) : this.rng.range(0, TAU);
-      const d = this.jumpLimit() + 600;
-      p.x = Math.cos(a) * d; p.z = Math.sin(a) * d; p.rot = a + Math.PI; p.vx = Math.cos(p.rot) * st.speed; p.vz = Math.sin(p.rot) * st.speed;
+      // Arrive on the side of the system facing where we came from: inside the ring of the gate that links back (ISL-145), or at the
+      // system's edge past the habitable zone after the interstellar drive. A new game with no origin starts at the edge too.
+      const g = galaxy(), star = det.bodies[0];
+      const ap = from >= 0 && g[from] ? arrivalPoint(det, g[from], (via ?? (sys.links.includes(from) ? 'gate' : 'drive')) === 'gate')
+        : arrivalPoint(det, { x: sys.x + Math.cos(this.rng.range(0, TAU)), y: sys.y + Math.sin(this.rng.range(0, TAU)) }, false);
+      p.x = star.x + ap.x; p.z = star.z + ap.z; p.rot = ap.rot; p.vx = Math.cos(p.rot) * st.speed; p.vz = Math.sin(p.rot) * st.speed;
     }
-    if (this.real) { this.real.updateFrame(p.x, p.z); this.real.place(galaxyNow()); this.shiftAll(-p.x, -p.z); }
+    if (this.real) { this.real.updateFrame(p.x, p.z, this.gateFrame(p.x, p.z)); this.real.place(galaxyNow()); this.shiftAll(-p.x, -p.z); }
     this.spawnWingmen();
     spawnStory(this); // first: required campaign ships must not lose their slots to ambient traffic
     this.populate();
@@ -440,6 +453,50 @@ export class Arena {
   jumpLimit(): number { return this.real ? this.real.jumpLimit() : jumpLimitFor(this.det.sys.star.radius); }
   /** Distance from the primary star (gu). The legacy layout keeps the star at the origin; the real one moves it with the frame. */
   starDist(x: number, z: number): number { const s = this.det.bodies[0]; return Math.hypot(x - s.x, z - s.z); }
+
+  // ------------------------------------------------------------ gates and the interstellar drive (ISL-145)
+
+  /** Where a gate stands in the arena now (it keeps its place relative to the star, which the real layout's frame moves). */
+  gatePos(g: SysGate): { x: number; z: number } { const s = this.det.bodies[0]; return { x: s.x + g.ox, z: s.z + g.oz }; }
+  /** The gate that leads to system `to`, if this system links to it. */
+  gateTo(to: number): SysGate | null { return this.gates.find(g => g.to === to) ?? null; }
+  /** A body the autopilot can fly to: the gate's centre (radius 0, so it flies on into the capture range rather than stopping short). */
+  gateBody(g: SysGate): SysBody {
+    const b = this.gateNav?.id === g.id ? this.gateNav : (this.gateNav = { id: g.id, idx: -1, sysId: this.det.sys.id, kind: 'planet', sub: 'gate', name: g.name, parent: -1, orbitR: 0, a0: g.bearing, w: 0, radius: 0,
+      x: 0, z: 0, sites: [], faction: 'none', seed: 0, color: 0x9fd8ff, res: {}, grav: 0, hot: false, ring: false, desc: '' });
+    const at = this.gatePos(g); b.x = at.x; b.z = at.z; return b;
+  }
+  /** True while the ship is in the drive bubble (a flown supercruise under way, ISL-145). */
+  inTransit(): boolean { return !!P.trip && P.trip.mode === 'supercruise'; }
+  /** The zone of space the ship is in (interstellar.ts), for the drive's quote. */
+  zoneAt(x: number, z: number): Zone { return this.real ? this.real.zoneAt(x, z) : this.starDist(x, z) > this.jumpLimit() ? 'oort' : 'planetary'; }
+  driveCtx(): DriveCtx {
+    const p = this.player, s = this.det.bodies[0];
+    return { det: P.deep ? null : this.det, bodies: this.det.bodies, x: p.x, z: p.z, rot: p.rot, star: { x: s.x, z: s.z }, thermal: p.combat.thermal, zone: P.deep ? 'interstellar' : this.zoneAt(p.x, p.z) };
+  }
+  /** The pilot's DRIVE command: start (or cancel) the spool toward the drive target. Returns the message to show. */
+  engageDrive(): string {
+    const r = this.drive.engage(this.driveCtx());
+    if (r.ok) { this.autopilot = false; this.cruise = false; this.real?.stop(); bus.emit('jumpStart', {}); }
+    return r.msg;
+  }
+  /** Passes into a gate the ship has flown into: the gate opens and the jump runs as before (fuel at the far side). */
+  private enterGate(g: SysGate): void {
+    if (P.fuel < this.jumpCost()) { if (P.clock - this.gateToast > 4) { this.gateToast = P.clock; this.on.toast(`Not enough fuel to pass the ${g.name}`); } return; }
+    bus.emit('jumpStart', {}); this.jumpWasEngaged = false;
+    this.jumpTo = g.to; this.jumping = JUMPGATE.openS; this.autopilot = false; this.cruise = false; this.real?.stop(); this.drive.stop();
+    this.on.toast(`Entering the ${g.name}`);
+  }
+  /** The frame to hold at (x, z): the star (body 0, which the gates stand on) within GATE_FRAME_GU of a gate, else -1 (the nearest body). */
+  private gateFrame(x: number, z: number): number {
+    for (const g of this.gates) { const at = this.gatePos(g); if ((at.x - x) ** 2 + (at.z - z) ** 2 < GATE_FRAME_GU * GATE_FRAME_GU) return 0; }
+    return -1;
+  }
+  /** The gate whose capture range holds (x, z), if any. */
+  private gateAt(x: number, z: number): SysGate | null {
+    for (const g of this.gates) { const at = this.gatePos(g); if ((at.x - x) ** 2 + (at.z - z) ** 2 < GATE_CAPTURE_GU * GATE_CAPTURE_GU) return g; }
+    return null;
+  }
 
   // ------------------------------------------------------------ NPC population
 
@@ -620,6 +677,14 @@ export class Arena {
 
   /** One fixed step. */
   step(dt: number = SIM_DT): void {
+    if (this.inTransit()) {
+      // In the drive bubble (ISL-145): the system left behind stands still; the ship flies the bubble while the trip runs on the galaxy clock.
+      P.clock += dt; if (!this.inBubble) { this.inBubble = true; this.bubble.reset(this.player.rot); }
+      this.bubble.step(this.input, dt); this.context = { label: '', kind: '' };
+      if (++this.stepNo % 6 === 0) this.emitFlightState();
+      return;
+    }
+    this.inBubble = false;
     P.clock += dt;
     overlayHoldings(this.det); // a claim or a module change while in the system (ISL-120 station bodies); a no-op otherwise
     if (this.real) this.placeReal(); else updateOrbits(this.det, P.clock);
@@ -681,7 +746,7 @@ export class Arena {
       // Formation wingmen cruise with you.
       for (const s of this.ships) if (s.wing && s !== p && !s.dead) { const w = s.body; w.x += dx; w.px += dx; w.y += dz; w.py += dz; s.wing.hx += dx; s.wing.hz += dz; }
     }
-    rs.updateFrame(p.x, p.z);
+    rs.updateFrame(p.x, p.z, this.gateFrame(p.x, p.z));
     if (p.x * p.x + p.z * p.z > REBASE_GU * REBASE_GU) this.shiftAll(-p.x, -p.z);
     for (const s of this.ships) {
       if (s.isPlayer || s.wing || s.dead || s.story || s.missionId || (s.law && s.hunt)) continue;
@@ -883,6 +948,9 @@ export class Arena {
       if (P.clock - this.heatToast > 4) { this.heatToast = P.clock; this.on.toast('Hull temperature critical: too close to the star'); }
     }
     if (this.jumping > 0) { this.updateJump(dt); return; }
+    if (this.drive.spooling) { const ev = this.drive.step(this.driveCtx(), dt); if (ev) this.on.toast(ev.msg); if (ev?.event === 'engaged') return; }
+    else { const g = this.gateAt(p.x, p.z); if (g) { this.enterGate(g); if (this.jumping > 0) return; } }
+    if (this.nav && this.nav === this.gateNav) { const g = this.gates.find(q => q.id === this.nav!.id); if (g) this.gateBody(g); }
 
     const manual = inp.jmag > 0.15 || inp.left || inp.right || inp.up;
     if (manual && this.autopilot) { this.autopilot = false; }
@@ -1998,11 +2066,17 @@ export class Arena {
       const label = best.kind === 'station' ? 'DOCK' : best.kind === 'field' ? 'ANCHOR' : best.kind === 'derelict' ? 'BOARD' : 'ORBIT';
       this.context = { label, kind: 'body', body: best }; return;
     }
+    if (this.drive.target && this.jumping <= 0) {
+      // The flown interstellar drive (ISL-145): what stops it is shown on the button, and pressing it starts or cancels the spool.
+      const block = this.drive.spooling ? '' : this.drive.block(this.driveCtx());
+      const hint = this.drive.spooling ? `${Math.round(this.drive.charge * 100)}%${this.drive.aligned(p.rot) ? '' : ': turn to the target'}` : block || this.drive.targetName();
+      this.context = { label: this.drive.spooling ? 'SPOOLING' : 'DRIVE', kind: block ? '' : 'drive', hint }; return;
+    }
     const hop = this.nextHop();
     if (hop >= 0 && this.jumping <= 0) {
-      const far = this.starDist(p.x, p.z) > this.jumpLimit();
-      const fuel = P.fuel >= this.jumpCost();
-      this.context = { label: 'JUMP', kind: far && fuel ? 'jump' : '', hint: !fuel ? 'No fuel: menu > Ship > Distress call' : !far ? 'Too close to star' : galaxy()[hop].name };
+      // Jumps leave from gates (ISL-145): the button sets a course for the gate to the next system; flying into it makes the jump.
+      const g = this.gateTo(hop), fuel = P.fuel >= this.jumpCost();
+      this.context = { label: 'GATE', kind: g && fuel ? 'jump' : '', hint: !fuel ? 'No fuel: menu > Ship > Distress call' : g ? g.name : `No gate to ${galaxy()[hop].name}` };
       return;
     }
     this.context = { label: '', kind: '' };
@@ -2072,12 +2146,17 @@ export class Arena {
     return null;
   }
 
+  /**
+   * The JUMP command (ISL-145: jumps only happen at gates). Inside the gate's capture range it passes the gate; anywhere else it sets the
+   * autopilot on the gate that leads to the next system of the route, and flying into the gate makes the jump.
+   */
   startJump(): void {
     const hop = this.nextHop(); if (hop < 0 || this.jumping > 0) return;
-    if (this.hostileNear(1200)) { this.on.toast('Cannot spool the jump drive under fire'); return; }
-    bus.emit('jumpStart', {}); this.jumpWasEngaged = false;
-    this.jumpTo = hop; this.jumping = 3.2 * (1 - this.player.st.jump * 0.6); this.autopilot = false; this.cruise = false; this.real?.stop();
-    this.on.toast(`Jump drive spooling: ${galaxy()[hop].name}`);
+    const g = this.gateTo(hop); if (!g) { this.on.toast(`No gate here leads to ${galaxy()[hop].name}`); return; }
+    const p = this.player, at = this.gatePos(g);
+    if (Math.hypot(at.x - p.x, at.z - p.z) < GATE_CAPTURE_GU) { this.enterGate(g); return; }
+    this.nav = this.gateBody(g); this.autopilot = true; this.target = null;
+    this.on.toast(`Course set for the ${g.name}`);
   }
   private updateJump(dt: number): void {
     const p = this.player, g = galaxy(); const sys = this.det.sys, to = g[this.jumpTo];

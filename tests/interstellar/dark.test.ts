@@ -1,12 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { galaxy, systemDetail, type Sys } from '../../src/sim/game/galaxy';
 import { GALAXY_SIZES, LEGACY_SIZE, setGalaxySize } from '../../src/sim/game/galaxyScale';
 import { darkCell, darkSystem, darkSystemsNear, isDarkId, systemExists } from '../../src/sim/game/darkSystems';
 import { DARK, LY } from '../../src/content/data/interstellar';
 import { setLayout } from '../../src/sim/game/layout';
+import { setFormed } from '../../src/sim/game/formation';
 
 (globalThis as any).localStorage = { getItem: () => null, setItem() { }, removeItem() { } };
 afterEach(() => { setGalaxySize(LEGACY_SIZE); setLayout('legacy'); });
+// ISL-64's dark-system grid: the one games from before the formation model (save v11) keep. A formed galaxy's denser grid is in tests/formation.
+beforeAll(() => setFormed(false)); afterAll(() => setFormed(true));
 
 /** Every dark id in a galaxy of the current size. */
 function allDark(): number[] {

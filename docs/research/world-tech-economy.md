@@ -39,6 +39,10 @@ anchors. Everything not anchored to a real source is marked **FICTION**.
 
 - Price (current code, `src/sim/game/galaxy.ts:485-493`): `undisturbedPrice = base × spread × daily sine × sectorMood.price
   × worldPriceFactor`. `ECON_SPREAD = { out: 0.8, in: 1.4 }` (`src/content/data/commodities.ts`).
+- In-system margin: `IN_SYSTEM_MARGIN = { share: 1 }` (`src/content/data/commodities.ts`, ISL-145). Where one market of a system
+  makes a good and another market of the same system needs it, both ends keep `share` of their spread. Real anchor: none
+  numerically. **FICTION**, after the plain arbitrage argument that markets a few hours apart cannot hold the gap that markets
+  jumps apart can. Ships at 1 (off); the tuning record is in `docs/balance-sim.md`.
 - Market depth: `DEPTH` (`src/content/data/world.ts:45`), with `scale 180`, `refBase 160`, `valueExp 1.2` and site scales for
   city, station, colony, outpost and dig sites.
 - World events: `EVENTS` (`src/content/data/world.ts:28`), a 22% daily chance, at most 8 active, each with a price effect per

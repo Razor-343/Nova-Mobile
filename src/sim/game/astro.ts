@@ -47,17 +47,7 @@ export function starColor(T: number): number {
 
 /** Inverse-CDF draw from the Kroupa IMF between lo and hi solar masses; u in [0,1). */
 export function imfMass(u: number, lo = ASTRO.starMassRange[0], hi = ASTRO.starMassRange[1]): number {
-  // Segments of dN/dM = k_i M^-a_i, continuous at the breaks. Integrate each clipped to [lo,hi], pick one, invert inside.
-  const br = ASTRO.imfBreaks, al = ASTRO.imfAlpha;
-  const segs: { a: number; b: number; k: number; al: number; w: number }[] = [];
-  let k = 1;
-  for (let i = 0; i < al.length; i++) {
-    if (i > 0) k *= Math.pow(br[i], al[i] - al[i - 1]);   // continuity: k_i b^-a_i = k_{i-1} b^-a_{i-1}
-    const a = Math.max(lo, br[i]), b = Math.min(hi, br[i + 1]);
-    if (b <= a) continue;
-    segs.push({ a, b, k, al: al[i], w: k * powInt(a, b, al[i]) });
-  }
-  const tot = segs.reduce((s, x) => s + x.w, 0);
+  const { segs, tot } = imfSegments(lo, hi);
   let x = u * tot;
   for (const s of segs) {
     if (x > s.w && s !== segs[segs.length - 1]) { x -= s.w; continue; }
@@ -67,6 +57,24 @@ export function imfMass(u: number, lo = ASTRO.starMassRange[0], hi = ASTRO.starM
   return lo;
 }
 const powInt = (a: number, b: number, alpha: number) => { const e = 1 - alpha; return (Math.pow(b, e) - Math.pow(a, e)) / e; };
+interface ImfSegment { a: number; b: number; k: number; al: number; w: number }
+const imfCache = new Map<string, { segs: ImfSegment[]; tot: number }>();
+/** The IMF's segments clipped to [lo,hi] and their total weight, built once per range (every star of a sector draws from it). */
+function imfSegments(lo: number, hi: number): { segs: ImfSegment[]; tot: number } {
+  const key = `${lo}|${hi}`; const hit = imfCache.get(key); if (hit) return hit;
+  // Segments of dN/dM = k_i M^-a_i, continuous at the breaks. Integrate each clipped to [lo,hi], pick one, invert inside.
+  const br = ASTRO.imfBreaks, al = ASTRO.imfAlpha;
+  const segs: ImfSegment[] = [];
+  let k = 1;
+  for (let i = 0; i < al.length; i++) {
+    if (i > 0) k *= Math.pow(br[i], al[i] - al[i - 1]);   // continuity: k_i b^-a_i = k_{i-1} b^-a_{i-1}
+    const a = Math.max(lo, br[i]), b = Math.min(hi, br[i + 1]);
+    if (b <= a) continue;
+    segs.push({ a, b, k, al: al[i], w: k * powInt(a, b, al[i]) });
+  }
+  const out = { segs, tot: segs.reduce((s, x) => s + x.w, 0) };
+  imfCache.set(key, out); return out;
+}
 
 /** Expected share of each main-sequence class under the IMF (for statistical tests). */
 export function imfClassShares(): Record<SpecClass, number> {

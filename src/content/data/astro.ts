@@ -24,6 +24,11 @@ export const ASTRO = {
   discAgeGyr: 10,
   giantPhaseFrac: 0.1,
   neutronStarMinMass: 8,
+  /** Progenitors from this mass up collapse to black holes (formed galaxies, ISL-145): Heger et al. 2003; Sukhbold et al. 2016. */
+  blackHoleMinMass: 25,
+  /** Stellar black hole: mass range (solar; Özel et al. 2010, 5-15 for X-ray binaries), Schwarzschild radius per solar mass (2GM/c^2, km),
+   *  and the faint glow of gas it accretes from the interstellar medium (L_sun, mostly X-ray, Agol & Kamionkowski 2002) and its colour temperature. */
+  blackHole: { mass: [5, 15], kmPerSunMass: 2.953, lum: 1e-3, teff: 40000 } as const,
   /** White dwarf mass (solar) and radius (solar radii): Kepler et al. 2007 mean 0.6, Earth-sized. */
   whiteDwarf: { mass: 0.6, radius: 0.0126, teffRange: [5000, 20000] } as const,
   /** Neutron star mass (solar) and radius (km): Lattimer & Prakash 2004, Özel & Freire 2016. */
@@ -228,7 +233,7 @@ const S = 'docs/research/astro-stars.md', B = 'docs/research/astro-binaries.md',
 /** Research note for every generator parameter. */
 export const ASTRO_DOCS: Record<AstroKey, string> = {
   imfBreaks: S, imfAlpha: S, starMassRange: S, classMassBounds: S, massLuminosity: S, massRadiusExp: S, sunTeff: S, sunLifetimeGyr: S,
-  discAgeGyr: S, giantPhaseFrac: S, neutronStarMinMass: S, whiteDwarf: S, neutronStar: S, redGiant: S, starColors: S,
+  discAgeGyr: S, giantPhaseFrac: S, neutronStarMinMass: S, blackHoleMinMass: S, blackHole: S, whiteDwarf: S, neutronStar: S, redGiant: S, starColors: S,
   binaryFraction: B, binaryLogPeriod: B, binaryLogPeriodRange: B, binaryMassRatio: B, binaryEccMax: B, binaryCircularDays: B,
   holmanWiegertS: B, holmanWiegertP: B,
   frostLineAU: O, hzSeff: O, teqAt1AU: O, innerPeriodDays: O, innerPeriodDaysM: O, innerMinStellarRadii: O, periodRatio: O, periodRatioMin: O, planetCount: O,

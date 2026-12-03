@@ -209,15 +209,16 @@ describe('story', () => {
     expect(C.startAnomaly('nope').ok).toBe(false);
   });
   it('infinite fuel lets an interstellar trip cost more than a full tank, and does not drain it', () => {
+    // ISL-145: supercruise is the flown drive, so the trips are quoted and started as the drive does (flown = true).
     C.setInfiniteFuel(false); P.fuel = computeStats(SHIP[P.ship], P.mods).fuelMax;
     const tank = P.fuel; let far: number | null = null, cost = 0;
-    for (const s of galaxy()) { if (s.id === P.sys) continue; const q = quote('supercruise', { k: 'sys', id: s.id }, 'interstellar'); if (q.fuel > tank) { far = s.id; cost = q.fuel; break; } }
+    for (const s of galaxy()) { if (s.id === P.sys) continue; const q = quote('supercruise', { k: 'sys', id: s.id }, 'interstellar', undefined, true); if (q.fuel > tank) { far = s.id; cost = q.fuel; break; } }
     expect(far, 'a trip dearer than one tank').not.toBeNull();
     const to = { k: 'sys', id: far! } as const;
-    expect(quote('supercruise', to, 'interstellar').why).toMatch(/Needs .* fuel/);
+    expect(quote('supercruise', to, 'interstellar', undefined, true).why).toMatch(/Needs .* fuel/);
     C.setInfiniteFuel(true); P.fuel = 0;
-    const q = quote('supercruise', to, 'interstellar'); expect(q.why).not.toMatch(/Needs .* fuel/); expect(cost).toBeGreaterThan(tank);
-    P.credits = 1e9; expect(depart(q).ok).toBe(true); expect(P.fuel).toBe(0);
+    const q = quote('supercruise', to, 'interstellar', undefined, true); expect(q.why).not.toMatch(/Needs .* fuel/); expect(cost).toBeGreaterThan(tank);
+    P.credits = 1e9; expect(depart(q, true).ok).toBe(true); expect(P.fuel).toBe(0);
   });
   it('lists every kind of thing the menu can offer', () => {
     const c = C.catalogue(); for (const k of Object.keys(c) as (keyof typeof c)[]) expect(c[k].length, k).toBeGreaterThan(0);
@@ -227,7 +228,7 @@ describe('story', () => {
 
 describe('save format', () => {
   it('the new version has its migration, and a v11 save loads unmarked', () => {
-    expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); expect(SAVE_VERSION).toBe(14);
+    expect(MIGRATIONS.length).toBe(SAVE_VERSION - 1); expect(SAVE_VERSION).toBe(15);   // ISL-148 added v13, ISL-144 v14 (arcs), ISL-145 v15 (formed galaxy)
     const v11 = { ...JSON.parse(JSON.stringify(P)), v: 11 }; delete v11.dev;
     expect(migrateRaw(v11)!.dev).toBe(false);
     const p = migrateSave(v11)!; expect(p.v).toBe(SAVE_VERSION); expect(p.dev).toBeUndefined(); expect(p.credits).toBe(P.credits);

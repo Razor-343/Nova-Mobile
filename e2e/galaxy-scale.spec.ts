@@ -143,13 +143,15 @@ for (const size of SIZES) {
       const live = (i: number) => { let k = i; while (k > 0 && !g.galaxy()[k]) k -= 100; while (k < n && !g.galaxy()[k]) k++; return k; };
       const from = P.sys as number, to = live(n - 1); const t0 = performance.now(); const p = g.plotRoute(from, to); const first = performance.now() - t0;
       let slowest = first, calls = 1, nodes = p.lastExpanded; while (p.plotting) { const t = performance.now(); g.extendRoute(p); slowest = Math.max(slowest, performance.now() - t); calls++; nodes = Math.max(nodes, p.lastExpanded); }
-      return { jumps: p.path.length, firstCallMs: first, slowestCallMs: slowest, totalMs: performance.now() - t0, calls, largestCallNodes: nodes };
+      return { jumps: p.path.length, reached: p.path[p.path.length - 1] === to, firstCallMs: first, slowestCallMs: slowest, totalMs: performance.now() - t0, calls, largestCallNodes: nodes };
     }) : null;
     // Each sample's GPU estimate is taken in the home system, loaded fresh for the sample (`gpuMB`, gated), beside the estimate of the
     // scene the block ended in (`routeGpuMB`, logged and counted against the budget only). `estimateGpuBytes` sums what is in the
     // scene graph, so in the route's scene it measures the system the block happened to end in: its bodies and the ambient faction
     // mix move the figure by 2-3 MB between samples on every branch (see the PERF rows of any run), which is the whole gate margin.
-    // Loading the same system for every sample makes the samples alike, so growth means objects accumulating across loads.
+    // Loading the same system for every sample makes the samples alike, so growth means objects accumulating across loads. The home
+    // scene still re-rolls its ambient traffic, so the estimate counts every faction's hull textures (all uploaded at start-up) rather
+    // than only those of the factions present: counting by presence moved the home figure by 1 MB a faction, 5.1-8.1 MB in one run.
     const samples: { jump: number; heapMB: number; gpuMB: number; gpuGeoMB: number; gpuTexMB: number; ships: number; routeGpuMB: number; routeShips: number }[] = [];
     let worstSimMs = 0, worstLoadMs = 0, simMs = 0, heapPeak = heapBefore, loads = 0;
     for (let i = 0; i < plan.length; i += 50) {
@@ -207,7 +209,9 @@ for (const size of SIZES) {
     expect(row.mapOpenMs, 'map open').toBeLessThan(500);
     expect(zoom.wheelP95Ms, 'map redraw p95 while zooming').toBeLessThan(100);
     expect(worstSimMs, 'slowest jump excluding the scene build (generate system, advance the world)').toBeLessThan(1500);
-    if (plot) { expect(plot.jumps, 'a whole-galaxy crossing was plotted').toBeGreaterThan(size === 10000 ? 40 : 200); expect(plot.slowestCallMs, 'slowest single plotting call of a whole-galaxy crossing (ISL-58 jump-time budget)').toBeLessThan(1500); expect(plot.firstCallMs, 'time to plot (the first call)').toBeLessThan(1500); }
+    // ISL-145: hub-to-hub gate trunks shorten a crossing (24 jumps at 10k, 30 at 100k, about 130 at 1M), so the plot must reach the far edge
+    // rather than take a lane-era number of hops.
+    if (plot) { expect(plot.reached, 'a whole-galaxy crossing was plotted to the far edge').toBe(true); expect(plot.jumps).toBeGreaterThan(10); expect(plot.slowestCallMs, 'slowest single plotting call of a whole-galaxy crossing (ISL-58 jump-time budget)').toBeLessThan(1500); expect(plot.firstCallMs, 'time to plot (the first call)').toBeLessThan(1500); }
     expect(gpu.geometries + gpu.textures, 'GPU resource count after the soak').toBeLessThan(2000);
     // Frame time. 60 fps on a phone cannot be proven on software GL, so what is gated is what the galaxy could change: the idle frame stays
     // in the 180 baseline's class, and does not degrade over the soak. Absolute p95 is printed in PERF as a regression reference only.

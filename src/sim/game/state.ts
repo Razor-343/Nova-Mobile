@@ -1,5 +1,6 @@
 // Player state, derived ship statistics, persistence.
 import { Layout, layoutOf, setLayout } from './layout';
+import { setFormed } from './formation';
 import { FACTIONS, FACTION, MODULE, SHIP, ShipDef, ModuleDef, Slot, autoFit, COMMODITY } from '../../content/tables';
 import { clamp, RNG, hashStr } from '../../core/util';
 import { galaxy } from './galaxy';
@@ -88,6 +89,8 @@ export interface Player extends LivingState {
   bases: BasesState;
   /** ISL-63 (optional, no version bump): 'real' for games started on the real star-system layout; absent = legacy layout. */
   layout?: 'real';
+  /** Save v15 (ISL-145): true for games started on the formed galaxy (formation.ts); saves migrated from v14 and before keep their unformed stars. */
+  formed: boolean;
   /** ISL-63, real layout only: id of the body `pos` is measured from (orbits move bodies while docked, so `pos` is relative). */
   frame?: string;
   /** Save v11 (ISL-66): industry jobs, fabricated items and unlocked recipes (sim/game/jobs.ts). */
@@ -152,18 +155,18 @@ export function installBlock(def: ShipDef, mods: string[], m: ModuleDef): string
 }
 
 export let P: Player;
-export function setPlayer(p: Player) { P = p; setLayout(layoutOf(p)); bindClock(p.gclock ?? (p.gclock = newClock())); }
+export function setPlayer(p: Player) { P = p; setLayout(layoutOf(p)); setFormed(p.formed !== false); bindClock(p.gclock ?? (p.gclock = newClock())); }
 
 /** A fresh pilot. `layout` 'real' starts a game on the real star-system layout (ISL-63; the game's New Game does this). */
 export function newPlayer(name: string, startSys: number, layout: Layout = 'legacy'): Player {
-  setLayout(layout);
+  setLayout(layout); setFormed(true);
   const def = SHIP.skiff;
   const mods = ['reactor1', 'pulse1', 'shield1', 'thruster1', 'cargo1', 'scanner1'];
   P = {
     v: SAVE_VERSION, name: cleanName(name), credits: 6000, ship: def.id, mods, cargo: {}, hull: def.hull, fuel: def.fuel, sys: startSys,
     rep: Object.fromEntries(FACTIONS.map(f => [f.id, f.startRep])), missions: [], arcs: [], visited: [startSys], scanned: {}, data: 0,
     clock: 0, kills: 0, pos: null, routeTo: null, depleted: {}, looted: {}, taken: {}, log: [], rescues: 0, diff: emptyDiff(), tut: newTut(true),
-    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(), bases: basesDefaults(1), jobs: jobsDefaults(),
+    xp: emptyXp(), paid: {}, ...livingDefaults(1), story: storyDefaults(), assets: assetsDefaults(1), gclock: newClock(), bases: basesDefaults(1), jobs: jobsDefaults(), formed: true,
   };
   bindClock(P.gclock);
   P.story.codex = startCodex();
@@ -173,7 +176,7 @@ export function newPlayer(name: string, startSys: number, layout: Layout = 'lega
 }
 
 /** Version of the Player payload. Bump together with a new entry in src/save/migrate.ts. */
-export const SAVE_VERSION = 14;
+export const SAVE_VERSION = 15;
 
 /** Player names are shown in HTML and toasts: strip markup characters and control codes. */
 export function cleanName(n: unknown): string {

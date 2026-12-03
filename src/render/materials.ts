@@ -208,3 +208,5 @@ export function hullMaterials(faction: string): HullMaterials {
 export function uploadHullSets(renderer: Pick<THREE.WebGLRenderer, 'initTexture'> | null) {
   for (const id of Object.keys(HULL_SETS)) { const m = hullMaterials(id); if (renderer) for (const t of m.textures) renderer.initTexture(t); }
 }
+/** Every hull texture built so far: resident on the GPU for the session whether or not a ship of that faction is in the scene. */
+export function hullTextures(): THREE.Texture[] { return [...sets.values()].flatMap(m => m.textures); }

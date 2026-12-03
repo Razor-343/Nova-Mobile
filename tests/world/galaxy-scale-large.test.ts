@@ -5,7 +5,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { hashStr, RNG } from '../../src/core/util';
 import { galaxy, route, routeJumps, systemDetail } from '../../src/sim/game/galaxy';
 import {
-  GALAXY_SIZES, LEGACY_SIZE, MAX_LANE_REAL, SECTOR_SYSTEMS, armCount, armName, armOfRegion, armOfSector, armSectorCount, coarseOwner, generatedSectors, homeSystemId, isRealShape,
+  GALAXY_SIZES, LEGACY_SIZE, MAX_LANE_REAL, MAX_TRUNK, isTrunk, SECTOR_SYSTEMS, armCount, armName, armOfRegion, armOfSector, armSectorCount, coarseOwner, generatedSectors, homeSystemId, isRealShape,
   linksOf, mapExtent, neighbourSectors, regionCount, regionName, regionOfSector, sectorBounds, sectorCount, sectorName, sectorOf, sectorRoute, sectorSummary, sectorSystems, SLICE_NODES, heapPops, plotRoute, extendRoute, routeScaled, sampleRoute, routeEstimate, planFor, isFarRoute, HIERARCHICAL_GAP,
   sectorsOfRegion, setGalaxySize, probeRealGrid, idLimit, isSector, sectorsInRect, sectorGrid, cellAt, cellX, cellY, storyPool, systemAt, systemName, regionSummary, regionCentreX, regionCentreY, sectorAtPoint, LY_PER_UNIT, unitsToLy, discRadiusUnits, storyCentre,
 } from '../../src/sim/game/galaxyScale';
@@ -37,6 +37,12 @@ function fingerprint(): string {
   for (let i = 0; i < g.length; i++) { const x = g[i]; rows.push([x.id, x.name, Math.round(x.x * 1e6), Math.round(x.y * 1e6), x.faction, x.links, x.minors, x.seed, x.danger, x.tech, x.capital ?? 0, x.star]); }
   return String(hashStr(JSON.stringify(rows)));
 }
+/** The same without the lanes and the border danger derived from them: what the gate network (ISL-145) must leave alone. */
+function identity(): string {
+  const g = galaxy(); const rows: unknown[] = [];
+  for (let i = 0; i < g.length; i++) { const x = g[i]; rows.push([x.id, x.name, Math.round(x.x * 1e6), Math.round(x.y * 1e6), x.faction, x.minors, x.seed, x.tech, x.capital ?? 0, x.star]); }
+  return String(hashStr(JSON.stringify(rows)));
+}
 
 describe('sizes', () => {
   it('adds the Expanse (100,000) and the Milky Way (1,000,000) to the four existing sizes', () => {
@@ -44,15 +50,18 @@ describe('sizes', () => {
     for (const n of GALAXY_SIZES) expect(isRealShape(n)).toBe(n > 10000);
   });
   it('existing sizes reproduce exactly: digests taken from main (babfb53) before this work', () => {
-    // Taken with the same functions on the unmodified generator. The 600, 2,000 and 10,000 galaxies, their sector and region summaries, their
-    // home system and three cross-galaxy routes must not change by a bit.
-    const want: Record<number, [string, string, number, string]> = { 600: ['1351362010', '87532386', 552, '67054736'], 2000: ['3302739204', '781316221', 1035, '2918175856'], 10000: ['4019113876', '1116121089', 5066, '2656076653'] };
+    // Taken with the same functions on the unmodified generator. The 600, 2,000 and 10,000 galaxies, their sector and region summaries and their
+    // home system must not change by a bit. ISL-145 replaced the lanes with the Antecedent gate network: every system's identity (main a4cd9c5),
+    // the summaries and the home are still those digests; the full fingerprint and the three cross-galaxy routes are re-pinned on the gate network.
+    const want: Record<number, [string, string, string, number, string]> = {
+      600: ['1110165009', '3612642356', '87532386', 552, '2355356299'], 2000: ['2180193589', '1328700100', '781316221', 1035, '619261890'], 10000: ['1726123487', '1902588972', '1116121089', 5066, '2483690235'],
+    };
     for (const size of [600, 2000, 10000] as const) {
       setGalaxySize(size); const sums: unknown[] = [];
       for (let s = 0; s < sectorCount(); s++) sums.push(sectorSummary(s, 40), sectorName(s));
       for (let r = 0; r < regionCount(); r++) sums.push(regionSummary(r, 40), regionName(r));
       const routes = [[0, size - 1], [homeSystemId(), size / 2], [5, size - 7]].map(([a, b]) => route(a, b));
-      expect([fingerprint(), String(hashStr(JSON.stringify(sums))), homeSystemId(), String(hashStr(JSON.stringify(routes)))], `size ${size}`).toEqual(want[size]);
+      expect([identity(), fingerprint(), String(hashStr(JSON.stringify(sums))), homeSystemId(), String(hashStr(JSON.stringify(routes)))], `size ${size}`).toEqual(want[size]);
     }
   });
 });
@@ -121,13 +130,15 @@ describe.each([100000, 1000000] as const)('a %i-system galaxy', size => {
     setGalaxySize(size); const rr = new RNG('det' + size); const ids = [homeSystemId(), randomId(rr), randomId(rr), randomId(rr), randomId(rr)]; const a = ids.map(i => JSON.stringify(galaxy()[i]));
     setGalaxySize(LEGACY_SIZE); setGalaxySize(size); const b = [...ids].reverse().map(i => JSON.stringify(galaxy()[i])).reverse(); expect(b).toEqual(a);
   });
-  it('lanes are symmetric, never longer than MAX_LANE_REAL, and systems keep their distance, across sampled sectors including borders', () => {
+  it('lanes are symmetric, never longer than MAX_LANE_REAL (trunks: MAX_TRUNK), and systems keep their distance, across sampled sectors including borders', () => {
     setGalaxySize(size); const r = new RNG('lanes' + size); let max = 0;
     for (let k = 0; k < 60; k++) {
       const si = randomSector(r);
       for (const s of sectorSystems(si)) for (const l of s.links) {
         const o = systemAt(l)!; expect(o.links.includes(s.id), `${s.id}<->${l}`).toBe(true); expect(l).not.toBe(s.id);
-        max = Math.max(max, Math.hypot(s.x - o.x, s.y - o.y));
+        const d = Math.hypot(s.x - o.x, s.y - o.y);
+        if (isTrunk(s.id, l)) expect(d).toBeLessThanOrEqual(MAX_TRUNK); else max = Math.max(max, d);
+        if (sectorOf(l) !== si) expect(neighbourSectors(si, false), 'a lane joins the same or a 4-adjacent sector').toContain(sectorOf(l));
       }
       const sys = sectorSystems(si); for (const ni of neighbourSectors(si).slice(0, 3)) for (const a of sys.slice(0, 20)) for (const b of sectorSystems(ni)) expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(40);
     }
@@ -192,6 +203,8 @@ function plotInSlices(from: number, to: number) {
   while (plan.plotting) { extendRoute(plan); calls++; worstCall = Math.max(worstCall, plan.lastExpanded); }
   return { plan, calls, worstCall, plotCall };
 }
+/** A whole-galaxy crossing on the gate network (ISL-145) takes about one trunk per sector crossed plus the hops to and from the hubs. */
+const MIN_CROSSING: Record<number, number> = { 100_000: 25, 1_000_000: 150 }, MIN_CROSSING_EST: Record<number, number> = { 100_000: 25, 1_000_000: 100 };
 describe('routes at 100,000 and 1,000,000 systems: bounded work per call (ISL-117)', () => {
   // The work of one planning call is a fixed constant, the same at every size and for every route length: a deterministic bound, not a clock.
   for (const size of [100_000, 1_000_000]) {
@@ -199,10 +212,10 @@ describe('routes at 100,000 and 1,000,000 systems: bounded work per call (ISL-11
       setGalaxySize(size); const home = homeSystemId(); const far = farthestSector() * SECTOR_SYSTEMS + 5;
       const first = plotRoute(home, far);
       expect(first.plotting, 'the first call has not resolved a crossing').toBe(true); expect(first.lastExpanded, 'nodes expanded by the plotting call').toBeLessThanOrEqual(SLICE_NODES);
-      expect(routeJumps(home, far), 'the estimate needs no search').toBeGreaterThan(300); expect(route(home, far), 'route() never does a far plot in one call').toEqual([]);
+      expect(routeJumps(home, far), 'the estimate needs no search').toBeGreaterThan(MIN_CROSSING_EST[size]); expect(route(home, far), 'route() never does a far plot in one call').toEqual([]);
       const { plan, calls, worstCall } = plotInSlices(home, far); const rt = plan.path;
       let prev = home; for (const x of rt) { expect(linksOf(prev).includes(x), `hop ${prev}->${x}`).toBe(true); prev = x; } expect(prev).toBe(far);
-      expect(worstCall, 'nodes expanded by the largest call').toBeLessThanOrEqual(SLICE_NODES); expect(rt.length).toBeGreaterThan(size === 1_000_000 ? 800 : 250);
+      expect(worstCall, 'nodes expanded by the largest call').toBeLessThanOrEqual(SLICE_NODES); expect(rt.length).toBeGreaterThan(MIN_CROSSING[size]);
       expect(calls).toBeGreaterThan(Math.floor(plan.expanded / SLICE_NODES));
       expect(generatedSectors(), 'route planning builds no systems').toBeLessThanOrEqual(2);
       console.log(`ROUTE ${size}: ${rt.length} jumps (estimate ${routeEstimate(plotRoute(home, far))}) in ${calls} calls, ${plan.expanded} nodes in all, largest call ${worstCall} nodes, plotting call ${first.lastExpanded} nodes`);
@@ -246,7 +259,12 @@ describe('routes at 1,000,000 systems', () => {
 describe('a long game at 1,000,000 systems stays small (cost follows what the player did)', () => {
   it('a 400-jump soak with war work: bounded caches, and a save of well under 100 KB holding only deltas', () => {
     setGalaxySize(1_000_000); const home = homeSystemId(); newPlayer('Long', home); P.lastTick = gameDay();
-    let at = home; const path = routeScaled(at, farthestSector() * SECTOR_SYSTEMS + 5).slice(0, 400); let jumps = 0; const t0 = performance.now(); let worst = 0;
+    // A tour of random systems in the sectors along the way to the far end, a few per sector, until 400 jumps. On the gate network (ISL-145)
+    // a trunk crosses a sector a jump, so a straight 400-jump run would cover four times the ground the lane network's did (~100 sectors);
+    // the tour keeps the ground about what it was and still visits mostly new systems.
+    const r = new RNG('soak1m'), chain = sectorRoute(sectorOf(home), farthestSector()), path: number[] = [];
+    for (let k = 0, from = home; path.length < 400; k++) { const to = chain[Math.min(chain.length - 1, Math.floor(k / 3))] * SECTOR_SYSTEMS + r.int(0, SECTOR_SYSTEMS - 1); path.push(...routeScaled(from, to)); from = to; }
+    path.length = 400; let at = home; let jumps = 0; const t0 = performance.now(); let worst = 0;
     for (const hop of path) {
       const t = performance.now(); at = hop; P.sys = at; if (!P.visited.includes(at)) P.visited.push(at); systemDetail(at); jumps++;
       if (jumps % 4 === 0) { advanceGameDays(1); syncWorld(); }
