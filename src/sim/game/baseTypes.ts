@@ -12,6 +12,10 @@ export interface BaseModuleState {
 }
 
 /** A claim the player holds: a ground outpost, or a station (orbital, or an upgraded outpost). Ownership is mirrored in P.diff.outposts. */
+export const HOLDING_NAME_MAX = 32;
+/** A holding name as stored: control characters dropped, whitespace collapsed, trimmed, cut to the limit. Markup brackets are refused on entry and stripped here. */
+export const tidyHoldingName = (raw: unknown): string => typeof raw === 'string' ? raw.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, HOLDING_NAME_MAX) : '';
+
 export interface Holding {
   id: string; name: string; sys: number;
   body: string;                     // body id `${sys}:${idx}`

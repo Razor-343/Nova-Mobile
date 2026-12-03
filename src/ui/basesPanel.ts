@@ -8,7 +8,7 @@ import { P } from '../sim/game/state';
 import { FLAGSHIP } from '../sim/game/holdings';
 import { crewRoleName, storageCapOf, storageUsed } from '../sim/game/assets';
 import {
-  claimBlock, claimCost, convertBlock, defenceOf, holdingAtBody, holdingLimitsText, holdingOfSite, holdingSiteId, materialsNeeded, moduleLimit, orderBlock, oreOf, powerOf, raidChance,
+  HOLDING_NAME_MAX, claimBlock, claimCost, suggestHoldingName, convertBlock, defenceOf, holdingAtBody, holdingLimitsText, holdingOfSite, holdingSiteId, materialsNeeded, moduleLimit, orderBlock, oreOf, powerOf, raidChance,
   runStates, staffOf, upkeepOf, upgradeBlock, upgradeCostOf,
 } from '../sim/game/bases';
 import { findBody } from '../sim/game/galaxy';
@@ -26,6 +26,14 @@ const crewText = (m: Partial<Record<string, number>>): string => Object.keys(m).
  * becomes a "Your station" card with a Land button (`landBlk` is the reason landing is blocked, if any), or Set course for an
  * orbit holding, which is a station in space (ISL-120).
  */
+/** The open name prompt of a claim (ISL-209): which body and mode, and the suggestion it was opened with. */
+let pending: { body: string; mode: 'ground' | 'orbit'; name: string } | null = null;
+export const claimPrompt = (): { body: string; mode: 'ground' | 'orbit' } | null => pending;
+export function openClaimPrompt(b: Body, mode: 'ground' | 'orbit'): void { pending = { body: b.id, mode, name: suggestHoldingName(b, mode === 'ground' ? 'outpost' : 'station') }; }
+export function closeClaimPrompt(): void { pending = null; }
+export function keepClaimName(name: string): void { if (pending) pending.name = name; }
+const nameInput = (id: string, value: string): string => `<input id="${id}" type="text" maxlength="${HOLDING_NAME_MAX}" value="${esc(value)}" aria-label="Station name" style="flex:1" autocomplete="off">`;
+
 export function claimCard(b: Body, mode: 'ground' | 'orbit', landBlk = ''): string {
   const mine = holdingAtBody(b.id);
   if (mine) {
@@ -39,6 +47,10 @@ export function claimCard(b: Body, mode: 'ground' | 'orbit', landBlk = ''): stri
   const what = mode === 'ground'
     ? 'Stake this ground and build an outpost: a mining rig, refinery, depot and hab. It produces goods over time, and can grow into a station.'
     : 'Claim this orbit and build a station: a core, then modules bolted to it. Needs materials hauled in and crew ashore.';
+  if (pending && pending.body === b.id && pending.mode === mode) {
+    return `<div class="card site claim-name"><div style="flex:1"><b>Name your ${mode === 'ground' ? 'outpost' : 'station'}</b><div class="dim">${cr(claimCost(b))} to claim. Up to ${HOLDING_NAME_MAX} characters; you can rename it later from the Holding tab.</div>
+      <div class="row">${nameInput('hname', pending.name)}</div></div>${btn('Claim', 'bclaimgo', mode, 'pri', blk)}${btn('Cancel', 'bclaimcancel', '', 'sm')}</div>`;
+  }
   return `<div class="card site"><div><b>${mode === 'ground' ? 'Claim this ground' : 'Claim this orbit'}</b><div class="dim">${what} ${holdingLimitsText()}.</div></div>${btn(`Claim · ${cr(claimCost(b))}`, 'bclaim', mode, 'pri', blk)}</div>`;
 }
 
@@ -55,7 +67,8 @@ export function holdingView(site: Site): string {
   const body = findBody(h.body)!, st = staffOf(h), pw = powerOf(h), rs = runStates(h);
   const used = storageUsed(site.id), cap = storageCapOf(site.id), ore = oreOf(body);
   const besieged = gameDay() < h.besiegedUntil;
-  let out = `<div class="card"><div class="row"><span>${h.kind === 'station' ? 'Station' : 'Outpost'} on</span><b>${esc(body.name)}</b></div>
+  let out = `<div class="card holding-name"><div class="row"><span>Name</span>${nameInput('hrename', h.name)}${btn('Rename', 'brename', '', 'sm pri')}</div></div>
+    <div class="card"><div class="row"><span>${h.kind === 'station' ? 'Station' : 'Outpost'} on</span><b>${esc(body.name)}</b></div>
     <div class="row"><span>Modules</span><b>${h.modules.length}/${moduleLimit(h)}</b></div>
     <div class="row"><span>Power</span><b class="${pw.draw > pw.supply ? 'warn' : ''}">${pw.draw}/${pw.supply}</b></div>
     <div class="row"><span>Staff / berths</span><b>${st.crew.length}/${st.berths}${st.idle ? ` (${st.idle} without a berth)` : ''}</b></div>

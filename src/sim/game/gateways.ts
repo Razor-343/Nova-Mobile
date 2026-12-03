@@ -13,7 +13,7 @@ import { COMMODITY, FACTION, FACTIONS, SHIP } from '../../content/tables';
 import { GATE, GATE_SIZE } from '../../content/data/gateways';
 import { LY } from '../../content/data/interstellar';
 import { XP } from '../../content/data/progression';
-import { RNG, clamp } from '../../core/util';
+import { RNG, clamp, esc } from '../../core/util';
 import { galaxy } from './galaxy';
 import { gameDay, wallNow } from '../clock';
 import { P, adjustRep, addCredits, cargoUsed, logLine, stats } from './state';
@@ -112,7 +112,7 @@ export function licenseBlock(h: Holding): string {
 export function licenseGate(h: Holding): Result {
   const why = licenseBlock(h); if (why) return fail(why);
   const f = licensor(h)!, g = ensureGate(h); addCredits(-GATE.licenseFee); g.licensed = true; adjustRep(f, GATE.licensedRep);
-  return ok(`${FACTION[f].short} licenses ${h.name}'s gate.`);
+  return ok(`${FACTION[f].short} licenses ${esc(h.name)}'s gate.`);
 }
 
 // ------------------------------------------------------------------ the owner's rules

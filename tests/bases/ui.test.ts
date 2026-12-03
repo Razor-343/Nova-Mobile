@@ -26,7 +26,7 @@ describe('claim -> build -> haul -> staff -> produce -> trade, by the UI actions
     const c = newGame(5e6); const u = setup(c);
     // 1. the orbit screen offers a claim; pressing it creates a station and the claim card goes quiet
     expect(claimCard(c.orbit, 'orbit')).toMatch(/data-a="bclaim" data-v="orbit"/);
-    u.acts.bclaim('orbit'); expect(P.bases.list).toHaveLength(1); expect(u.said.at(-1)).toMatch(/claimed/); expect(claimCard(c.orbit, 'orbit')).not.toMatch(/bclaim/);
+    u.acts.bclaim('orbit'); u.acts.bclaimgo('orbit'); expect(P.bases.list).toHaveLength(1); expect(u.said.at(-1)).toMatch(/claimed/); expect(claimCard(c.orbit, 'orbit')).not.toMatch(/bclaim/);
     const h = P.bases.list[0]; const site = u.land(holdingSiteId(h)); expect(site.holding).toBe(h.id);
     // 2. the Holding tab offers the core first; the dock needs it
     let html = holdingView(site); expect(html).toMatch(/data-a="border" data-v="core"/);
@@ -67,7 +67,7 @@ describe('claim -> build -> haul -> staff -> produce -> trade, by the UI actions
     const c = newGame(5e6); const acts: Record<string, (a: string) => void> = {}; let siteRef: ReturnType<typeof findSite> | null = null;
     initBasesActs(acts, { site: () => siteRef!.site, body: () => c.ground, say: () => { }, save: () => { }, refresh: () => { } });
     expect(claimCard(c.ground, 'ground')).toMatch(/data-a="bclaim" data-v="ground"/);
-    acts.bclaim('ground'); const h = P.bases.list[0]; expect(h.kind).toBe('outpost'); siteRef = findSite(holdingSiteId(h));
+    acts.bclaim('ground'); acts.bclaimgo('ground'); const h = P.bases.list[0]; expect(h.kind).toBe('outpost'); siteRef = findSite(holdingSiteId(h));
     let html = holdingView(siteRef!.site); expect(html).toMatch(/Upgrade to a station/); expect(html).not.toMatch(/data-v="market"/); expect(html).toMatch(/data-a="border" data-v="rig"/);
     expect(html).toMatch(/data-a="bconvert"[^>]*disabled/);
     for (const m of ['rig', 'depot']) { acts.border(m); }
@@ -82,7 +82,7 @@ describe('claim screen refresh (ISL-27 review)', () => {
   it('claiming an orbit puts the new station in space, not in the current body\'s landing list (ISL-120)', () => {
     const c = newGame(5e6); const u = setup(c);
     expect(c.orbit.sites.some(s => s.holding)).toBe(false);
-    u.acts.bclaim('orbit');
+    u.acts.bclaim('orbit'); u.acts.bclaimgo('orbit');
     expect(c.orbit.sites.some(s => s.holding)).toBe(false);
     const st = systemDetail(c.sys).bodies.find(b => b.holding === P.bases.list[0].id)!;
     expect(st.kind).toBe('station'); expect(st.parent).toBe(c.orbit.idx);
