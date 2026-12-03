@@ -296,8 +296,17 @@ export class World {
     if (!this.post && !this.skyBuilder) return;
     const hidden = this.jump.mesh.visible; this.jump.mesh.visible = true;
     this.renderer.compile(this.scene, this.camera);
+    this.uploadOffscreen();
     this.jump.mesh.visible = hidden;
     this.post?.warm();
+  }
+
+  /** Upload the geometry and textures of bodies that are off screen right now (one unculled draw), so they are not created the first time orbits or a turn bring them into view.
+   *  Without this the GPU resource counts creep up by a geometry and a texture mid-session and leak checks that take a baseline see it as a leak. */
+  private uploadOffscreen() {
+    const culled: THREE.Object3D[] = [];
+    this.scene.traverse(o => { if (o.frustumCulled && (o as THREE.Mesh).isMesh) { o.frustumCulled = false; culled.push(o); } });
+    try { this.renderer.render(this.scene, this.camera); } finally { for (const o of culled) o.frustumCulled = true; }
   }
 
   // ------------------------------------------------------------ simulation clock

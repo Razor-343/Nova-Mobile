@@ -77,7 +77,8 @@ addLocale('en', {
   'cmb.track.missile': 'MSL', 'cmb.track.torpedo': 'TORP', 'cmb.track.rocket': 'RKT', 'cmb.track.slug': 'SLUG',
   'cmb.ring.pd': 'Point-defence envelope', 'cmb.ring.gun': 'Gun envelope', 'cmb.ring.missile': 'Missile envelope', 'cmb.ring.threat': 'Hostile reach',
   'hud.menu': 'Menu', 'hud.controls': 'Controls: close the panel and show the flight buttons', 'hud.shake': 'SHAKE', 'hud.damageNumbers': 'DMG#', 'hud.shakeOn': 'Screen shake on', 'hud.shakeOff': 'Screen shake off', 'hud.dmgOn': 'Damage numbers on', 'hud.dmgOff': 'Damage numbers off', 'hud.incoming': 'Incoming missile',
-  'interior.enter': 'INSIDE', 'interior.exit': 'LEAVE', 'interior.hint': 'Left side: move · right side: look · WASD, Q/E or Space/C in zero-g, Esc to leave', 'interior.zerog': 'Zero-g', 'interior.gravity': 'Docked',
+  'interior.enter': 'INSIDE', 'interior.exit': 'LEAVE', 'interior.hint': 'Left side: move · right side: look · WASD, Q/E or Space/C in zero-g, Esc to leave', 'interior.sealed': '{room}: sealed. This section is still under construction.', 'interior.restricted': '{room}: restricted. {faction} only lets in pilots with standing {need} or better. Yours is {have}.',
+  'interior.notDocked': 'Not docked here: no counter to open.', 'interior.use': 'Open: {what}', 'interior.pickTitle': 'Go inside', 'interior.pickShip': 'Your ship', 'interior.pickCancel': 'Cancel', 'interior.zerog': 'Zero-g', 'interior.gravity': 'Docked',
   'hud.face': 'FACE', 'hud.faceOn': 'Face target: the nose follows the lead point', 'hud.faceOff': 'Face target off', 'hud.frame': 'FRAME', 'hud.frameOn': 'Combat framing on', 'hud.frameOff': 'Combat framing off', 'hud.zoomIn': 'Zoom in', 'hud.zoomOut': 'Zoom out',
   'hud.reticle': 'Ship ring: chevron = nose, circle = where you are drifting, cross = reverse drift, wedge = where guns can follow',
   // in-flight menu
@@ -95,7 +96,7 @@ addLocale('en', {
   // site screens
   'site.tab.overview': 'Overview', 'site.tab.services': 'Services', 'site.tab.market': 'Market', 'site.tab.outfit': 'Outfitter',
   'site.tab.shipyard': 'Shipyard', 'site.tab.storage': 'Storage', 'site.tab.base': 'Holding', 'site.tab.crew': 'Crew', 'site.tab.missions': 'Missions', 'site.tab.bar': 'Cantina', 'site.tab.explore': 'Expedition',
-  'site.depart': 'Depart',
+  'site.depart': 'Depart', 'site.enter': 'Enter station',
   'site.kind.city': 'Port city', 'site.kind.colony': 'Colony', 'site.kind.outpost': 'Outpost', 'site.kind.dig': 'Mining camp', 'site.kind.ruins': 'Precursor ruins', 'site.kind.wild': 'Unclaimed ground', 'site.kind.station': 'Station',
   'svc.market': 'Market', 'svc.outfit': 'Outfitter', 'svc.shipyard': 'Shipyard', 'svc.missions': 'Missions', 'svc.repair': 'Repairs', 'svc.fuel': 'Fuel', 'svc.bar': 'Cantina',
   'svc.carto': 'Cartographers', 'svc.refine': 'Refinery', 'svc.black': 'Black market', 'svc.explore': 'Expedition', 'svc.drill': 'Dig site',

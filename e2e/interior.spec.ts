@@ -40,7 +40,7 @@ test('interior: the HUD button enters, the avatar moves with the keyboard and th
   await page.evaluate(() => { const g = (window as any).__game; g.world.player.vx = g.world.player.vz = 0; });
   const btn = page.locator('#k-interior'); await expect(btn).toBeVisible({ timeout: 5000 });
   const box = (await btn.boundingBox())!; expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(393); expect(box.y + box.height).toBeLessThanOrEqual(851);
-  await btn.click(); await expect(page.locator('#interior')).toBeVisible();
+  await btn.click(); await page.locator('#i-pick-ship').click(); await expect(page.locator('#interior')).toBeVisible(); // docked at the hub: ship or station? (ISL-186)
   // Starting beside the trade hub: in dock range, so gravity. Look around, then screenshot.
   expect(await page.evaluate(() => (window as any).__game.interior.view().zeroG)).toBe(false);
   await page.keyboard.down('d'); await page.waitForTimeout(400); await page.keyboard.up('d');
