@@ -78,7 +78,8 @@ addLocale('en', {
   'cmb.ring.pd': 'Point-defence envelope', 'cmb.ring.gun': 'Gun envelope', 'cmb.ring.missile': 'Missile envelope', 'cmb.ring.threat': 'Hostile reach',
   'hud.menu': 'Menu', 'hud.controls': 'Controls: close the panel and show the flight buttons', 'hud.shake': 'SHAKE', 'hud.damageNumbers': 'DMG#', 'hud.shakeOn': 'Screen shake on', 'hud.shakeOff': 'Screen shake off', 'hud.dmgOn': 'Damage numbers on', 'hud.dmgOff': 'Damage numbers off', 'hud.incoming': 'Incoming missile',
   'interior.enter': 'INSIDE', 'interior.exit': 'LEAVE', 'interior.hint': 'Left side: move · right side: look · WASD, Q/E or Space/C in zero-g, Esc to leave', 'interior.sealed': '{room}: sealed. This section is still under construction.', 'interior.restricted': '{room}: restricted. {faction} only lets in pilots with standing {need} or better. Yours is {have}.',
-  'interior.notDocked': 'Not docked here: no counter to open.', 'interior.use': 'Open: {what}', 'interior.pickTitle': 'Go inside', 'interior.pickShip': 'Your ship', 'interior.pickCancel': 'Cancel', 'interior.zerog': 'Zero-g', 'interior.gravity': 'Docked',
+  'station.pop': 'Population: {band} · {n}', 'station.upgrade': 'Upgrade {n}/{max} · {name}',
+  'interior.notDocked': 'Not docked here: no counter to open.', 'station.hostileExit': 'Hostile contact: back to the controls.', 'interior.use': 'Open: {what}', 'interior.pickTitle': 'Go inside', 'interior.pickShip': 'Your ship', 'interior.pickCancel': 'Cancel', 'interior.zerog': 'Zero-g', 'interior.gravity': 'Docked',
   'hud.face': 'FACE', 'hud.faceOn': 'Face target: the nose follows the lead point', 'hud.faceOff': 'Face target off', 'hud.frame': 'FRAME', 'hud.frameOn': 'Combat framing on', 'hud.frameOff': 'Combat framing off', 'hud.zoomIn': 'Zoom in', 'hud.zoomOut': 'Zoom out',
   'hud.reticle': 'Ship ring: chevron = nose, circle = where you are drifting, cross = reverse drift, wedge = where guns can follow',
   // in-flight menu
