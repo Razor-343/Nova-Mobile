@@ -1,7 +1,7 @@
 // Data-driven room definitions for interiors (Addendum E8). Pure data: stations, warehouses and gates add entries here and reuse the generator.
 import type { ModuleDef } from '../content/schema';
 
-export type ShipRoomType = 'bridge' | 'engineering' | 'quarters' | 'cargo' | 'gunnery' | 'systems' | 'lab' | 'workshop' | 'galley';
+export type ShipRoomType = 'bridge' | 'cockpit' | 'engineering' | 'quarters' | 'cargo' | 'gunnery' | 'systems' | 'lab' | 'workshop' | 'galley';
 /** Rooms of stations, bases and shipyards (ISL-186). */
 export type StationRoomType = 'concourse' | 'dockbay' | 'market' | 'missions' | 'cantina' | 'outfitter' | 'servicedeck' | 'gallery' | 'drydock' | 'hangar' | 'briefing' | 'armoury' | 'core' | 'habring' | 'storage' | 'processing' | 'factory' | 'park' | 'gatehall';
 export type RoomType = ShipRoomType | StationRoomType;
@@ -32,6 +32,7 @@ export interface RoomDef {
 export const CELL_M = 2;
 
 export const ROOMS: Record<RoomType, RoomDef> = {
+  cockpit:     { type: 'cockpit',     name: 'Cockpit',       w: 3, h: 3, grow: 0.4, priority: 0, colour: 0x4fb8ff, prop: 'console' },
   bridge:      { type: 'bridge',      name: 'Bridge',        w: 3, h: 3, grow: 0.4, priority: 0, colour: 0x4fb8ff, prop: 'console' },
   engineering: { type: 'engineering', name: 'Engineering',   w: 3, h: 3, grow: 0.5, priority: 1, colour: 0xff9a4a, prop: 'reactor' },
   quarters:    { type: 'quarters',    name: 'Crew quarters', w: 3, h: 3, grow: 0.5, priority: 2, colour: 0xc09aff, prop: 'bunk' },
@@ -75,3 +76,23 @@ const FAMILY_ROOM: Record<string, RoomType> = {
 const SLOT_ROOM: Record<ModuleDef['slot'], RoomType> = { W: 'gunnery', T: 'gunnery', D: 'systems', C: 'engineering', U: 'systems' };
 
 export function roomForModule(m: Pick<ModuleDef, 'fam' | 'slot'>): RoomType { return FAMILY_ROOM[m.fam] ?? SLOT_ROOM[m.slot] ?? 'systems'; }
+
+/** Functional zones, in the order they run along a spine from bow to stern (ISL-194): command forward, engineering aft, docks and hull bays at the ends. */
+export type Zone = 'command' | 'public' | 'weapons' | 'habitat' | 'ops' | 'cargo' | 'engineering' | 'dock';
+export const ZONE_ORDER: readonly Zone[] = ['command', 'public', 'weapons', 'habitat', 'ops', 'cargo', 'engineering', 'dock'];
+/** Signage and trim colour of each zone: a corridor and its doors read as the function they lead to. */
+export const ZONE_COLOUR: Record<Zone, number> = { command: 0x4fb8ff, public: 0xe0c060, weapons: 0xff5a5a, habitat: 0xc09aff, ops: 0x8fa8c8, cargo: 0xd89a40, engineering: 0xff9a4a, dock: 0x6fe08a };
+const ZONE_OF: Record<RoomType, Zone> = {
+  bridge: 'command', cockpit: 'command', lab: 'command', core: 'command', briefing: 'command',
+  quarters: 'habitat', galley: 'habitat', habring: 'habitat',
+  gunnery: 'weapons', armoury: 'weapons',
+  systems: 'ops', workshop: 'ops', servicedeck: 'ops', processing: 'ops', factory: 'ops', outfitter: 'ops',
+  cargo: 'cargo', storage: 'cargo',
+  engineering: 'engineering',
+  concourse: 'public', market: 'public', missions: 'public', cantina: 'public', gallery: 'public', park: 'public', gatehall: 'public',
+  dockbay: 'dock', hangar: 'dock', drydock: 'dock',
+};
+export const zoneOf = (t: RoomType): Zone => ZONE_OF[t];
+/** Bays: big open rooms that touch the hull and open to space (or the dock) through a hull door. */
+const BAYS: ReadonlySet<RoomType> = new Set<RoomType>(['cargo', 'storage', 'dockbay', 'hangar', 'drydock']);
+export const isBay = (t: RoomType): boolean => BAYS.has(t);

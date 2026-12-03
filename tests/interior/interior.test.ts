@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { MODULES, MODULE, SHIPS } from '../../src/data';
-import { generateInterior, isConnected, inputOfShip, seedOf } from '../../src/interior/generate';
+import { generateInterior, isConnected, roomAtCell, inputOfShip, seedOf } from '../../src/interior/generate';
 import { roomForModule, ROOMS } from '../../src/interior/rooms';
 import { spawnAvatar, stepAvatar, clear } from '../../src/interior/avatar';
 import { buildAvatar, buildInteriorScene } from '../../src/interior/scene';
@@ -34,6 +34,20 @@ describe('interior generator', () => {
     const l = generateInterior({ id: 'h', sizeClass: 3, mods: ['cargo1', 'cargo2', 'cargo3', 'cabins1'] });
     const types = l.rooms.map(r => r.type); expect(types).toContain('cargo'); expect(types).toContain('quarters'); expect(types).toContain('bridge'); expect(types).toContain('engineering');
     expect(MODULE.cabins1 && roomForModule(MODULE.cabins1)).toBe('quarters');
+  });
+  it('cargo bays carry the volume of their fitted modules and are sized by it', () => {
+    const bay = (mods: string[], cls = 3) => generateInterior({ id: 'v', sizeClass: cls, mods }).rooms.filter(r => r.type === 'cargo');
+    const small = bay(['cargo1', 'cargo1']), big = bay(['cargo3', 'cargo3']);
+    expect(small).toHaveLength(1); expect(big).toHaveLength(1);
+    expect(big[0].volumeM3!).toBeGreaterThan(small[0].volumeM3!);
+    expect(big[0].w * big[0].h).toBeGreaterThan(small[0].w * small[0].h);
+    const two = bay(['cargo1', 'cargo2', 'cargo3', 'cargo1', 'cargo2'], 5); expect(two.length).toBeGreaterThan(1);
+    const total = (b: typeof two) => b.reduce((n, r) => n + r.volumeM3!, 0);
+    expect(total(two)).toBeGreaterThan(0); expect(bay(['cargo1', 'cargo2', 'cargo3', 'cargo1', 'cargo2'], 5).map(r => r.volumeM3)).toEqual(two.map(r => r.volumeM3));
+  });
+  it('roomAtCell filters by deck', () => {
+    const l = generateInterior({ id: 'big', sizeClass: 6, mods: ['cargo1', 'cabins1', 'scanner1', 'pulse1', 'cargo2', 'cargo3'] });
+    for (const r of l.rooms) { expect(roomAtCell(l, r.x, r.y, r.deck)?.id).toBe(r.id); if (l.decks === 1) expect(roomAtCell(l, r.x, r.y, 1)).toBeUndefined(); }
   });
   it('the layout is connected for every authored hull with its standard fit, and rooms never overlap', () => {
     for (const s of SHIPS) {
