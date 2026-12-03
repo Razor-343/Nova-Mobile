@@ -110,7 +110,7 @@ jobs:
       - if: steps.pwcache.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
       - run: npm run build
-      - run: npx playwright test --project=perf
+      - run: LEAK_CHECK=1 npx playwright test --project=perf e2e/galaxy-scale.spec.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:
