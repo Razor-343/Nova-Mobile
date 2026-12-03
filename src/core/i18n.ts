@@ -79,6 +79,12 @@ addLocale('en', {
   'hud.menu': 'Menu', 'hud.controls': 'Controls: close the panel and show the flight buttons', 'hud.shake': 'SHAKE', 'hud.damageNumbers': 'DMG#', 'hud.shakeOn': 'Screen shake on', 'hud.shakeOff': 'Screen shake off', 'hud.dmgOn': 'Damage numbers on', 'hud.dmgOff': 'Damage numbers off', 'hud.incoming': 'Incoming missile',
   'interior.enter': 'INSIDE', 'interior.exit': 'LEAVE', 'interior.hint': 'Left side: move · right side: look · WASD, Q/E or Space/C in zero-g, Esc to leave', 'interior.sealed': '{room}: sealed. This section is still under construction.', 'interior.restricted': '{room}: restricted. {faction} only lets in pilots with standing {need} or better. Yours is {have}.',
   'interior.notDocked': 'Not docked here: no counter to open.', 'interior.use': 'Open: {what}', 'interior.pickTitle': 'Go inside', 'interior.pickShip': 'Your ship', 'interior.pickCancel': 'Cancel', 'interior.zerog': 'Zero-g', 'interior.gravity': 'Docked',
+  'interior.hintFirst': 'Left: move · right: look · aim the dot, tap the button · WASD, mouse, F use, Esc leave',
+  'interior.hintFloat': 'Left: move · right: look · ▲▼ rise/sink, ⟲⟳ roll · Space/C, Q/E roll, Esc leave',
+  'interior.rise': 'Rise', 'interior.sink': 'Sink', 'interior.rollLeft': 'Roll left', 'interior.rollRight': 'Roll right',
+  'interior.up': '{kind} up', 'interior.down': '{kind} down', 'interior.ladder': 'Ladder', 'interior.lift': 'Lift',
+  'interior.toStation': 'Airlock: into {name}', 'interior.toShip': 'Airlock: back to your ship',
+  'interior.viewLabel': 'Interior view', 'interior.viewFirst': 'First person', 'interior.viewThird': 'Third person',
   'hud.face': 'FACE', 'hud.faceOn': 'Face target: the nose follows the lead point', 'hud.faceOff': 'Face target off', 'hud.frame': 'FRAME', 'hud.frameOn': 'Combat framing on', 'hud.frameOff': 'Combat framing off', 'hud.zoomIn': 'Zoom in', 'hud.zoomOut': 'Zoom out',
   'hud.reticle': 'Ship ring: chevron = nose, circle = where you are drifting, cross = reverse drift, wedge = where guns can follow',
   // in-flight menu
