@@ -79,6 +79,7 @@ import { mapRevealed } from '../sim/game/devFlags';
 import { cheatsEnabled, versionTap, setCheatsEnabled } from '../sim/game/cheats';
 import { cheatBody, cheatTabs, registerCheatActs } from './cheatPanel';
 import { APP_VERSION } from '../core/version';
+import { siteTabs } from './siteTabs';
 
 const ov = () => document.getElementById('overlay')!;
 let render: (() => string) | null = null;
@@ -193,6 +194,16 @@ function landBlock(b: Body, s: Site): string {
   return '';
 }
 
+/** Why the player may not dock at this station body right now, or '' (the interior button asks too: you cannot walk in where you cannot dock). */
+export function dockBlock(b: Body): string { const s = b.sites[0]; return b.kind === 'station' && s ? landBlock(b, s) : 'Nothing to dock at.'; }
+/** Open the station screen of a docked station body on one tab, as the interiors do from an interactive point (ISL-186).
+ *  `arrive`: the full landing (customs, arrival news, deliveries); false when the player is already docked and just walked to another counter. */
+export function openSiteTab(b: Body, tabName: string, arrive: boolean): boolean {
+  const s = b.sites[0]; if (b.kind !== 'station' || !s || dockBlock(b)) return false;
+  body = b; if (arrive) land(s, tabName); else { site = s; tab = tabName; msgs = []; open(siteScreen, siteAfter); }
+  return true;
+}
+
 /** Entry point from the flight HUD's context button. */
 export function approach(b: Body) {
   body = b; msgs = [];
@@ -275,8 +286,8 @@ acts.land = (id: string) => {
   if (st) { w.nav = st; w.autopilot = true; close(); app.toast(`Autopilot: ${st.name}`); }
 };
 
-function land(s: Site) {
-  site = s; tab = 'overview'; msgs = [];
+function land(s: Site, startTab = 'overview') {
+  site = s; tab = startTab; msgs = [];
   const p = app.world.player; p.vx = p.vz = 0; app.world.refuel();
   if (s.fee) payLandingFee(s.fee);
   bus.emit('docked', { stationId: s.id });
@@ -294,18 +305,24 @@ function land(s: Site) {
 // ------------------------------------------------------------------ site screen
 
 function siteScreen(): string {
-  const s = site; const tabsAvail = ['overview', ...['market', 'outfit', 'shipyard', 'missions', 'bar', 'explore'].filter(t => s.services.includes(t) || (t === 'market' && s.services.includes('black')))];
-  if (s.services.some(x => ['repair', 'fuel', 'carto', 'refine', 'drill'].includes(x))) tabsAvail.splice(1, 0, 'services');
-  if (s.services.some(x => ['market', 'outfit', 'shipyard', 'bar', 'repair'].includes(x))) tabsAvail.push('storage'); // ISL-55: storage, parked ships
-  if (s.services.includes('bar')) tabsAvail.push('crew');                                                         // ISL-55: crew and fleet roles
-  if (holdingOfSite(s.id)) { tabsAvail.splice(1, 0, 'base'); if (!tabsAvail.includes('storage')) tabsAvail.push('storage'); } // ISL-27: the player's own outpost or station
+  const s = site; const mine = holdingOfSite(s.id); const tabsAvail: string[] = siteTabs(s.services, mine ? (mine.kind === 'station' ? 'station' : 'outpost') : null);
   const names = new Proxy({} as Record<string, string>, { get: (_, k) => t('site.tab.' + String(k)) });
   const hint = hintTab();
   const tabs = `<nav class="tabs">${tabsAvail.map(t => `<button class="${t === tab ? 'on' : ''}${t === hint && t !== tab ? ' hint' : ''}" data-a="tab" data-v="${t}">${tabIcon(t)}<span>${names[t]}</span></button>`).join('')}</nav>`;
   const fn: Record<string, () => string> = { overview: tOverview, services: tServices, market: () => marketView(s), outfit: () => outfitView(s, slotTab), shipyard: tShipyard, missions: tMissions, bar: tBar, explore: tExplore, storage: () => storageView(s), crew: () => crewView(s), base: () => holdingView(s) };
   const sys = galaxy()[s.sysId];
-  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${gameDay()}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
+  return frame(s.name, `${SITE_KIND[s.kind]} · ${body.name} · ${sys.name} · Day ${gameDay()}`, mentorBanner(s) + branchCards(s) + msgs.map(m => `<p class="msg">${m}</p>`).join('') + scanCard() + fn[tab](), enterButton() + btn(t('site.depart'), 'depart', '', 'big', scan ? 'Resolve the customs scan first' : ''), tabs, accentOf(s.faction));
 }
+/** Walk into the station you are docked at (ISL-186). Not offered when this screen was opened from inside the interior: Depart returns there. */
+function enterButton(): string {
+  if (body.kind !== 'station' || document.body.classList.contains('interior')) return '';
+  return btn(t('site.enter'), 'enterstation', '', 'big', scan ? 'Resolve the customs scan first' : '');
+}
+acts.enterstation = () => {
+  if (scan) return;
+  save(); disposeTurntable(); close(); // leaving through the door, not the launch bay: no police chase, the ship stays docked
+  import('../interior').then(m => { if (!m.enterInterior(app.world, 'station')) app.toast(m.stationBlock(app.world) ?? ''); });
+};
 /** After each render of the station screen: keep the shipyard turntable alive on its tab and free it everywhere else. */
 function siteAfter() { if (tab === 'shipyard') syncTurntable(yardPreview, site); else disposeTurntable(); }
 let yardPreview: ShipDef | null = null;
