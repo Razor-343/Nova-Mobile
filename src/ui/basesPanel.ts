@@ -72,7 +72,7 @@ export function holdingView(site: Site): string {
     <div class="row"><span>Modules</span><b>${h.modules.length}/${moduleLimit(h)}</b></div>
     <div class="row"><span>Power</span><b class="${pw.draw > pw.supply ? 'warn' : ''}">${pw.draw}/${pw.supply}</b></div>
     <div class="row"><span>Staff / berths</span><b>${st.crew.length}/${st.berths}${st.idle ? ` (${st.idle} without a berth)` : ''}</b></div>
-    <div class="row"><span>Store</span><b>${Math.round(used).toLocaleString()}/${cap.toLocaleString()} m³</b></div>${bar(Math.min(1, used / cap), used >= cap ? '#ff5a4a' : '#6fe08a')}
+    <div class="row"><span>Store</span><b>${Math.round(used).toLocaleString()}/${cap.toLocaleString()} m³</b></div>${bar(Math.min(1, cap ? used / cap : 1), used >= cap ? '#ff5a4a' : '#6fe08a')}
     <div class="row"><span>Defence</span><b>${defenceOf(h)}</b></div>
     <div class="row"><span>Raid chance</span><b>${(raidChance(h) * 100).toFixed(1)}% a day</b></div>
     <div class="row"><span>Upkeep</span><b>${cr(upkeepOf(h))} a day</b></div>
@@ -114,10 +114,10 @@ export function holdingView(site: Site): string {
   const key = keyModuleOf(h), firstStep = !!nextSteps(h) && !h.modules.some(m => m.id === key);
   const avail = BASE_MODULES.filter(d => d.where === 'both' || d.where === h.kind).sort((a, b) => +(b.id === key) - +(a.id === key)); // the key module first
   out += avail.map(d => {
-    const blk = orderBlock(h, d.id), first = firstStep && d.id === key;
+    const blk = orderBlock(h, d.id), underway = !!d.limit && h.modules.some(m => m.id === d.id && m.state === 'building'), first = firstStep && d.id === key;
     return `<div class="card site${first ? ' first-step' : ''}"${first ? ' style="border-color:#6fe08a"' : ''}><div><b>${esc(d.name)}</b>${first ? ' <span class="tag good">Step 1: order this first</span>' : ''}<div class="dim">${esc(d.desc)}</div>
       <div class="dim">${cr(d.cost)} · ${matText(d.materials)} · ${d.days} days · power ${d.power > 0 ? '+' : ''}${d.power} · ${crewText(d.crew)}${d.berths ? ` · +${d.berths} berths` : ''}${d.storage ? ` · +${d.storage} storage` : ''}</div>
-      ${blk ? `<div class="warn">${esc(blk)}</div>` : ''}</div>${btn('Order', 'border', d.id, 'sm pri', blk)}</div>`;
+      ${underway ? '<div class="dim" data-order-state="building">Ordered, under construction</div>' : blk ? `<div class="warn">${esc(blk)}</div>` : ''}</div>${btn('Order', 'border', d.id, 'sm pri', blk)}</div>`;
   }).join('');
   if (h.kind === 'outpost') out += '<p class="dim">Station modules (core, dock, market, turrets and more) unlock when this outpost becomes a station.</p>';
 

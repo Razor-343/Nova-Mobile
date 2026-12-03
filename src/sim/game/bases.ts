@@ -76,6 +76,11 @@ export function overlayHoldings(det: SysDetail): void {
   applied.set(det, { p: P, v: version });
 }
 
+/** Why nothing can be traded, bought or hired at this site yet: an orbit station with no finished core has no market, yard or hub (ISL-193). '' elsewhere. */
+export function constructionBlock(siteId: string): string {
+  const h = holdingOfSite(siteId);
+  return h && h.kind === 'station' && !hasModule(h, 'core', true) ? 'Station under construction: the market opens when the core hub is complete.' : '';
+}
 /** The services a holding's running modules offer. */
 export function holdingServices(h: Holding): string[] {
   const out = new Set<string>();
